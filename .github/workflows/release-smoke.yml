@@ -340,6 +340,43 @@ jobs:
           fi
           test "$(jq -r '.status' /tmp/health.json)" = ok
 
+      - name: dae 的日志不应再写入 /var/log/syslog
+        run: |
+          # 开着 pipefail，"命令 | grep -q" 会因 grep 提前退出而误报，一律先落到文件再查。
+          # 手工回测旧 tag 时，那一版还没有这个功能。
+          /usr/bin/kdae-panel -h >/tmp/kdae-panel-help 2>&1 || true
+          if ! grep -q apply-syslog-rule /tmp/kdae-panel-help; then
+            echo "此版本不含该功能，跳过"
+            exit 0
+          fi
+          sudo find /var/log/journal -name system.journal >/tmp/kdae-panel-journals || true
+          if [[ ! -d /etc/rsyslog.d || ! -s /tmp/kdae-panel-journals ]]; then
+            echo "runner 没有 rsyslog 或 journald 未落盘，跳过"
+            exit 0
+          fi
+          # 规则由面板启动后在后台写入，随后才重启 rsyslog，因此要重试。
+          # 每轮用 dae 和别的标识各写一行：后者进了 syslog、前者没有，才算生效。
+          kept=""
+          for attempt in $(seq 1 30); do
+            marker="kdae-panel-smoke-${GITHUB_RUN_ID}-${attempt}"
+            logger -t dae "${marker}-dae"
+            logger -t other "${marker}-other"
+            sleep 1
+            if sudo grep -q "${marker}-other" /var/log/syslog &&
+              ! sudo grep -q "${marker}-dae" /var/log/syslog; then
+              kept=${marker}
+              break
+            fi
+          done
+          cat /etc/rsyslog.d/10-kdae-panel.conf
+          if [[ -z ${kept} ]]; then
+            echo "::error::dae 的日志仍写入 /var/log/syslog"
+            sudo journalctl -u kdae-panel.service --no-pager -n 20
+            exit 1
+          fi
+          sudo journalctl -t dae --no-pager -q -o cat -n 10000 >/tmp/kdae-panel-dae-journal
+          grep -q "${kept}-dae" /tmp/kdae-panel-dae-journal
+
       - name: 首次初始化链接也应保留在服务日志中
         run: |
           # 日志只用于排障，安装脚本的数据接口是 /run 下的私有文件。
@@ -391,6 +428,7 @@ jobs:
           failures=0
           for leftover in /usr/bin/kdae-panel /etc/systemd/system/kdae-panel.service \
             /etc/systemd/system/kdae-panel.service.d \
+            /etc/rsyslog.d/10-kdae-panel.conf \
             /usr/share/kdae-panel /etc/kdae-panel /var/lib/kdae-panel; do
             # -e 看不到悬空符号链接；卸载验证不能把这种残留当作不存在。
             if [[ -e ${leftover} || -L ${leftover} ]]; then

@@ -141,6 +141,23 @@ sudo systemctl restart kdae-panel
 
 自升级只替换二进制，不更新服务单元和脚本。更新日志提到这些文件有变化时，请重新执行一键部署。
 
+## dae 日志的磁盘占用
+
+Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。新版 kdae 只在 `debug` 级别输出连接流水，开启后第二份可能写满系统盘。
+
+面板启动后会写入 `/etc/rsyslog.d/10-kdae-panel.conf` 并重启一次 rsyslog，让 dae 的日志**只保留在 journald**。dae 不重启，`debug` 可以一直开着，其他程序的日志不受影响。自升级后的面板同样会自动补上这条规则。
+
+- 没装 rsyslog，或 journald 只把日志存在内存里时，面板不做改动。后一种情况下请自行留意 `/var/log/syslog` 的大小。
+- **已经写满的文件不会自动清理**：确认是 `/var/log/syslog` 占用后，执行 `sudo truncate -s 0 /var/log/syslog`（会清空现有系统日志）。
+- 需要 dae 的日志继续进 syslog（例如由 rsyslog 转发到日志服务器）时，把这个文件清空并重启 rsyslog。不要删除文件，否则面板下次启动会重新写入：
+
+```bash
+sudo truncate -s 0 /etc/rsyslog.d/10-kdae-panel.conf
+sudo systemctl restart rsyslog
+```
+
+卸载面板会删除这条规则，dae 的日志随之重新写入 `/var/log/syslog`。自升级不会更新本机的卸载脚本，旧脚本会留下这个文件，手动删除即可。
+
 ## Geo 数据
 
 内置两个来源：
@@ -197,6 +214,8 @@ server {
 - `ProtectSystem=strict`、`ProtectHome`、`NoNewPrivileges` 等常规加固；
 - capability 只保留 `CAP_KILL`（向 dae 发送 reload 信号）、`CAP_NET_ADMIN`（设置绕行 Mark）、`CAP_NET_RAW`（系统不允许普通 ping socket 时，ICMP 探测回退使用）；
 - 可写路径：`/etc/dae`、`/var/lib/kdae-panel`、`/usr/bin`、`/etc/systemd/system`，以及存在时的 `/usr/local/share/dae`、`/usr/share/dae`。
+
+面板启动时如果要写 rsyslog 规则（见 [dae 日志的磁盘占用](#dae-日志的磁盘占用)），会请 systemd 起一个一次性任务 `kdae-panel-syslog-rule`。它只能写 `/etc/rsyslog.d`，写完即退出，面板常驻进程的可写路径不变。
 
 `/usr/bin` 和 `/etc/systemd/system` 只供 dae 版本管理使用。关闭版本管理后可以收紧：在 drop-in 里先写一行空的 `ReadWritePaths=` 清空列表，再只加回需要的目录。
 
