@@ -1,4 +1,4 @@
-import{B as e,Cn as t,Gt as n,Ht as r,V as i,Vt as a,_n as o,dt as s,ln as c,ot as l,yn as u}from"./client-D9Dl4Cv_.js";import{r as d}from"./text-CuARtw9I.js";import{g as f}from"./index-DBwsgp9D.js";var p=r(`icon`,`
+import{B as e,Cn as t,Gt as n,Ht as r,V as i,Vt as a,_n as o,dt as s,ln as c,ot as l,yn as u}from"./client-D9Dl4Cv_.js";import{r as d}from"./text-CuARtw9I.js";import{g as f}from"./index-CeU9EtkY.js";var p=r(`icon`,`
  height: 1em;
  width: 1em;
  line-height: 1em;
