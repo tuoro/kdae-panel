@@ -30,8 +30,9 @@ import {
 } from '@vicons/ionicons5'
 import { getJSON } from '../api/client'
 import { useMobileViewport } from '../composables/useMobileViewport'
+import { useNativeAPI } from '../composables/useNativeAPI'
 import type { ConnectionEvent, ConnectionFacet, ConnectionFacets, ConnectionSnapshot, ConnectionsResponse } from '../types/api'
-import { formatDateTime, formatElapsedSince } from '../utils/format'
+import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
 import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
 
 const message = useMessage()
@@ -46,6 +47,7 @@ const logLevelSaving = ref(false)
 const search = ref('')
 const outbound = ref<string | null>(null)
 const network = ref<string | null>(null)
+const connectionState = ref<string | null>(null)
 const limit = ref(500)
 const windowMinutes = ref(15)
 const filtersOpen = ref(false)
@@ -74,6 +76,11 @@ const networkOptions = [
   { label: 'TCP', value: 'tcp' },
   { label: 'UDP', value: 'udp' },
 ]
+const stateOptions = [
+  { label: '全部状态', value: '' },
+  { label: '进行中', value: 'active' },
+  { label: '已结束', value: 'closed' },
+]
 const mobileListCap = 100
 const desktopFacetCap = 6
 const facetOptions: Array<{ label: string, value: keyof ConnectionFacets }> = [
@@ -92,6 +99,10 @@ const logLevelRank: Record<DaeLogLevel, number> = {
 
 const entries = computed(() => data.value?.entries ?? [])
 const summary = computed(() => data.value?.summary)
+// 从 dae 的 API 读取时才知道连接还在不在、传了多少；日志只在建立时写一行。
+const fromAPI = computed(() => data.value?.source === 'api')
+const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable: confirmEnableAPI } =
+  useNativeAPI(data, () => load(true))
 const snapshotLabel = computed(() => data.value?.snapshotAt ? formatDateTime(data.value.snapshotAt) : '等待快照')
 const socketReadable = computed(() => Boolean(data.value?.serviceRunning && data.value.snapshotOk))
 const hasRecentSocketSamples = computed(() => socketReadable.value &&
@@ -124,7 +135,10 @@ const socketSnapshotNote = computed(() => {
     : `近 ${seconds} 秒的离散采样尚未捕获到 dae socket。`
   return `${peak}这里只统计 dae 进程持有的 userspace socket；短连接、直连和 eBPF 数据面连接不会出现，因此“未捕获”不代表没有代理流量——上方的新建连接才是完整的口径。`
 })
-const activeFilterCount = computed(() => Number(!!outbound.value) + Number(!!network.value) + Number(!!selectedFacet.value))
+const activeFilterCount = computed(() => Number(!!outbound.value) + Number(!!network.value) +
+  Number(!!stateFilter.value) + Number(!!selectedFacet.value))
+// 切回日志来源后没有状态可筛，不能让一个看不见的筛选条件把列表清空。
+const stateFilter = computed(() => fromAPI.value ? connectionState.value : null)
 const facetItems = computed(() => data.value?.facets[facetDimension.value] ?? [])
 const visibleFacets = computed(() => facetItems.value.slice(0, desktopFacetCap))
 const facetMaximum = computed(() => facetItems.value[0]?.count ?? 1)
@@ -145,7 +159,9 @@ const filteredEntries = computed(() => {
   const query = search.value.trim().toLowerCase()
   const cutoff = now.value - windowMinutes.value * 60_000
   const filtered = entries.value.filter((entry) => {
-    if (Date.parse(entry.at) < cutoff) return false
+    // 进行中的连接不论何时建立都列出来：它是此刻的状态。
+    if (Date.parse(entry.at) < cutoff && entry.state !== 'active') return false
+    if (stateFilter.value && entry.state !== stateFilter.value) return false
     if (network.value && !entry.network.startsWith(network.value)) return false
     if (outbound.value && entry.outbound !== outbound.value) return false
     if (selectedFacet.value && !matchesFacet(entry, selectedFacet.value)) return false
@@ -165,6 +181,7 @@ const endpointMaximum = computed(() => data.value?.endpoints[0]?.count ?? 1)
 const requiredLogLevel = computed<DaeLogLevel>(() => data.value?.requiredLogLevel ?? 'info')
 const debugHistoryRequired = computed(() => requiredLogLevel.value === 'debug')
 const historySuppressed = computed(() => {
+  if (fromAPI.value) return false
   const current = data.value?.logLevel
   return current ? logLevelRank[current] < logLevelRank[requiredLogLevel.value] : false
 })
@@ -178,6 +195,7 @@ function visibleSocketCount(value?: number): string {
 
 const emptyDescription = computed(() => {
   if (historySuppressed.value) return '当前日志级别不记录连接建立流水'
+  if (fromAPI.value) return activeFilterCount.value || search.value ? '没有符合条件的连接' : '所选时段没有经过 dae 转发的连接'
   if (data.value?.snapshotOk && ((summary.value?.outboundTcp ?? 0) > 0 || (summary.value?.udpSockets ?? 0) > 0)) {
     return '所选时段没有新建连接；现有连接可能更早建立或正在复用'
   }
@@ -236,6 +254,28 @@ function routeTitle(event: ConnectionEvent): string {
   return [event.outbound || '未知出站', event.dialer].filter(Boolean).join(' / ')
 }
 
+function stateLabel(event: ConnectionEvent): string {
+  return event.state === 'active' ? '进行中' : '已结束'
+}
+
+/** 进行中的显示已传流量，结束的显示持续多久；UDP 等 dae 没有计数的留空。 */
+function stateDetail(event: ConnectionEvent): string {
+  if (event.state === 'active') {
+    return event.downloadBytes === undefined || event.uploadBytes === undefined
+      ? ''
+      : `↓ ${formatBytes(event.downloadBytes)} · ↑ ${formatBytes(event.uploadBytes)}`
+  }
+  if (!event.endedAt) return ''
+  // dae 的时间精确到秒，同一秒内结束的写成"0 秒"会像是出错。
+  return Date.parse(event.endedAt) - Date.parse(event.at) < 1000
+    ? '持续不到 1 秒'
+    : `持续 ${formatElapsedSince(event.at, Date.parse(event.endedAt))}`
+}
+
+function rowKey(event: ConnectionEvent): string {
+  return event.id ?? `${event.network}|${event.src}|${event.dst}|${event.at}`
+}
+
 function exactTimeLabel(event: ConnectionEvent): string {
   return `${event.approxTime ? '约 ' : ''}${formatDateTime(event.at)}`
 }
@@ -247,6 +287,7 @@ function agoLabel(event: ConnectionEvent): string {
 function clearFilters() {
   outbound.value = null
   network.value = null
+  connectionState.value = null
   selectedFacet.value = null
 }
 
@@ -279,7 +320,7 @@ const columns = computed<DataTableColumns<ConnectionEvent>>(() => [
       h('span', '目标'),
     ]),
     key: 'flow',
-    minWidth: 520,
+    minWidth: fromAPI.value ? 490 : 520,
     render: (row) => h('div', { class: 'connection-flow-cell' }, [
       h('div', { class: 'connection-primary-cell' }, [
         h('strong', { class: 'mono' }, row.src),
@@ -297,12 +338,19 @@ const columns = computed<DataTableColumns<ConnectionEvent>>(() => [
     ]),
   },
   {
-    title: '路由', key: 'outbound', minWidth: 220,
+    title: '路由', key: 'outbound', minWidth: fromAPI.value ? 190 : 220,
     render: (row) => h('div', { class: ['connection-route', `is-${row.outbound || 'unknown'}`] }, [
       h('strong', routeTitle(row)),
       ...(row.policy ? [h('small', row.policy)] : []),
     ]),
   },
+  ...(fromAPI.value ? [{
+    title: '状态', key: 'state', width: 180,
+    render: (row: ConnectionEvent) => h('div', { class: ['connection-state-cell', `is-${row.state ?? 'closed'}`] }, [
+      h('strong', stateLabel(row)),
+      ...(stateDetail(row) ? [h('small', stateDetail(row))] : []),
+    ]),
+  }] : []),
   {
     title: '建立时间', key: 'at', width: 176, sorter: true, sortOrder: sortOrder.value,
     render: (row) => h('div', { class: 'connection-time-cell' }, [
@@ -438,12 +486,24 @@ onBeforeUnmount(() => {
     </div>
 
     <NAlert v-if="errorMessage" type="error" closable @close="errorMessage = ''">{{ errorMessage }}</NAlert>
-    <NAlert v-if="data && !data.logsOk" type="warning">暂时无法读取 dae 日志，连接流水保留已经收集到的记录。</NAlert>
+    <NAlert v-if="data && !data.logsOk" type="warning">暂时无法读取 dae {{ fromAPI ? '的 API' : '日志' }}，连接流水保留已经收集到的记录。</NAlert>
     <NAlert v-if="data && !data.snapshotOk" type="warning">暂时无法读取 dae 的 socket 快照，实时出站端点不可用。</NAlert>
     <NAlert v-if="data?.truncated" type="info">部分连接明细或端点已截断；页面计数基于面板当前保留或扫描到的数据。</NAlert>
     <NAlert v-if="data?.facetLimited" type="info">分布维度过多，每个维度仅返回连接数最高的 200 项。</NAlert>
     <NAlert v-if="data?.dropped" type="warning">有 {{ data.dropped }} 条疑似连接日志无法解析，dae 的日志格式可能已经变化。</NAlert>
-    <NAlert v-if="historySuppressed" type="warning">
+    <NAlert v-if="apiPrompt !== 'none'" :type="apiPrompt === 'restart' || historySuppressed ? 'warning' : 'info'">
+      <div class="connection-log-level-alert">
+        <span v-if="apiPrompt === 'restart'">配置里已经开启 dae 的 API，重启 dae 后生效。</span>
+        <span v-else-if="historySuppressed">
+          当前日志级别是 <code>{{ data?.logLevel }}</code>，日志里没有连接记录。这个版本的 dae 可以直接提供连接记录，不需要开 {{ requiredLogLevel }}。
+        </span>
+        <span v-else>
+          这个版本的 dae 可以直接提供连接记录，能看到哪些连接还在进行、传了多少流量<template v-if="debugHistoryRequired">，也不再依赖 debug 日志</template>。
+        </span>
+        <NButton size="small" secondary :loading="apiEnabling" @click="confirmEnableAPI">{{ apiActionLabel }}</NButton>
+      </div>
+    </NAlert>
+    <NAlert v-else-if="historySuppressed" type="warning">
       <div class="connection-log-level-alert">
         <span v-if="debugHistoryRequired">
           当前 kdae 将连接建立流水写入 <code>debug</code>；当前输出级别为 <code>{{ data?.logLevel }}</code>，不会产生可读取的流水。
@@ -465,6 +525,7 @@ onBeforeUnmount(() => {
           <span class="connection-pulse-primary-label">{{ windowLabel }}新建连接</span>
         </div>
         <dl class="connection-pulse-metrics">
+          <div v-if="fromAPI"><dt>进行中</dt><dd>{{ summary?.activeConnections ?? '—' }}</dd></div>
           <div><dt>客户端</dt><dd>{{ summary?.windowClients ?? '—' }}</dd></div>
           <div><dt>目标</dt><dd>{{ summary?.windowTargets ?? '—' }}</dd></div>
           <div>
@@ -507,6 +568,7 @@ onBeforeUnmount(() => {
           <div class="connection-filter-panel">
             <NSelect v-model:value="outbound" clearable :options="outboundOptions" placeholder="全部出站" />
             <NSelect v-model:value="network" clearable :options="networkOptions" placeholder="全部协议" />
+            <NSelect v-if="fromAPI" v-model:value="connectionState" clearable :options="stateOptions" placeholder="全部状态" />
             <NSelect :value="limit" :options="limitOptions" @update:value="handleLimitChange" />
             <NButton v-if="activeFilterCount" quaternary @click="clearFilters">清除筛选</NButton>
           </div>
@@ -517,7 +579,7 @@ onBeforeUnmount(() => {
         <header>
           <div>
             <strong>活动分布</strong>
-            <small>所选时段内的新建连接</small>
+            <small>{{ fromAPI ? '所选时段内新建和仍在进行的连接' : '所选时段内的新建连接' }}</small>
           </div>
           <!-- 维度切换用标签页而不是分段按钮组：它只是切视图，不该长成一组按钮。
                分段器的外框会带出一根分隔线，naive-ui 把它染成 primaryColor，
@@ -586,8 +648,8 @@ onBeforeUnmount(() => {
             :columns="columns"
             :data="filteredEntries"
             :loading="loading"
-            :row-key="(row: ConnectionEvent) => `${row.network}|${row.src}|${row.dst}|${row.at}`"
-            :scroll-x="916"
+            :row-key="rowKey"
+            :scroll-x="fromAPI ? 1036 : 916"
             :bordered="false"
             :pagination="{ pageSize: 50 }"
             @update:sorter="handleSorter"
@@ -599,7 +661,7 @@ onBeforeUnmount(() => {
             <div v-if="mobileEntries.length" class="connection-mobile-list">
               <article
                 v-for="event in mobileEntries"
-                :key="`${event.network}|${event.src}|${event.dst}|${event.at}`"
+                :key="rowKey(event)"
                 class="connection-mobile-row"
                 :class="`is-${event.outbound || 'unknown'}`"
               >
@@ -617,6 +679,9 @@ onBeforeUnmount(() => {
                 </div>
                 <footer>
                   <span class="connection-protocol mono">{{ event.network }}</span>
+                  <span v-if="event.state" class="connection-mobile-state" :class="`is-${event.state}`">
+                    <strong>{{ stateLabel(event) }}</strong>{{ stateDetail(event) ? ` ${stateDetail(event)}` : '' }}
+                  </span>
                   <span v-if="event.policy">{{ event.policy }}</span>
                   <span v-if="sourceDetail(event)">{{ sourceDetail(event) }}</span>
                   <time>{{ exactTimeLabel(event) }}</time>

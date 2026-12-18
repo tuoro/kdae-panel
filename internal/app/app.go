@@ -22,6 +22,7 @@ import (
 	"github.com/tuoro/kdae-panel/internal/auth"
 	"github.com/tuoro/kdae-panel/internal/configstore"
 	"github.com/tuoro/kdae-panel/internal/dae"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
 	"github.com/tuoro/kdae-panel/internal/daeinstall"
 	"github.com/tuoro/kdae-panel/internal/diagnostics"
@@ -369,8 +370,13 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 	})
 	registerConfigurationRoutes(router, dependencies.Configuration, dependencies.ManagedSubscriptions, operations)
 	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, operations)
+	nativeClient := daeapi.New()
 	application.connections = registerConnectionRoutes(router, dependencies.Dae, dependencies.Host,
-		dependencies.Configuration, dependencies.ConnectionInstall, dependencies.Connections)
+		dependencies.Configuration, dependencies.ConnectionInstall, dependencies.Connections,
+		nativeClient, dependencies.Dae)
+	registerNativeAPIRoutes(router, nativeAPIEnabler{
+		dae: dependencies.Dae, host: dependencies.Host, configuration: dependencies.Configuration, client: nativeClient,
+	}, operations)
 	registerProbeRoutes(router, dependencies.Probe, logger)
 	registerSubscriptionNodeRoutes(router, dependencies.SubscriptionNodes)
 	registerManagedSubscriptionRoutes(router, dependencies.ManagedSubscriptions)

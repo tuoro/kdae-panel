@@ -308,6 +308,7 @@ X-CSRF-Token: <csrfToken>
 |---|---|---|
 | `GET` | `/connections` | 连接建立流水、聚合、曲线与 socket 快照 |
 | `GET` | `/connections/snapshot` | 只返回 socket 快照，供页面每秒轮询 |
+| `POST` | `/connections/native-api` | 在 dae 配置里开启 `api` 段并重启 dae |
 
 `/connections` 的查询参数：
 
@@ -317,15 +318,16 @@ X-CSRF-Token: <csrfToken>
 | `window` | 时间窗 1–1440 分钟 | 15 |
 | `buckets` | 曲线桶数 1–240 | 60 |
 
-响应字段分两类来源：
+响应字段分两类来源。“连接记录”指 `source` 给出的那个：dae 的 API（`api`）或 journald（`log`）。
 
 | 字段 | 来源 | 含义 |
 |---|---|---|
-| `entries` | journald | 连接建立明细：源、目的、域名、出站、节点、策略、进程、MAC |
-| `facets.targets` / `nodes` / `groups` / `clients` | journald | 时间窗内按目标、节点、出站组、客户端聚合的连接数；客户端有有效 MAC 时按 MAC 合并 |
-| `series` | journald | 等长时间桶（`at`、`count`），空桶保留 |
-| `seriesSince` | journald | 可信数据的起点，更早的桶表示"不知道"；日志还没读到过时省略 |
-| `summary.windowEvents` / `windowClients` / `windowTargets` | journald | 时间窗内的事件、客户端、目标数。`windowEvents` 与 `series` 同源，不受明细上限影响；客户端与目标数来自保留的明细 |
+| `entries` | 连接记录 | 连接明细：源、目的、域名、出站、节点、进程；日志另有策略和 MAC，API 另有 `id`、`state`（`active` / `closed`）、`endedAt` 和进行中连接的 `uploadBytes` / `downloadBytes`（UDP 没有） |
+| `facets.targets` / `nodes` / `groups` / `clients` | 连接记录 | 时间窗内按目标、节点、出站组、客户端聚合的连接数；客户端有有效 MAC 时按 MAC 合并 |
+| `series` | 连接记录 | 等长时间桶（`at`、`count`），空桶保留 |
+| `seriesSince` | 连接记录 | 可信数据的起点，更早的桶表示"不知道"；还没读到过时省略 |
+| `summary.activeConnections` | dae API | 此刻进行中的连接数；来源是日志时省略 |
+| `summary.windowEvents` / `windowClients` / `windowTargets` | 连接记录 | 时间窗内的事件、客户端、目标数。`windowEvents` 与 `series` 同源，不受明细上限影响；客户端与目标数来自保留的明细 |
 | `endpoints` | procfs | 采样窗口内 dae 的 ESTABLISHED TCP 远端 `address` 与 `count` |
 | `summary.outboundTcp` / `udpSockets` | procfs | 最近一次采样的 TCP / UDP socket 数 |
 | `summary.sampledTcpPeak` / `sampledUdpPeak` | procfs | `socketWindowSeconds` 秒内采样到的峰值 |
@@ -334,14 +336,25 @@ X-CSRF-Token: <csrfToken>
 
 | 字段 | 含义 |
 |---|---|
-| `logsOk` / `snapshotOk` | 两个来源是否可用，一边失败不影响另一边 |
+| `source` | 连接记录的来源：`api` 或 `log` |
+| `nativeApi` | `supported` 当前 dae 有没有 API（仅在没开启时探测）；`enabled` 配置里是否开启；`reachable` 最近一次读取是否成功 |
+| `logsOk` / `snapshotOk` | 连接记录与 socket 快照是否可用，一边失败不影响另一边 |
 | `serviceRunning` | 区分"dae 未运行"和"运行中但没采到" |
 | `logLevel` | 当前配置的日志级别，读取失败时省略 |
-| `requiredLogLevel` | 当前 dae 版本输出连接流水所需的最低级别：`info` 或 `debug` |
+| `requiredLogLevel` | 从日志读取时，当前 dae 版本输出连接流水所需的最低级别：`info` 或 `debug` |
 | `truncated` | 明细或端点不完整 |
 | `facetLimited` | 某个聚合维度超过 200 项被截断 |
 | `dropped` | 无法解析的连接日志行数 |
 
 `/connections/snapshot` 只返回 `snapshotAt`、`snapshotOk`、`serviceRunning`、`socketWindowSeconds`、`truncated`、`summary`（仅 socket 部分）和 `endpoints`。
 
-**如何解读**：socket 数为零只表示这次采样没有命中，不代表没有流量。直连流量可能完全不产生 dae 的 socket，两次采样之间的短连接也看不到。API 不提供逐条连接的存活状态。原因见 [架构文档](architecture.md#连接活动)。
+`POST /connections/native-api` 不带请求体，返回 `changed`（改过配置）、`restarted`（重启过 dae）、`deferred`（dae 没在运行，下次启动生效）、`reachable`（API 已能访问）和 `message`。失败时的错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| `native_api_unsupported` | 当前 dae 没有 API |
+| `native_api_declared_elsewhere` | `api` 段写在 include 的文件里，面板不改入口之外的文件 |
+| `native_api_port_in_use` | 监听端口被占用；dae 遇到这种情况会启动失败，因此在改动之前就拒绝 |
+| `native_api_restart_failed` | 开启后 dae 没能启动；`message` 说明是否已恢复原配置 |
+
+**如何解读**：socket 数为零只表示这次采样没有命中，不代表没有流量。直连流量可能完全不产生 dae 的 socket，两次采样之间的短连接也看不到。只有从 dae 的 API 读取时，才知道某条连接是否还在进行。原因见 [架构文档](architecture.md#连接活动)。

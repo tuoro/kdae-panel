@@ -417,6 +417,20 @@ export interface ConnectionEvent {
   mac?: string
   offloaded?: boolean
   approxTime?: boolean
+  /** 以下字段只有从 dae 的 API 读取时才有。 */
+  id?: string
+  state?: 'active' | 'closed'
+  endedAt?: string
+  uploadBytes?: number
+  downloadBytes?: number
+}
+
+export interface NativeAPIResult {
+  changed: boolean
+  restarted: boolean
+  deferred: boolean
+  reachable: boolean
+  message: string
 }
 
 export interface ConnectionEndpoint {
@@ -469,6 +483,13 @@ export interface ConnectionsResponse {
   snapshotOk: boolean
   serviceRunning: boolean
   socketWindowSeconds: number
+  /** 连接记录的来源；logsOk 表示这个来源当前可读。 */
+  source: 'api' | 'log'
+  nativeApi: {
+    supported: boolean
+    enabled: boolean
+    reachable: boolean
+  }
   logsOk: boolean
   logLevel?: 'error' | 'warn' | 'info' | 'debug' | 'trace'
   requiredLogLevel: 'info' | 'debug'
@@ -483,6 +504,8 @@ export interface ConnectionsResponse {
     windowEvents: number
     windowClients: number
     windowTargets: number
+    /** 此刻进行中的连接数，只有来源是 API 时才有。 */
+    activeConnections?: number
   }
   series: ConnectionBucket[]
   /**

@@ -1262,6 +1262,7 @@ pre,
 
 .connection-pulse-metrics dd {
   color: var(--text-bright);
+  white-space: nowrap;
   font-size: var(--text-heading);
   font-weight: 700;
 }
@@ -1305,7 +1306,9 @@ pre,
 .connection-filter-panel {
   padding-top: 10px;
   display: grid;
-  grid-template-columns: 180px 160px 120px auto;
+  grid-template-columns: 180px 160px;
+  grid-auto-flow: column;
+  grid-auto-columns: 140px;
   gap: 10px;
   border-top: 1px solid var(--border-soft);
 }
@@ -1393,6 +1396,7 @@ pre,
 /* 这个选择器要比上面的 .connection-facets > header > div{display:grid} 更 specific，
    否则标签会被那条规则竖着堆起来。原实现靠 !important 压制，这里用特异性解决。 */
 .connection-facets > header > .tab-switch {
+  display: flex;
   flex: 0 0 auto;
 }
 
@@ -1696,6 +1700,33 @@ pre,
 .connection-time-cell strong {
   color: var(--text-bright);
   font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.connection-state-cell {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.connection-state-cell strong {
+  color: var(--text-muted);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.connection-state-cell small {
+  color: var(--text-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.connection-state-cell.is-active strong,
+.connection-mobile-state.is-active strong {
+  color: var(--ok);
+}
+
+.connection-mobile-state strong {
   font-weight: 600;
 }
 
@@ -3709,6 +3740,7 @@ pre,
   }
 
   .connection-filter-panel {
+    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }

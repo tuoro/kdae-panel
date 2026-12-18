@@ -1302,6 +1302,95 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/connections?*')
   })
 
+  await test.step('连接活动可一键改用 dae 的 API，并展示连接状态', async () => {
+    const reference = Date.now()
+    const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
+    let enabled = false
+    let posts = 0
+    await page.route('**/api/v1/connections/native-api', (route) => {
+      expect(route.request().method()).toBe('POST')
+      posts += 1
+      enabled = true
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          changed: true, restarted: true, deferred: false, reachable: true,
+          message: 'API 已开启，连接记录不再依赖日志级别',
+        }),
+      })
+    })
+    await page.route('**/api/v1/connections?*', (route) => route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        snapshotAt: at(0), snapshotOk: true, serviceRunning: true, socketWindowSeconds: 30,
+        source: enabled ? 'api' : 'log',
+        nativeApi: { supported: !enabled, enabled, reachable: enabled },
+        logsOk: true, logLevel: 'info', requiredLogLevel: 'debug',
+        summary: {
+          outboundTcp: 0, udpSockets: 0, sampledTcpPeak: 0, sampledUdpPeak: 0,
+          windowEvents: enabled ? 2 : 0, windowClients: enabled ? 1 : 0, windowTargets: enabled ? 3 : 0,
+          ...(enabled ? { activeConnections: 2 } : {}),
+        },
+        facets: { targets: [], clients: [], nodes: [], groups: [] },
+        endpoints: [],
+        entries: enabled ? [
+          {
+            id: 'f_1', state: 'active', at: at(20), network: 'tcp4', src: '192.0.2.10:51324',
+            dst: 'github.com:443', dstAddr: '203.0.113.6:443', sniffed: 'github.com',
+            outbound: 'proxy', dialer: 'demo-sg', pname: 'curl', uploadBytes: 2048, downloadBytes: 5 * 1024 * 1024,
+          },
+          {
+            // 建立时间早于所选时段，但还在进行，必须列出来
+            id: 'f_2', state: 'active', at: at(7200), network: 'udp4', src: '192.0.2.10:5353',
+            dst: '198.51.100.53:443', dstAddr: '198.51.100.53:443', outbound: 'proxy', dialer: 'demo-sg',
+          },
+          {
+            id: 'f_3', state: 'closed', at: at(60), endedAt: at(48), network: 'tcp4', src: '192.0.2.10:51325',
+            dst: 'www.example.com:443', dstAddr: '203.0.113.7:443', sniffed: 'www.example.com', outbound: 'proxy',
+          },
+        ] : [],
+      }),
+    }))
+
+    await page.goto('/connections')
+    await expect(page.getByText(/不需要开 debug/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '切换为 debug' })).toHaveCount(0)
+    await page.getByRole('button', { name: '开启 API' }).click()
+    const dialog = page.locator('.n-dialog')
+    await expect(dialog).toContainText('重启时现有连接会中断几秒')
+    await expect(dialog).toContainText('自动恢复原来的配置')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(posts).toBe(0)
+    await page.getByRole('button', { name: '开启 API' }).click()
+    await dialog.getByRole('button', { name: '开启并重启 dae' }).click()
+    await expect(page.getByText('API 已开启，连接记录不再依赖日志级别')).toBeVisible()
+    expect(posts).toBe(1)
+
+    await expect(page.getByRole('button', { name: '开启 API' })).toHaveCount(0)
+    await expect(page.locator('tbody tr')).toHaveCount(3)
+    await expect(page.locator('tbody tr', { hasText: 'github.com' })).toContainText('↓ 5.0 MiB · ↑ 2.0 KiB')
+    await expect(page.locator('tbody tr', { hasText: 'www.example.com' })).toContainText('持续 12 秒')
+    const udp = page.locator('tbody tr', { hasText: '198.51.100.53:443' })
+    await expect(udp).toContainText('进行中')
+    await expect(udp).not.toContainText('↓')
+    await expect(page.locator('.connection-pulse-metrics > div', { hasText: '进行中' })).toContainText('2')
+    await page.getByRole('button', { name: '筛选' }).click()
+    await page.locator('.connection-filter-panel .n-base-selection', { hasText: '全部状态' }).click()
+    await clickVisibleOption(page, '已结束')
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    await page.getByRole('button', { name: '清除筛选' }).click()
+    await expect(page.locator('tbody tr')).toHaveCount(3)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(page.locator('.connection-mobile-row')).toHaveCount(3)
+    await expect(page.locator('.connection-mobile-row', { hasText: 'github.com' })).toContainText('进行中 ↓ 5.0 MiB')
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await page.unroute('**/api/v1/connections?*')
+    await page.unroute('**/api/v1/connections/native-api')
+  })
+
   await test.step('日志页展示多级近期记录并保持最新在前', async () => {
     await page.route('**/api/v1/logs?*', (route) => route.fulfill({
       contentType: 'application/json',
