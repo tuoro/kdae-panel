@@ -226,3 +226,20 @@ func TestNativeGapMovesCoverageForward(t *testing.T) {
 		t.Fatalf("有缺口时起点应后移: %v → %v", first, tracker.coverage)
 	}
 }
+
+func TestCoverageUsesTheStartTimeAfterRestart(t *testing.T) {
+	// 开启 API 必然重启 dae。状态缓存还留着上一次的启动时间，曲线起点不能照它算。
+	client := &fakeNativeClient{}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	restarted := time.Now().Add(-10 * time.Second).UTC().Truncate(time.Second)
+	tracker.pidCache = connectionPIDCache{
+		status:    host.Status{MainPID: 41, ActiveState: "active", ActiveSince: restarted.Add(-time.Minute).Format(time.RFC3339)},
+		ok:        true,
+		fetchedAt: time.Now(),
+	}
+	tracker.host.(*stubHostService).status.ActiveSince = restarted.Format(time.RFC3339)
+	resync(tracker)
+	if !tracker.coverage.Equal(restarted) {
+		t.Fatalf("起点 = %v，期望 dae 最近一次启动的时间 %v", tracker.coverage, restarted)
+	}
+}

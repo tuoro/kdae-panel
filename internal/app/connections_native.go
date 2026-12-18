@@ -105,7 +105,7 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 		tracker.enterNativeLocked(ctx, status, content)
 	}
 	tracker.nativeState.reachable = true
-	tracker.ingestNativeLocked(batch, status)
+	tracker.ingestNativeLocked(ctx, batch, status)
 	tracker.logsOK = true
 	tracker.syncedAt = time.Now()
 	return true
@@ -133,9 +133,9 @@ func (tracker *connectionTracker) leaveNativeLocked() {
 	tracker.nativeState.seen = nil
 }
 
-func (tracker *connectionTracker) ingestNativeLocked(batch daeapi.Batch, status host.Status) {
+func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch daeapi.Batch, status host.Status) {
 	now := time.Now().UTC()
-	tracker.updateNativeCoverage(batch, status)
+	tracker.updateNativeCoverage(ctx, batch, status)
 
 	active := make(map[string]bool, len(batch.Active))
 	for _, event := range batch.Active {
@@ -169,7 +169,7 @@ func (tracker *connectionTracker) ingestNativeLocked(batch daeapi.Batch, status 
 }
 
 // updateNativeCoverage 维护曲线可信区间的起点，口径与日志一致：宁可少声称知道。
-func (tracker *connectionTracker) updateNativeCoverage(batch daeapi.Batch, status host.Status) {
+func (tracker *connectionTracker) updateNativeCoverage(ctx context.Context, batch daeapi.Batch, status host.Status) {
 	since := batch.CoveredSince
 	if since.IsZero() {
 		return
@@ -178,7 +178,11 @@ func (tracker *connectionTracker) updateNativeCoverage(batch daeapi.Batch, statu
 		return // 上次采集晚于这批的起点，首尾相接，没有缺口。
 	}
 	if tracker.coverage.IsZero() {
-		// 历史只在本次运行内有效，更早的时段无从知道。
+		// 历史只在本次运行内有效，更早的时段无从知道。dae 可能刚重启过（开启 API 就要
+		// 重启），缓存里的启动时间是上一次的，这里必须取最新的。
+		if latest, err := tracker.host.Status(ctx); err == nil {
+			status = latest
+		}
 		if started, err := time.Parse(time.RFC3339, status.ActiveSince); err == nil && started.After(since) {
 			since = started.UTC()
 		}
