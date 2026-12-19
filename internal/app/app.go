@@ -248,6 +248,7 @@ func New(cfg Config, logger *slog.Logger) (*App, error) {
 		application.connections.start(logger)
 		application.closers = append(application.closers, application.connections)
 	}
+	application.closers = append(application.closers, startSyslogRuleTask(cfg, logger))
 	if err := syncSetupURLFile(cfg.SetupURLFile, setupURLs); err != nil {
 		_ = application.Close()
 		return nil, fmt.Errorf("同步首次访问链接: %w", err)

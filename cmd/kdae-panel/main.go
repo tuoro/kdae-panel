@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/app"
+	"github.com/tuoro/kdae-panel/internal/syslogrule"
 )
 
 var version = "dev"
@@ -77,10 +78,20 @@ func run() error {
 	sessionTTL := flag.Duration("session-ttl", sessionTTLDefault, "登录会话有效期")
 	secureCookie := flag.Bool("secure-cookie", secureCookieDefault, "仅通过 HTTPS 发送登录 Cookie")
 	showVersion := flag.Bool("version", false, "显示版本")
+	applySyslogRule := flag.Bool(syslogrule.ApplyFlag, false, "内部使用：写入 rsyslog 规则后退出")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println(version)
+		return nil
+	}
+	// 面板启动后由 systemd 以一次性任务的形式调用，见 internal/syslogrule。
+	if *applySyslogRule {
+		// 错误输出由面板收走再记日志，这里只写原因本身，不再套一层日志格式。
+		if err := runApplySyslogRule(*daeBinary, *systemctl); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return nil
 	}
 	cfg.ListenAddress = *listen
@@ -158,6 +169,15 @@ func run() error {
 	}
 	logger.Info("面板服务已停止")
 	return nil
+}
+
+func runApplySyslogRule(daeBinary, systemctl string) error {
+	manager, err := syslogrule.New(daeBinary, systemctl)
+	if err != nil {
+		return err
+	}
+	_, err = manager.Apply(context.Background())
+	return err
 }
 
 func envOr(key, fallback string) string {

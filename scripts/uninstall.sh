@@ -71,7 +71,20 @@ rm -rf /etc/systemd/system/kdae-panel.service.d
 rm -rf /usr/share/kdae-panel
 systemctl daemon-reload 2>/dev/null || true
 
+# 面板写过一条 rsyslog 规则，让 dae 的日志不再进 /var/log/syslog。卸载要还原，
+# 但 dae 可能还开着 debug，必须说清后果，不能让它悄悄重新写满磁盘。
+syslog_rule=/etc/rsyslog.d/10-kdae-panel.conf
+syslog_rule_removed=""
+if [[ -e ${syslog_rule} || -L ${syslog_rule} ]]; then
+  rm -f "${syslog_rule}"
+  systemctl try-restart rsyslog.service 2>/dev/null || true
+  syslog_rule_removed=1
+fi
+
 echo "程序与 systemd 单元已移除。dae 本身不受影响。"
+if [[ -n ${syslog_rule_removed} ]]; then
+  echo "dae 的日志会重新写入 /var/log/syslog。dae 若仍在用 debug 级别，日志量很大，请把 log_level 改回 info，以免写满磁盘。"
+fi
 
 if [[ ${purge} == true ]]; then
   database=$(config_of KDAE_PANEL_DATABASE)
