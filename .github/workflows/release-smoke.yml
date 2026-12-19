@@ -270,8 +270,9 @@ jobs:
       # 因此这里显式传版本，rc 同样能被验证。
       - name: 一键部署
         env:
-          KDAE_PANEL_VERSION: ${{ needs.target.outputs.version }}
-        run: sudo -E bash scripts/get.sh | tee /tmp/kdae-panel-install-output
+          TARGET: ${{ needs.target.outputs.version }}
+        # 变量写在 sudo 后面，原因见自升级作业里的同一步。
+        run: sudo KDAE_PANEL_VERSION="${TARGET}" bash scripts/get.sh | tee /tmp/kdae-panel-install-output
 
       - name: 安装输出应直接给出内网初始化链接
         run: |
