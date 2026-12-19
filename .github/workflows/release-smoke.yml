@@ -469,9 +469,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 安装上一个正式版作为升级起点
-        env:
-          KDAE_PANEL_VERSION: ${{ needs.target.outputs.previous }}
-        run: sudo -E bash scripts/get.sh
+        # 变量写在 sudo 后面：Ubuntu 26.04 的 sudo 换成了 sudo-rs，会忽略 -E，
+        # 指定的版本传不进去，装上的就是最新版，后面等于没有测升级。
+        run: sudo KDAE_PANEL_VERSION="${PREVIOUS}" bash scripts/get.sh
 
       - name: 起点版本应就位
         run: |
