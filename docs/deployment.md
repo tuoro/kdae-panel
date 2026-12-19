@@ -141,9 +141,19 @@ sudo systemctl restart kdae-panel
 
 自升级只替换二进制，不更新服务单元和脚本。更新日志提到这些文件有变化时，请重新执行一键部署。
 
+## 连接记录：使用 dae 的 API
+
+官方 dae 从 v2.1.2、kdae 从 2026-11-26 的构建起，可以通过本机 HTTP API 直接提供连接记录，不需要把日志开到 `debug`。「连接活动」页会提示「开启 API」，点击后面板：
+
+1. 在入口配置里加上 `api` 段：只监听 `127.0.0.1`，自动生成密钥。已经写过 `api` 段时只补缺的字段。
+2. 重启 dae，现有连接会中断几秒。`api` 段只在启动时读取，重载不够。
+3. dae 没能启动时，自动恢复原来的配置并重新启动。
+
+日志级别不会被改动。开启后如果不再需要 `debug` 日志，可以自行改回 `info`。想关闭 API，删掉 `api` 段或把 `enabled` 改为 `false`，再重启 dae。
+
 ## dae 日志的磁盘占用
 
-Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。新版 kdae 只在 `debug` 级别输出连接流水，开启后第二份可能写满系统盘。
+Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。新版 kdae 只在 `debug` 级别输出连接流水，没有使用 API 时要打开它，第二份就可能写满系统盘。
 
 面板启动后会写入 `/etc/rsyslog.d/10-kdae-panel.conf` 并重启一次 rsyslog，让 dae 的日志**只保留在 journald**。dae 不重启，`debug` 可以一直开着，其他程序的日志不受影响。自升级后的面板同样会自动补上这条规则。
 

@@ -23,6 +23,7 @@ function formatClock(value: string): string {
 import { parseGroups, readSection } from '../utils/daeconf'
 import { latencyTarget, parseNodeLink } from '../utils/nodelink'
 import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { useNativeAPI } from '../composables/useNativeAPI'
 
 const TRAFFIC_WINDOW_MINUTES = 15
 const TRAFFIC_BUCKETS = 60
@@ -74,12 +75,15 @@ const uptime = computed(() => running.value
 // 日志级别不足时不会产生连接建立流水。这不是"没有流量"，而是"测不到"，
 // 页面必须走另一条分支，不能把空数据画成一条贴底的零线。
 const telemetryOff = computed(() => {
+  if (traffic.value?.source === 'api') return false
   const current = traffic.value?.logLevel
   const required = traffic.value?.requiredLogLevel
   if (!current || !required) return false
   const rank = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 } as Record<string, number>
   return (rank[current] ?? 0) < (rank[required] ?? 0)
 })
+const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable: confirmEnableAPI } =
+  useNativeAPI(traffic, refreshTraffic)
 const requiredLevel = computed(() => traffic.value?.requiredLogLevel ?? 'info')
 const windowEvents = computed(() => traffic.value?.summary.windowEvents ?? 0)
 
@@ -518,6 +522,16 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
         <div class="dash-telemetry-off">
           <span class="dash-beacon idle" />
           <div class="dash-telemetry-copy">
+            <template v-if="apiPrompt !== 'none'">
+              <p v-if="apiPrompt === 'restart'">配置里已经开启 dae 的 API，重启 dae 后这里就有连接数据。</p>
+              <p v-else>
+                当前日志级别是 <code>{{ traffic?.logLevel }}</code>，日志里没有连接记录。
+                这个版本的 dae 可以直接提供连接记录，不需要开 {{ requiredLevel }}。
+              </p>
+              <p class="dash-telemetry-cost">需要重启一次 dae，现有连接会中断几秒。</p>
+              <NButton type="primary" size="small" :loading="apiEnabling" @click="confirmEnableAPI">{{ apiActionLabel }}</NButton>
+            </template>
+            <template v-else>
             <p>
               当前 dae 把连接建立流水写入 <code>{{ requiredLevel }}</code>，而输出级别是
               <code>{{ traffic?.logLevel }}</code>，因此没有可读的流水。
@@ -529,6 +543,7 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
             <NButton type="primary" size="small" :loading="levelSwitching" @click="enableTelemetry">
               切换为 {{ requiredLevel }} 并重载
             </NButton>
+            </template>
           </div>
           <dl class="dash-socket">
             <dt>dae 当前持有的 socket</dt>
@@ -551,7 +566,7 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
             <div class="dash-traffic-value">
               <strong>{{ windowEvents.toLocaleString() }}</strong><span>条</span>
             </div>
-            <small>来自 dae 连接建立日志</small>
+            <small>{{ traffic?.source === 'api' ? '来自 dae 的 API' : '来自 dae 连接建立日志' }}</small>
           </div>
 
           <dl class="dash-traffic-metrics">

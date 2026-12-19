@@ -54,7 +54,8 @@ func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 	}
 
 	for key, event := range store.events {
-		if now.Sub(event.Timestamp) > store.ttl {
+		// 还在进行的连接不论建立多久都要留着，它是当前状态而不是历史。
+		if now.Sub(event.Timestamp) > store.ttl && event.State != StateActive {
 			delete(store.events, key)
 		}
 	}
@@ -76,16 +77,43 @@ func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 	return result, truncated
 }
 
+// Update 写入带 ID 的事件：同一条连接再次出现时就地更新状态与流量，不新增一行。
+func (store *Store) Update(events []Event) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for _, event := range events {
+		stored := event
+		store.events[event.dedupKey()] = &stored
+	}
+}
+
+// CloseMissing 把不在 active 里的进行中连接标成已结束。dae 重启，或结束记录在两次
+// 读取之间就被挤掉时，它们不会再有结束记录，不能一直显示为进行中。
+func (store *Store) CloseMissing(active map[string]bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for _, event := range store.events {
+		if event.State == StateActive && !active[event.ID] {
+			event.State = StateClosed
+		}
+	}
+}
+
 func (store *Store) evictOldest(count int) {
 	type candidate struct {
 		key       string
 		timestamp time.Time
+		active    bool
 	}
 	candidates := make([]candidate, 0, len(store.events))
 	for key, event := range store.events {
-		candidates = append(candidates, candidate{key: key, timestamp: event.Timestamp})
+		candidates = append(candidates, candidate{key: key, timestamp: event.Timestamp, active: event.State == StateActive})
 	}
+	// 进行中的连接最后才淘汰：它们往往建立得最早，按时间排会最先被挤掉。
 	sort.Slice(candidates, func(left, right int) bool {
+		if candidates[left].active != candidates[right].active {
+			return candidates[right].active
+		}
 		return candidates[left].timestamp.Before(candidates[right].timestamp)
 	})
 	for _, candidate := range candidates[:count] {

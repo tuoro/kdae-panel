@@ -44,7 +44,19 @@ type Event struct {
 	Mac        string    `json:"mac,omitempty"`
 	Offloaded  bool      `json:"offloaded,omitempty"`
 	ApproxTime bool      `json:"approxTime,omitempty"`
+
+	// 以下字段只有从 dae 的 API 读取时才有；日志只在建立时写一行，给不出后续状态。
+	ID            string     `json:"id,omitempty"`
+	State         string     `json:"state,omitempty"`
+	EndedAt       *time.Time `json:"endedAt,omitempty"`
+	UploadBytes   *uint64    `json:"uploadBytes,omitempty"`
+	DownloadBytes *uint64    `json:"downloadBytes,omitempty"`
 }
+
+const (
+	StateActive = "active"
+	StateClosed = "closed"
+)
 
 const connectionMarker = " <-> "
 
@@ -160,6 +172,9 @@ func parseEvent(timestamp time.Time, fields map[string]string) (Event, parseOutc
 }
 
 func (event Event) dedupKey() string {
+	if event.ID != "" {
+		return "id:" + event.ID
+	}
 	return strconv.Quote(event.Network) + strconv.Quote(event.Src) + strconv.Quote(event.Target) +
 		strconv.Quote(event.Outbound) + strconv.Quote(event.Dialer) + "|" +
 		event.Timestamp.UTC().Format(time.RFC3339Nano)

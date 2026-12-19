@@ -92,6 +92,9 @@ const (
 	// 之后必须执行它，否则 systemd 看不到新单元。它不作用于具体服务，
 	// 因此不接受服务名参数。
 	ActionDaemonReload Action = "daemon-reload"
+	// ActionResetFailed 清掉服务的失败状态与启动计数。dae 官方单元限制 5 分钟内最多
+	// 启动 5 次，手动重启也算在内；超限后 systemd 连恢复性的启动都会拒绝。
+	ActionResetFailed Action = "reset-failed"
 )
 
 func NewManager(serviceName, systemctl, journalctl string) (*Manager, error) {
@@ -209,7 +212,7 @@ func parseExecStartPath(value string) string {
 func (m *Manager) Action(ctx context.Context, action Action) error {
 	var args []string
 	switch action {
-	case ActionStart, ActionStop, ActionRestart, ActionEnable, ActionDisable:
+	case ActionStart, ActionStop, ActionRestart, ActionEnable, ActionDisable, ActionResetFailed:
 		args = []string{string(action), m.serviceName}
 	case ActionEnableNow:
 		args = []string{"enable", "--now", m.serviceName}

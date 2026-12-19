@@ -1,0 +1,1 @@
+import{ut as e,xn as t}from"./client-D9Dl4Cv_.js";import{h as n}from"./index-CeU9EtkY.js";function r(){let r=t(n,null);return r===null&&e(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};

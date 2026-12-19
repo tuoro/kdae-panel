@@ -1,0 +1,461 @@
+// Package daeapi 从 dae 的原生 HTTP API 读取连接记录。
+//
+// 日志只在连接建立时写一行，而且新版 kdae 要开 debug 才写；API 直接给出进行中与
+// 最近结束的连接，与日志级别无关。API 从官方 dae v2.1.2、kdae 2026-11-26 的构建起
+// 提供，默认关闭，要在配置里声明 api 段并重启 dae。
+package daeapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tuoro/kdae-panel/internal/daeconfig"
+	"github.com/tuoro/kdae-panel/internal/daeconn"
+)
+
+const (
+	requestTimeout = 5 * time.Second
+	// 一页最多 1000 条，每条不到 1 KB；留足余量，同时挡住异常响应。
+	responseLimit = 8 << 20
+	// dae 单页的上限。首次读取要把保留的历史取全，用最大页；之后通常几条就够。
+	fullPage  = 1000
+	shortPage = 200
+	// 翻页途中历史环被挤动时 dae 会让游标失效，重新走一遍即可。
+	walkAttempts = 3
+	// 出现没见过的节点编号时重新取节点表，但不超过这个频率。
+	nodeRefreshInterval = 30 * time.Second
+
+	defaultHistoryCapacity  = 2048
+	defaultHistoryRetention = 900 * time.Second
+)
+
+// Batch 是一次读取的结果。
+type Batch struct {
+	Active []daeconn.Event
+	// ActiveTruncated 为真表示进行中的连接超过单次上限，缺席的不能当成已结束。
+	ActiveTruncated bool
+	// Closed 只含上次之后新结束的连接。
+	Closed []daeconn.Event
+	// CoveredSince 为零值表示与上次读取首尾相接；否则表示这批只能保证此刻之后的完整。
+	CoveredSince time.Time
+}
+
+// Client 读取 dae 的 API。零值不可用，用 New 创建。
+type Client struct {
+	http *http.Client
+	now  func() time.Time
+
+	mu             sync.Mutex
+	nodes          map[string]string
+	nodesFetchedAt time.Time
+}
+
+func New() *Client {
+	return &Client{
+		http: &http.Client{
+			Timeout: requestTimeout,
+			// 请求带着密钥，只能直达本机的 dae：不走环境变量里的代理，也不跟随跳转。
+			Transport: &http.Transport{
+				Proxy:               nil,
+				DialContext:         (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+				MaxIdleConnsPerHost: 2,
+				IdleConnTimeout:     time.Minute,
+			},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		now:   time.Now,
+		nodes: make(map[string]string),
+	}
+}
+
+// statusError 保留状态码，供翻页逻辑识别游标失效。
+type statusError struct {
+	status int
+	detail string
+}
+
+func (err *statusError) Error() string {
+	if err.status == http.StatusUnauthorized {
+		return "dae API 不接受当前密钥；配置里的密钥改过之后要重启 dae 才生效"
+	}
+	if err.detail != "" {
+		return fmt.Sprintf("dae API 返回 %d：%s", err.status, err.detail)
+	}
+	return fmt.Sprintf("dae API 返回 %d", err.status)
+}
+
+// SecretRejected 表示对面确实是 dae，只是密钥对不上：配置改过、dae 还没重启。
+func SecretRejected(err error) bool {
+	var failure *statusError
+	return errors.As(err, &failure) && failure.status == http.StatusUnauthorized && failure.detail == "authentication_required"
+}
+
+// baseURL 把监听地址换成可以连接的地址：通配监听改连回环。
+func baseURL(listen string) (string, error) {
+	address, err := netip.ParseAddrPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("api.listen %q 无效: %w", listen, err)
+	}
+	if address.Addr().IsUnspecified() {
+		loopback := netip.AddrFrom4([4]byte{127, 0, 0, 1})
+		if address.Addr().Is6() {
+			loopback = netip.IPv6Loopback()
+		}
+		address = netip.AddrPortFrom(loopback, address.Port())
+	}
+	return "http://" + address.String(), nil
+}
+
+func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path string, query url.Values, target any) error {
+	base, err := baseURL(settings.Listen)
+	if err != nil {
+		return err
+	}
+	endpoint := base + path
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	if settings.Secret != "" {
+		request.Header.Set("Authorization", "Bearer "+settings.Secret)
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return fmt.Errorf("连接 dae API: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
+	if err != nil {
+		return fmt.Errorf("读取 dae API 响应: %w", err)
+	}
+	if len(body) > responseLimit {
+		return errors.New("dae API 响应过大")
+	}
+	if response.StatusCode != http.StatusOK {
+		var failure struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(body, &failure)
+		return &statusError{status: response.StatusCode, detail: failure.Error.Code}
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("解析 dae API 响应: %w", err)
+	}
+	return nil
+}
+
+// Ping 确认 API 已经在监听，并且接受配置里的密钥。
+func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error {
+	var version struct {
+		API struct {
+			Major int `json:"major"`
+		} `json:"api"`
+	}
+	if err := c.get(ctx, settings, "/api/v1/version", nil, &version); err != nil {
+		return err
+	}
+	if version.API.Major != 1 {
+		return fmt.Errorf("不支持的 dae API 版本 %d", version.API.Major)
+	}
+	return nil
+}
+
+type connectionRecord struct {
+	FlowID        *string  `json:"flow_id"`
+	Pname         *string  `json:"pname"`
+	Src           string   `json:"src"`
+	Dst           string   `json:"dst"`
+	Domain        *string  `json:"domain"`
+	Outbound      *string  `json:"outbound"`
+	Chain         []string `json:"chain"`
+	StartedAt     *string  `json:"started_at"`
+	UploadBytes   *string  `json:"upload_bytes"`
+	DownloadBytes *string  `json:"download_bytes"`
+}
+
+type flowRecord struct {
+	ID        string   `json:"id"`
+	Network   string   `json:"network"`
+	Pname     *string  `json:"pname"`
+	Outbound  *string  `json:"outbound"`
+	Chain     []string `json:"chain"`
+	StartedAt *string  `json:"started_at"`
+	EndedAt   *string  `json:"ended_at"`
+	Input     *struct {
+		Src    *string `json:"src"`
+		Dst    *string `json:"dst"`
+		Domain *string `json:"domain"`
+		SrcMAC *string `json:"src_mac"`
+	} `json:"input"`
+}
+
+// Collect 读取进行中的连接，以及 known 认不出的已结束连接。
+func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, known func(id string) bool) (Batch, error) {
+	// 先读进行中再读已结束：两次读取之间结束的连接会落在后一份里，不会两边都漏。
+	var connections struct {
+		Truncated bool               `json:"truncated"`
+		TCP       []connectionRecord `json:"tcp"`
+		UDP       []connectionRecord `json:"udp"`
+	}
+	query := url.Values{"limit": {strconv.Itoa(fullPage)}}
+	if err := c.get(ctx, settings, "/api/v1/connections", query, &connections); err != nil {
+		return Batch{}, err
+	}
+	closed, reachedKnown, err := c.walkFlows(ctx, settings, known)
+	if err != nil {
+		return Batch{}, err
+	}
+	batch := Batch{ActiveTruncated: connections.Truncated}
+	if !reachedKnown {
+		batch.CoveredSince = c.coveredSince(ctx, settings, closed)
+	}
+
+	c.resolveNodes(ctx, settings, connections.TCP, connections.UDP, closed)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for network, records := range map[string][]connectionRecord{"tcp": connections.TCP, "udp": connections.UDP} {
+		for _, record := range records {
+			if event, ok := c.activeEvent(network, record); ok {
+				batch.Active = append(batch.Active, event)
+			}
+		}
+	}
+	for _, record := range closed {
+		if event, ok := c.closedEvent(record); ok {
+			batch.Closed = append(batch.Closed, event)
+		}
+	}
+	return batch, nil
+}
+
+// walkFlows 从最新的开始翻页，遇到认识的记录就停。翻页途中失效就整体重来：
+// 留着半截结果会让下次从半截处停下，中间那段永远补不回来。
+func (c *Client) walkFlows(ctx context.Context, settings daeconfig.APISettings, known func(string) bool) ([]flowRecord, bool, error) {
+	var lastErr error
+	limit := shortPage
+	for attempt := 0; attempt < walkAttempts; attempt++ {
+		flows, reachedKnown, err := c.walkFlowsOnce(ctx, settings, known, limit)
+		if err == nil {
+			return flows, reachedKnown, nil
+		}
+		var failure *statusError
+		if !errors.As(err, &failure) || failure.status != http.StatusGone {
+			return nil, false, err
+		}
+		// 页越大翻得越少，越不容易再次失效。
+		lastErr, limit = err, fullPage
+	}
+	return nil, false, lastErr
+}
+
+func (c *Client) walkFlowsOnce(ctx context.Context, settings daeconfig.APISettings, known func(string) bool, limit int) ([]flowRecord, bool, error) {
+	var flows []flowRecord
+	query := url.Values{"limit": {strconv.Itoa(limit)}}
+	for {
+		var page struct {
+			Flows      []flowRecord `json:"flows"`
+			NextCursor *string      `json:"next_cursor"`
+		}
+		if err := c.get(ctx, settings, "/api/v1/flows", query, &page); err != nil {
+			return nil, false, err
+		}
+		for _, flow := range page.Flows {
+			if known(flow.ID) {
+				return flows, true, nil
+			}
+			flows = append(flows, flow)
+		}
+		// 历史环最多 2048 条，翻过这个数仍有下一页说明对方行为异常。
+		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Flows) == 0 || len(flows) > 2*defaultHistoryCapacity {
+			return flows, false, nil
+		}
+		query.Set("cursor", *page.NextCursor)
+	}
+}
+
+// coveredSince 计算一次完整翻页能保证从何时起没有遗漏：历史按时间和条数两头受限。
+func (c *Client) coveredSince(ctx context.Context, settings daeconfig.APISettings, flows []flowRecord) time.Time {
+	capacity, retention := defaultHistoryCapacity, defaultHistoryRetention
+	var limits struct {
+		Flows struct {
+			MaxFlows         int `json:"max_flows"`
+			RetentionSeconds int `json:"retention_seconds"`
+		} `json:"flows"`
+	}
+	// 读不到就按默认值算：两者都是上限，用户只能往小了调。
+	if err := c.get(ctx, settings, "/api/v1/runtime/settings", nil, &limits); err == nil {
+		if limits.Flows.MaxFlows > 0 {
+			capacity = limits.Flows.MaxFlows
+		}
+		if limits.Flows.RetentionSeconds > 0 {
+			retention = time.Duration(limits.Flows.RetentionSeconds) * time.Second
+		}
+	}
+	since := c.now().Add(-retention)
+	if len(flows) >= capacity {
+		if oldest := parseTime(flows[len(flows)-1].EndedAt); oldest != nil && oldest.After(since) {
+			since = *oldest
+		}
+	}
+	return since.UTC()
+}
+
+// resolveNodes 保证 chain 里的节点编号都有名字。取不到时照常返回连接，只是少一个节点名。
+func (c *Client) resolveNodes(ctx context.Context, settings daeconfig.APISettings, tcp, udp []connectionRecord, flows []flowRecord) {
+	c.mu.Lock()
+	unknown := false
+	check := func(chain []string) {
+		if id := nodeID(chain); id != "" {
+			if _, ok := c.nodes[id]; !ok {
+				unknown = true
+			}
+		}
+	}
+	for _, record := range tcp {
+		check(record.Chain)
+	}
+	for _, record := range udp {
+		check(record.Chain)
+	}
+	for _, record := range flows {
+		check(record.Chain)
+	}
+	due := c.now().Sub(c.nodesFetchedAt) >= nodeRefreshInterval
+	if unknown && due {
+		c.nodesFetchedAt = c.now()
+	}
+	c.mu.Unlock()
+	if !unknown || !due {
+		return
+	}
+
+	names := make(map[string]string)
+	query := url.Values{"limit": {strconv.Itoa(fullPage)}}
+	for round := 0; round < 20; round++ {
+		var page struct {
+			Nodes []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"nodes"`
+			NextCursor *string `json:"next_cursor"`
+		}
+		if err := c.get(ctx, settings, "/api/v1/nodes", query, &page); err != nil {
+			break
+		}
+		for _, node := range page.Nodes {
+			names[node.ID] = node.Name
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			break
+		}
+		query.Set("cursor", *page.NextCursor)
+	}
+	if len(names) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.nodes = names
+	c.mu.Unlock()
+}
+
+// nodeID 取出站链里的节点编号。链的第一项是组，直连等内置出站没有节点。
+func nodeID(chain []string) string {
+	if len(chain) < 2 {
+		return ""
+	}
+	return chain[len(chain)-1]
+}
+
+func (c *Client) activeEvent(network string, record connectionRecord) (daeconn.Event, bool) {
+	event, ok := c.event(network, value(record.FlowID), record.Src, record.Dst, value(record.Domain), record.StartedAt)
+	if !ok {
+		return daeconn.Event{}, false
+	}
+	event.State = daeconn.StateActive
+	event.Outbound, event.Dialer, event.Pname = value(record.Outbound), c.nodes[nodeID(record.Chain)], value(record.Pname)
+	event.UploadBytes, event.DownloadBytes = parseBytes(record.UploadBytes), parseBytes(record.DownloadBytes)
+	return event, true
+}
+
+func (c *Client) closedEvent(record flowRecord) (daeconn.Event, bool) {
+	if record.Input == nil {
+		return daeconn.Event{}, false
+	}
+	event, ok := c.event(record.Network, record.ID, value(record.Input.Src), value(record.Input.Dst), value(record.Input.Domain), record.StartedAt)
+	if !ok {
+		return daeconn.Event{}, false
+	}
+	event.State = daeconn.StateClosed
+	event.EndedAt = parseTime(record.EndedAt)
+	event.Outbound, event.Dialer, event.Pname = value(record.Outbound), c.nodes[nodeID(record.Chain)], value(record.Pname)
+	event.Mac = value(record.Input.SrcMAC)
+	return event, true
+}
+
+// event 填充两种记录共有的部分，字段口径与日志解析的结果一致：目标优先用域名。
+func (c *Client) event(network, id, src, dst, domain string, startedAt *string) (daeconn.Event, bool) {
+	started := parseTime(startedAt)
+	address, err := netip.ParseAddrPort(dst)
+	if id == "" || src == "" || started == nil || err != nil || (network != "tcp" && network != "udp") {
+		return daeconn.Event{}, false
+	}
+	family := "4"
+	if address.Addr().Is6() && !address.Addr().Is4In6() {
+		family = "6"
+	}
+	target := dst
+	if domain = strings.TrimSuffix(domain, "."); domain != "" {
+		target = net.JoinHostPort(domain, strconv.Itoa(int(address.Port())))
+	}
+	return daeconn.Event{
+		ID: id, Timestamp: *started, Network: network + family,
+		Src: src, Target: target, DstAddr: dst, Sniffed: domain,
+	}, true
+}
+
+func value(pointer *string) string {
+	if pointer == nil {
+		return ""
+	}
+	return *pointer
+}
+
+func parseTime(value *string) *time.Time {
+	if value == nil {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339, *value)
+	if err != nil {
+		return nil
+	}
+	parsed = parsed.UTC()
+	return &parsed
+}
+
+// parseBytes 解析十进制字符串形式的字节数；UDP 等没有计数的连接为空。
+func parseBytes(value *string) *uint64 {
+	if value == nil {
+		return nil
+	}
+	parsed, err := strconv.ParseUint(*value, 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &parsed
+}

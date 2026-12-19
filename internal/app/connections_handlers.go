@@ -62,6 +62,8 @@ type connectionsSummary struct {
 	WindowEvents   int `json:"windowEvents"`
 	WindowClients  int `json:"windowClients"`
 	WindowTargets  int `json:"windowTargets"`
+	// ActiveConnections 只有从 API 读取时才有：日志只记建立，不知道连接还在不在。
+	ActiveConnections *int `json:"activeConnections,omitempty"`
 }
 
 type connectionEndpoint struct {
@@ -110,22 +112,25 @@ type connectionSnapshotResponse struct {
 }
 
 type connectionsResponse struct {
-	SnapshotAt          time.Time            `json:"snapshotAt"`
-	SnapshotOK          bool                 `json:"snapshotOk"`
-	ServiceRunning      bool                 `json:"serviceRunning"`
-	SocketWindowSeconds int                  `json:"socketWindowSeconds"`
-	LogsOK              bool                 `json:"logsOk"`
-	LogLevel            string               `json:"logLevel,omitempty"`
-	RequiredLogLevel    string               `json:"requiredLogLevel"`
-	Dropped             int                  `json:"dropped,omitempty"`
-	Truncated           bool                 `json:"truncated,omitempty"`
-	FacetLimited        bool                 `json:"facetLimited,omitempty"`
-	Summary             connectionsSummary   `json:"summary"`
-	Series              []connectionBucket   `json:"series"`
-	SeriesSince         *time.Time           `json:"seriesSince,omitempty"`
-	Facets              connectionFacets     `json:"facets"`
-	Endpoints           []connectionEndpoint `json:"endpoints"`
-	Entries             []daeconn.Event      `json:"entries"`
+	SnapshotAt          time.Time `json:"snapshotAt"`
+	SnapshotOK          bool      `json:"snapshotOk"`
+	ServiceRunning      bool      `json:"serviceRunning"`
+	SocketWindowSeconds int       `json:"socketWindowSeconds"`
+	// Source 是连接记录的来源：dae 的 API，或 dae 的日志。LogsOK 表示该来源当前可读。
+	Source           string               `json:"source"`
+	NativeAPI        nativeAPIStatus      `json:"nativeApi"`
+	LogsOK           bool                 `json:"logsOk"`
+	LogLevel         string               `json:"logLevel,omitempty"`
+	RequiredLogLevel string               `json:"requiredLogLevel"`
+	Dropped          int                  `json:"dropped,omitempty"`
+	Truncated        bool                 `json:"truncated,omitempty"`
+	FacetLimited     bool                 `json:"facetLimited,omitempty"`
+	Summary          connectionsSummary   `json:"summary"`
+	Series           []connectionBucket   `json:"series"`
+	SeriesSince      *time.Time           `json:"seriesSince,omitempty"`
+	Facets           connectionFacets     `json:"facets"`
+	Endpoints        []connectionEndpoint `json:"endpoints"`
+	Entries          []daeconn.Event      `json:"entries"`
 }
 
 // ConnectionInstallStateService 只暴露连接兼容判断需要的安装来源，不把版本
@@ -165,13 +170,19 @@ type connectionTracker struct {
 	levelCache    connectionLogLevelCache
 	pidMu         sync.Mutex
 	pidCache      connectionPIDCache
+	native        connectionNativeClient
+	outline       connectionOutlineReader
+	supportMu     sync.Mutex
+	supportCache  nativeSupportCache
 
 	// 以下是后台采集的状态，由 syncMu 保护。曲线计数（accepted、dropped）与
 	// 明细（store）分开存：明细有 2000 条上限，计数没有，曲线不会被截短。
-	syncMu   sync.Mutex
-	cursor   string    // journald 游标，下一次从它之后接着读
-	syncedAt time.Time // 上次完成采集的时间
-	logsOK   bool
+	syncMu      sync.Mutex
+	source      string // 当前来源，见 connectionSourceLog / connectionSourceAPI
+	nativeState nativeState
+	cursor      string    // journald 游标，下一次从它之后接着读
+	syncedAt    time.Time // 上次完成采集的时间
+	logsOK      bool
 	// coverage 是曲线可信区间的起点：早于它的桶是"不知道"，不是"没有连接"。
 	coverage time.Time
 	// watermark 是已采集到的最新日志时间。游标失效后重新回填时，靠它跳过已经
@@ -201,6 +212,8 @@ func registerConnectionRoutes(
 	configuration connectionConfigReader,
 	installation ConnectionInstallStateService,
 	snapshotter daeconn.Snapshotter,
+	native connectionNativeClient,
+	outline connectionOutlineReader,
 ) *connectionTracker {
 	if snapshotter == nil {
 		snapshotter = daeconn.NewProcSnapshotter()
@@ -208,6 +221,7 @@ func registerConnectionRoutes(
 	tracker := &connectionTracker{
 		dae: daeService, host: hostService, configuration: configuration, installation: installation,
 		snapshotter: snapshotter, store: daeconn.NewStore(),
+		native: native, outline: outline, source: connectionSourceLog,
 		accepted: daeconn.NewTimeline(connectionsMaxWindow),
 		dropped:  daeconn.NewTimeline(connectionsMaxWindow),
 
@@ -297,13 +311,17 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 
 	var status host.Status
 	statusOK := false
-	if current, statusErr := tracker.host.Status(request.Context()); statusErr == nil {
-		status, statusOK = current, true
+	if latest, statusErr := tracker.host.Status(request.Context()); statusErr == nil {
+		status, statusOK = latest, true
 	}
 	requiredLogLevel := tracker.connectionLogLevel(request.Context(), status.MainPID)
 
 	// 日志由后台持续采集；这里只在数据稍旧时补一次，打开页面看到的总是最新的。
-	logsOK, coverage := tracker.refresh(request.Context())
+	current := tracker.refresh(request.Context())
+	coverage := current.coverage
+	if !current.nativeAPI.Enabled {
+		current.nativeAPI.Supported = tracker.nativeSupported(request.Context(), status.MainPID)
+	}
 	merged, _ := tracker.store.Merge(nil)
 	now := time.Now().UTC()
 	windowStart := now.Add(-window)
@@ -350,7 +368,9 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		SnapshotOK:          snapshotOK,
 		ServiceRunning:      serviceRunning,
 		SocketWindowSeconds: int(daeconn.RecentSampleWindow / time.Second),
-		LogsOK:              logsOK,
+		Source:              current.source,
+		NativeAPI:           current.nativeAPI,
+		LogsOK:              current.logsOK,
 		LogLevel:            logLevel,
 		RequiredLogLevel:    requiredLogLevel,
 		Dropped:             dropped,
@@ -364,6 +384,8 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 			WindowEvents:   windowEvents,
 			WindowClients:  clientCount,
 			WindowTargets:  targetCount,
+
+			ActiveConnections: activeConnections(current.source, windowed),
 		},
 		Series:      series,
 		SeriesSince: seriesSince,
@@ -479,10 +501,24 @@ func connectionWindow(request *http.Request) (time.Duration, error) {
 	return time.Duration(minutes) * time.Minute, nil
 }
 
+func activeConnections(source string, events []daeconn.Event) *int {
+	if source != connectionSourceAPI {
+		return nil
+	}
+	count := 0
+	for _, event := range events {
+		if event.State == daeconn.StateActive {
+			count++
+		}
+	}
+	return &count
+}
+
 func connectionEventsSince(events []daeconn.Event, cutoff time.Time) []daeconn.Event {
 	filtered := make([]daeconn.Event, 0, len(events))
 	for _, event := range events {
-		if !event.Timestamp.Before(cutoff) {
+		// 进行中的连接不论何时建立都算在内：它是此刻的状态。日志来源没有这个状态。
+		if !event.Timestamp.Before(cutoff) || event.State == daeconn.StateActive {
 			filtered = append(filtered, event)
 		}
 	}
@@ -639,23 +675,43 @@ func buildConnectionSeries(count func(from, to time.Time) int, end time.Time, wi
 	return series
 }
 
-// refresh 在数据比 connectionFreshness 旧时补采一次，返回日志是否可用与曲线覆盖起点。
-func (tracker *connectionTracker) refresh(ctx context.Context) (bool, time.Time) {
+// connectionState 是某一刻采集状态的只读副本。
+type connectionState struct {
+	source    string
+	nativeAPI nativeAPIStatus
+	logsOK    bool
+	coverage  time.Time
+}
+
+// refresh 在数据比 connectionFreshness 旧时补采一次，返回采集状态。
+func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
 	tracker.syncMu.Lock()
 	defer tracker.syncMu.Unlock()
 	if tracker.syncedAt.IsZero() || time.Since(tracker.syncedAt) > connectionFreshness {
 		tracker.syncLocked(ctx)
 	}
-	return tracker.logsOK, tracker.coverage
+	return connectionState{
+		source: tracker.source,
+		nativeAPI: nativeAPIStatus{
+			Enabled:   tracker.nativeState.enabled,
+			Reachable: tracker.nativeState.reachable,
+		},
+		logsOK:   tracker.logsOK,
+		coverage: tracker.coverage,
+	}
 }
 
-// syncLocked 从游标之后读取新日志并计入曲线与明细；没有游标时先回填最近一批。
+// syncLocked 采集一轮。开启了 dae 的 API 就从 API 读；否则从游标之后读取新日志并计入
+// 曲线与明细，没有游标时先回填最近一批。
 // 调用方必须持有 syncMu。
 func (tracker *connectionTracker) syncLocked(ctx context.Context) {
 	status, statusOK := tracker.serviceStatus(ctx)
 	pid := 0
 	if statusOK {
 		pid = status.MainPID
+	}
+	if tracker.syncNativeLocked(ctx, status) {
+		return
 	}
 	level := tracker.connectionLogLevel(ctx, pid)
 	options := daeconn.ParseOptions{
