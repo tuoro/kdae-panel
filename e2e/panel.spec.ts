@@ -882,13 +882,22 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const selfUpdate = page.getByRole('switch', { name: '允许面板一键升级' })
     await expect(selfUpdate).toBeChecked()
     await expect(selfUpdate).toBeEnabled()
+    // 开关点下去就先变样，保存请求还在路上。不等它完成就刷新，新页面可能读到保存
+    // 之前的状态，后面那一下点击的方向就反了。
+    const preferenceSaved = () => page.waitForResponse((response) =>
+      response.url().endsWith('/api/v1/panel/update/preference') && response.request().method() === 'PUT')
+    const disabled = preferenceSaved()
     await selfUpdate.click()
+    expect((await disabled).ok()).toBe(true)
     await expect(selfUpdate).not.toBeChecked()
     await page.reload()
     const reloadedSelfUpdate = page.getByRole('switch', { name: '允许面板一键升级' })
-    await expect(reloadedSelfUpdate).not.toBeChecked()
+    // 读取期间开关固定显示为关，先等它可用，"未选中"才说明真的保存成了关。
     await expect(reloadedSelfUpdate).toBeEnabled()
+    await expect(reloadedSelfUpdate).not.toBeChecked()
+    const enabled = preferenceSaved()
     await reloadedSelfUpdate.click()
+    expect((await enabled).ok()).toBe(true)
     await expect(reloadedSelfUpdate).toBeChecked()
   })
 
