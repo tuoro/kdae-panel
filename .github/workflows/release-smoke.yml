@@ -183,7 +183,9 @@ jobs:
       - name: 安装跨架构执行器
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y qemu-user-static
+          # 用 qemu-user 而不是 qemu-user-static：后者在 Ubuntu 26.04 起没有了，前者新旧都有。
+          # 面板是静态链接的，不需要静态版 qemu。
+          sudo apt-get install --no-install-recommends -y qemu-user
 
       - name: 三架构发布包应完整、可执行且版本正确
         run: |
@@ -235,8 +237,8 @@ jobs:
             fi
             case ${arch} in
               amd64) reported=$("${binary}" -version) ;;
-              arm64) reported=$(qemu-aarch64-static "${binary}" -version) ;;
-              riscv64) reported=$(qemu-riscv64-static "${binary}" -version) ;;
+              arm64) reported=$(qemu-aarch64 "${binary}" -version) ;;
+              riscv64) reported=$(qemu-riscv64 "${binary}" -version) ;;
             esac
             if [[ ${reported} != "${VERSION}" ]]; then
               echo "${archive} 自报版本 = '${reported}'，期望 '${VERSION}'" >&2
