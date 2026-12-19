@@ -1,1 +1,0 @@
-import{Or as e,ri as t}from"./index-Cxz0VP9P.js";function n(n,r){return t(n,e=>{e!==void 0&&(r.value=e)}),e(()=>n.value===void 0?r.value:n.value)}export{n as t};
