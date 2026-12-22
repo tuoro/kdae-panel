@@ -24,7 +24,7 @@ import {
   TimerOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { APIError, deleteJSON, getJSON, postJSON, putJSON } from '../../api/client'
+import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON, putJSON } from '../../api/client'
 import type {
   CustomGeoSource,
   CustomGeoSourceInput,
@@ -81,7 +81,10 @@ const geoPolling = useJobPolling({
 
 async function loadGeo(signal?: AbortSignal) {
   try {
-    const payload = await getJSON<{ status: GeoStatus; job: InstallJob }>('/api/v1/dae/geo', { signal })
+    const payload = await getJSON<{ status: GeoStatus; job: InstallJob }>(
+      '/api/v1/dae/geo',
+      signal ? { signal, timeoutMs: POLL_TIMEOUT_MS } : {},
+    )
     geoStatus.value = payload.status
     geoJob.value = payload.job
     // 只在首次加载时采用后端的预选值。此后以用户的选择为准——轮询期间把它

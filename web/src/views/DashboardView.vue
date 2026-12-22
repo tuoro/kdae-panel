@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NIcon, NSkeleton, NTag, NText, useDialog, useMessage } from 'naive-ui'
 import { PauseOutline, PlayOutline, RefreshOutline, ReloadOutline, StopOutline } from '@vicons/ionicons5'
 import { RouterLink } from 'vue-router'
-import { APIError, getJSON, postJSON } from '../api/client'
+import { APIError, getJSON, POLL_TIMEOUT_MS, postJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type {
   ConnectionsResponse,
   ConfigDocument,
@@ -273,10 +273,11 @@ const attention = computed<AttentionItem[]>(() => {
 /* ---------- 数据加载 ---------- */
 
 async function refreshCore(silent: boolean, signal?: AbortSignal) {
+  const options = (timeoutMs: number) => signal ? { signal, timeoutMs } : {}
   const [serviceResult, daeResult, configResult] = await Promise.allSettled([
-    getJSON<ServiceStatus>('/api/v1/service', { signal }),
-    getJSON<DaeReport>('/api/v1/dae/capabilities', { signal }),
-    getJSON<ConfigDocument>('/api/v1/config', { signal }),
+    getJSON<ServiceStatus>('/api/v1/service', options(POLL_TIMEOUT_MS)),
+    getJSON<DaeReport>('/api/v1/dae/capabilities', options(SLOW_POLL_TIMEOUT_MS)),
+    getJSON<ConfigDocument>('/api/v1/config', options(POLL_TIMEOUT_MS)),
   ])
   if (serviceResult.status === 'fulfilled') {
     service.value = serviceResult.value
@@ -296,7 +297,7 @@ async function refreshTraffic(signal?: AbortSignal) {
   try {
     traffic.value = await getJSON<ConnectionsResponse>(
       `/api/v1/connections?window=${TRAFFIC_WINDOW_MINUTES}&buckets=${TRAFFIC_BUCKETS}&limit=${TRAFFIC_ENTRY_LIMIT}`,
-      { signal },
+      signal ? { signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : {},
     )
     trafficError.value = ''
   } catch (error) {
@@ -311,7 +312,7 @@ async function refreshAttention() {
   const [geoResult, diagResult, updateResult] = await Promise.allSettled([
     getJSON<GeoStatus>('/api/v1/dae/geo'),
     getJSON<DiagnosticReport>('/api/v1/diagnostics/report'),
-    getJSON<PanelUpdatePayload>('/api/v1/panel/update', { timeoutMs: 0 }),
+    getJSON<PanelUpdatePayload>('/api/v1/panel/update'),
   ])
   if (geoResult.status === 'fulfilled') geo.value = geoResult.value
   if (diagResult.status === 'fulfilled') diagnostics.value = diagResult.value

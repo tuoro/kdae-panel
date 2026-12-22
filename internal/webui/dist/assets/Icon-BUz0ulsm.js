@@ -1,0 +1,9 @@
+import{r as e}from"./text-BMnJVtRE.js";import{Ar as t,Br as n,Dn as r,Nn as i,O as a,Rr as o,Ur as s,dr as c,fr as l,hr as u,in as d,rn as f}from"./index-6tnULBUj.js";var p=l(`icon`,`
+ height: 1em;
+ width: 1em;
+ line-height: 1em;
+ text-align: center;
+ display: inline-block;
+ position: relative;
+ fill: currentColor;
+`,[u(`color-transition`,{transition:`color .3s var(--n-bezier)`}),u(`depth`,{color:`var(--n-color)`},[c(`svg`,{opacity:`var(--n-opacity)`,transition:`opacity .3s var(--n-bezier)`})]),c(`svg`,{height:`1em`,width:`1em`})]),m={...f.props,depth:[String,Number],size:[Number,String],color:String,component:[Object,Function]},h=o({_n_icon__:!0,name:`Icon`,inheritAttrs:!1,props:m,setup(n){let{mergedClsPrefixRef:i,inlineThemeDisabled:o}=r(n),s=f(`Icon`,`-icon`,p,a,n,i),c=t(()=>{let{depth:e}=n,{common:{cubicBezierEaseInOut:t},self:r}=s.value;if(e!==void 0){let{color:n,[`opacity${e}Depth`]:i}=r;return{"--n-bezier":t,"--n-color":n,"--n-opacity":i}}return{"--n-bezier":t,"--n-color":``,"--n-opacity":``}}),l=o?d(`icon`,t(()=>`${n.depth||`d`}`),c,n):void 0;return{mergedClsPrefix:i,mergedStyle:t(()=>{let{size:t,color:r}=n;return{fontSize:e(t),color:r}}),cssVars:o?void 0:c,themeClass:l?.themeClass,onRender:l?.onRender}},render(){let{$parent:e,depth:t,mergedClsPrefix:r,component:a,onRender:o,themeClass:c}=this;return e?.$options?._n_icon__&&i(`icon`,"don't wrap `n-icon` inside `n-icon`"),o?.(),n(`i`,s(this.$attrs,{role:`img`,class:[`${r}-icon`,c,{[`${r}-icon--depth`]:t,[`${r}-icon--color-transition`]:t!==void 0}],style:[this.cssVars,this.mergedStyle]}),a?n(a):this.$slots.default?.())}});export{h as t};

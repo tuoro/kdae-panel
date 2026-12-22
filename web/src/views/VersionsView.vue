@@ -25,7 +25,7 @@ import {
   SwapHorizontalOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { APIError, deleteJSON, getJSON, postJSON } from '../api/client'
+import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON } from '../api/client'
 import type {
   InstallJob,
   InstallProvision,
@@ -151,7 +151,7 @@ async function loadStatus(signal?: AbortSignal) {
   try {
     const payload = await getJSON<{ status: InstallStatus; job: InstallJob; provision?: InstallProvision }>(
       '/api/v1/dae/install',
-      { signal },
+      signal ? { signal, timeoutMs: POLL_TIMEOUT_MS } : {},
     )
     status.value = payload.status
     job.value = payload.job
@@ -189,8 +189,6 @@ async function loadVersions() {
   try {
     const payload = await getJSON<{ versions: UpstreamVersion[] }>(
       `/api/v1/dae/versions?source=${requested}&limit=30`,
-      // 版本列表要访问 GitHub，慢是正常的，不套用读取超时。
-      { timeoutMs: 0 },
     )
     if (ticket !== versionRequest || unmounted) return
     versions.value = payload.versions

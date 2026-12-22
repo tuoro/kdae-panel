@@ -20,8 +20,10 @@ export class APIError extends Error {
   }
 }
 
-/** 读取类请求的默认超时。接口在本地，正常毫秒级返回；超时后下一次轮询会重新发起。 */
-export const READ_TIMEOUT_MS = 10_000
+/** 不执行 dae、不读 journald 的轮询读取超时，只用来防止半断连接永远卡住。 */
+export const POLL_TIMEOUT_MS = 10_000
+/** 会执行 dae 或读 journald 的轮询读取超时。 */
+export const SLOW_POLL_TIMEOUT_MS = 60_000
 
 export interface APIRequestOptions extends RequestInit {
   /** 超过该毫秒数仍没完成就中止请求；0 表示不设超时。 */
@@ -98,7 +100,7 @@ export async function apiRequest<T>(path: string, options: APIRequestOptions = {
 }
 
 export function getJSON<T>(path: string, options: Pick<APIRequestOptions, 'signal' | 'timeoutMs'> = {}): Promise<T> {
-  return apiRequest<T>(path, { ...options, timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS })
+  return apiRequest<T>(path, options)
 }
 
 export function postJSON<T>(path: string, payload?: unknown): Promise<T> {

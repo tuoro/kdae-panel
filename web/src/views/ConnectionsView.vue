@@ -29,7 +29,7 @@ import {
   RefreshOutline,
   SearchOutline,
 } from '@vicons/ionicons5'
-import { getJSON } from '../api/client'
+import { getJSON, POLL_TIMEOUT_MS, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { useNativeAPI } from '../composables/useNativeAPI'
 import type { ConnectionEvent, ConnectionFacet, ConnectionFacets, ConnectionSnapshot, ConnectionsResponse } from '../types/api'
@@ -381,7 +381,7 @@ async function load(silent = false) {
   try {
     const next = await getJSON<ConnectionsResponse>(
       `/api/v1/connections?limit=${limit.value}&window=${windowMinutes.value}`,
-      { signal: controller.signal },
+      silent ? { signal: controller.signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : { signal: controller.signal },
     )
     if (ticket !== loadRequest) return
     data.value = next
@@ -410,7 +410,10 @@ async function loadSnapshot() {
   const controller = new AbortController()
   snapshotController = controller
   try {
-    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot', { signal: controller.signal })
+    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot', {
+      signal: controller.signal,
+      timeoutMs: POLL_TIMEOUT_MS,
+    })
     if (ticket !== snapshotRequest || !data.value) return
     data.value = {
       ...data.value,

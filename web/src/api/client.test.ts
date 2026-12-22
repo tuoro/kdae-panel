@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getJSON, postJSON, READ_TIMEOUT_MS } from './client'
+import { getJSON, POLL_TIMEOUT_MS, postJSON } from './client'
 
 function hangingFetch() {
   let aborted = false
@@ -18,20 +18,20 @@ describe('api client', () => {
     vi.unstubAllGlobals()
   })
 
-  it('读取请求超时后中止并给出中文提示', async () => {
+  it('轮询读取超时后中止并给出中文提示', async () => {
     vi.useFakeTimers()
     const { wasAborted } = hangingFetch()
-    const pending = getJSON('/api/v1/connections')
+    const pending = getJSON('/api/v1/connections', { timeoutMs: POLL_TIMEOUT_MS })
     const rejection = expect(pending).rejects.toMatchObject({
       code: 'request_timeout',
       message: '请求超时，请稍后重试',
     })
-    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS)
+    await vi.advanceTimersByTimeAsync(POLL_TIMEOUT_MS)
     await rejection
     expect(wasAborted()).toBe(true)
   })
 
-  it('慢请求不被读取超时误伤', async () => {
+  it('默认不限时，慢请求不被误伤', async () => {
     vi.useFakeTimers()
     const signals: AbortSignal[] = []
     const resolvers: Array<(response: Response) => void> = []
@@ -40,7 +40,7 @@ describe('api client', () => {
       resolvers.push(resolve)
     })))
     const post = postJSON('/api/v1/dae/install', { version: 'v1' })
-    const list = getJSON('/api/v1/dae/versions?source=official', { timeoutMs: 0 })
+    const list = getJSON('/api/v1/dae/versions?source=official')
     await vi.advanceTimersByTimeAsync(60_000)
     expect(signals).toHaveLength(2)
     expect(signals.every((signal) => !signal.aborted)).toBe(true)

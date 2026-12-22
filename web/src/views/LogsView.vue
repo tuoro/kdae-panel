@@ -17,7 +17,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { RefreshOutline, SearchOutline } from '@vicons/ionicons5'
-import { getJSON } from '../api/client'
+import { getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type { LogEntry } from '../types/api'
 import { formatDateTime } from '../utils/format'
 import {
@@ -92,7 +92,10 @@ async function load(silent = false) {
   loadController = controller
   if (!silent) loading.value = true
   try {
-    const next = await getJSON<LogEntry[]>(`/api/v1/logs?limit=${limit.value}`, { signal: controller.signal })
+    const next = await getJSON<LogEntry[]>(
+      `/api/v1/logs?limit=${limit.value}`,
+      silent ? { signal: controller.signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : { signal: controller.signal },
+    )
     if (ticket !== loadRequest) return
     entries.value = next
     errorMessage.value = ''

@@ -96,7 +96,7 @@ async function downloadSysdump() {
 
 async function loadPanelUpdate() {
   try {
-    panelUpdate.value = await getJSON<PanelUpdatePayload>('/api/v1/panel/update', { timeoutMs: 0 })
+    panelUpdate.value = await getJSON<PanelUpdatePayload>('/api/v1/panel/update')
     updateError.value = ''
   } catch (error) {
     updateError.value = error instanceof Error ? error.message : '读取面板更新设置失败'

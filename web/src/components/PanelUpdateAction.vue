@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { NButton, NIcon, useDialog, useMessage } from 'naive-ui'
 import { CloudDownloadOutline } from '@vicons/ionicons5'
-import { getJSON, postJSON, putJSON } from '../api/client'
+import { getJSON, POLL_TIMEOUT_MS, postJSON, putJSON } from '../api/client'
 import type { PanelUpdatePayload, PanelUpdateStatus } from '../types/api'
 
 const props = withDefaults(defineProps<{
@@ -93,7 +93,7 @@ async function waitForRestart(expected?: string) {
   while (Date.now() < deadline) {
     await new Promise((resolve) => window.setTimeout(resolve, 2000))
     try {
-      const health = await getJSON<{ version: string }>('/api/v1/health')
+      const health = await getJSON<{ version: string }>('/api/v1/health', { timeoutMs: POLL_TIMEOUT_MS })
       if (!expected || health.version === expected) {
         window.location.reload()
         return
