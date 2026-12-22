@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +27,6 @@ type fakeDae struct {
 	nodes       string
 	settings    string
 	runtime     string
-	outbounds   string
 	// gone 大于零时，带游标的请求先返回这么多次 410。
 	gone       int
 	flowLimits []string
@@ -49,12 +49,6 @@ func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		_, _ = writer.Write([]byte(f.runtime))
-	case "/api/v1/runtime/outbounds":
-		if f.outbounds == "" {
-			http.NotFound(writer, request)
-			return
-		}
-		_, _ = writer.Write([]byte(f.outbounds))
 	case "/api/v1/connections":
 		_, _ = writer.Write([]byte(f.connections))
 	case "/api/v1/nodes":
@@ -109,87 +103,29 @@ const emptyConnections = `{"truncated":false,"tcp":[],"udp":[]}`
 
 func none(string) bool { return false }
 
-func TestRuntimeReadsLifecycleTrafficAndRates(t *testing.T) {
-	settings := start(t, &fakeDae{runtime: `{
-		"lifecycle":{"state":"suspended"},
-		"traffic":{
-			"counter_since":"2026-01-01T00:00:00Z",
-			"bytes":{"upload":"123","download":"456"},
-			"rates":{"upload_bytes_per_second":"7","download_bytes_per_second":"8"}
-		}
-	}`})
+func TestRuntime(t *testing.T) {
+	settings := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"suspended"},"traffic":{"counter_since":"a",
+		"bytes":{"upload":"18446744073709551615","download":"456"},
+		"rates":{"upload_bytes_per_second":"7","download_bytes_per_second":"8"}}}`})
 	runtime, err := New().Runtime(context.Background(), settings)
-	if err != nil {
-		t.Fatalf("Runtime err = %v", err)
+	if err != nil || runtime.State != "suspended" || runtime.Traffic == nil ||
+		*runtime.Traffic != (Traffic{Since: "a", Total: Bytes{math.MaxUint64, 456}, Rate: Bytes{7, 8}}) {
+		t.Fatalf("runtime = %+v %+v，err=%v", runtime, runtime.Traffic, err)
 	}
-	if runtime.State != "suspended" || runtime.CounterSince == nil || *runtime.CounterSince != "2026-01-01T00:00:00Z" {
-		t.Fatalf("runtime = %+v", runtime)
-	}
-	if runtime.UploadBytes == nil || *runtime.UploadBytes != 123 || runtime.DownloadBytes == nil || *runtime.DownloadBytes != 456 {
-		t.Fatalf("bytes = %+v", runtime)
-	}
-	if runtime.UploadRate == nil || *runtime.UploadRate != 7 || runtime.DownloadRate == nil || *runtime.DownloadRate != 8 {
-		t.Fatalf("rates = %+v", runtime)
-	}
-
-	// null 和缺失都必须保留 nil，不能当成 0。
-	missing := start(t, &fakeDae{runtime: `{
-		"lifecycle":{"state":"running"},
-		"traffic":{"counter_since":"c","bytes":{"upload":null,"download":"0"},"rates":{"upload_bytes_per_second":null,"download_bytes_per_second":"5"}}
-	}`})
-	blank, err := New().Runtime(context.Background(), missing)
-	if err != nil {
-		t.Fatalf("Runtime missing fields err = %v", err)
-	}
-	if blank.UploadBytes != nil || blank.UploadRate != nil {
-		t.Fatalf("null 被解析成有值: %+v", blank)
-	}
-	if blank.DownloadBytes == nil || *blank.DownloadBytes != 0 || blank.DownloadRate == nil || *blank.DownloadRate != 5 {
-		t.Fatalf("0 被解析成没有: %+v", blank)
-	}
-	noTraffic := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"reloading"}}`})
-	empty, err := New().Runtime(context.Background(), noTraffic)
-	if err != nil || empty.State != "reloading" || empty.UploadBytes != nil || empty.CounterSince != nil {
-		t.Fatalf("无 traffic 字段: runtime=%+v err=%v", empty, err)
+	// 没有流量计数时留空，不能当成零流量。
+	for _, body := range []string{`{"lifecycle":{"state":"running"}}`, `{"lifecycle":{"state":"running"},"traffic":{"counter_since":null,"bytes":{"upload":null,"download":null},"rates":null}}`} {
+		runtime, err := New().Runtime(context.Background(), start(t, &fakeDae{runtime: body}))
+		if err != nil || runtime.State != "running" || runtime.Traffic != nil {
+			t.Fatalf("%s: runtime = %+v，err=%v", body, runtime, err)
+		}
 	}
 	// 端点不可用时返回错误，由调用方退回面板记录，不能当成已暂停。
 	if _, err := New().Runtime(context.Background(), start(t, &fakeDae{})); err == nil {
-		t.Fatal("缺少运行状态端点时应返回错误")
+		t.Fatal("缺少运行状态端点时应报错")
 	}
 }
 
-func TestOutboundsReadsDecimalCountersAndKeepsMissing(t *testing.T) {
-	settings := start(t, &fakeDae{outbounds: `{
-		"observed_at":"2026-01-01T00:00:00Z",
-		"counter_since":"c",
-		"outbounds":[
-			{"name":"proxy","kind":"group","active_connections":2,"total_connections":"3","upload_bytes":"4","download_bytes":"5","errors":"0"},
-			{"name":"zero","kind":"builtin","active_connections":0,"total_connections":"0","upload_bytes":"0","download_bytes":"0","errors":"0"},
-			{"name":"missing","active_connections":0,"total_connections":null,"upload_bytes":null,"download_bytes":""}
-		]
-	}`})
-	outbounds, err := New().Outbounds(context.Background(), settings)
-	if err != nil {
-		t.Fatalf("Outbounds err = %v", err)
-	}
-	if len(outbounds) != 3 {
-		t.Fatalf("outbounds count = %d", len(outbounds))
-	}
-	proxy := outbounds[0]
-	if proxy.Name != "proxy" || proxy.Active != 2 || proxy.Connections == nil || *proxy.Connections != 3 ||
-		proxy.Upload == nil || *proxy.Upload != 4 || proxy.Download == nil || *proxy.Download != 5 {
-		t.Fatalf("proxy = %+v", proxy)
-	}
-	if outbounds[1].Upload == nil || *outbounds[1].Upload != 0 || outbounds[1].Download == nil || *outbounds[1].Download != 0 {
-		t.Fatalf("zero outbound = %+v", outbounds[1])
-	}
-	if outbounds[2].Connections != nil || outbounds[2].Upload != nil || outbounds[2].Download != nil {
-		t.Fatalf("missing values should be nil: %+v", outbounds[2])
-	}
-	if _, err := New().Outbounds(context.Background(), start(t, &fakeDae{})); err == nil {
-		t.Fatal("缺少 outbounds 端点时应返回错误")
-	}
-}
+// 总数取 kdae 报告的 total_tcp + total_udp；截断标记沿用 kdae 的 truncated 定义。
 func TestCollectReportsActiveTotals(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{

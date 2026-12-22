@@ -165,7 +165,7 @@ type connectionTracker struct {
 	pidCache      connectionPIDCache
 	native        connectionNativeClient
 	outline       connectionOutlineReader
-	traffic       *trafficRecorder
+	traffic       trafficRecorder
 	supportMu     sync.Mutex
 	supportCache  nativeSupportCache
 
@@ -214,7 +214,7 @@ func registerConnectionRoutes(
 	tracker := &connectionTracker{
 		dae: daeService, host: hostService, configuration: configuration,
 		snapshotter: snapshotter, store: daeconn.NewStore(),
-		native: native, outline: outline, traffic: newTrafficRecorder(), source: connectionSourceLog,
+		native: native, outline: outline, source: connectionSourceLog,
 		accepted: daeconn.NewTimeline(connectionsMaxWindow),
 		dropped:  daeconn.NewTimeline(connectionsMaxWindow),
 

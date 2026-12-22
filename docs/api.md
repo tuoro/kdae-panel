@@ -364,11 +364,9 @@ X-CSRF-Token: <csrfToken>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/dae/traffic` | 最近 24 个 2.5 分钟桶、当前速率和出站累计计数 |
+| `GET` | `/dae/traffic` | 最近一小时的流量、现在的速度和各出站的累计流量 |
 
-需要有效的面板会话。接口读取 dae 配置里的 `api` 段；错误码与节点分组共用一套（`dae_api_disabled`、`dae_api_unreachable`、`dae_api_unauthorized`、`dae_api_error` 等），中文主文案不会直接展示 dae 英文错误。
-
-响应：
+需要有效的面板会话，错误码与[节点分组](#节点分组)相同。
 
 ```json
 {
@@ -378,19 +376,17 @@ X-CSRF-Token: <csrfToken>
     { "at": 1797931050, "upload": 0, "download": 0, "seconds": 0 }
   ],
   "rate": { "upload": 1024, "download": 8192 },
-  "since": "2026-12-22T09:00:00Z",
   "outbounds": [
-    { "name": "proxy", "active": 2, "connections": 30, "upload": 4096, "download": 65536 },
-    { "name": "direct", "active": 0, "connections": 0, "upload": 0, "download": 0 }
+    { "name": "proxy", "active": 2, "upload": 4096, "download": 65536 },
+    { "name": "direct", "active": 0, "upload": 0, "download": 0 }
   ]
 }
 ```
 
-- `buckets` 固定 24 个，从旧到新；`at` 是桶起点（Unix 秒），对齐到 150 秒整点；每个桶只有上传字节、下载字节和覆盖秒数三个数。`seconds` 为 0 表示这段时间不知道（面板刚启动、dae 重启/暂停或采集中断），不是 0 流量；`seconds` 大于 0 时，平均速度 = 字节 ÷ 覆盖秒数。当前桶未满时也可以直接按这个公式算。
-- 采集器每 10 秒在连接采集成功时顺手读一次 `/runtime`。首次读取只建立基线；`counter_since` 变化、累计值回退、两次读取相隔超过 30 秒或系统时间倒退时也只重建基线，不把跨边界的差值记进桶，不按时间摊开。正常一次读取把差值和经过的秒数一起记入采样时刻所在的桶；同一秒的重复读取不会重复计数。面板重启后从头积累，内存只保留固定 24 个桶。
-- `rate` 是本次请求现读 `/runtime` 的最近 1 秒上下行速度（字节/秒），不会使用 10 秒前的旧采样；`since` 是 `/runtime` 的 `counter_since`（计数起点）。源字段缺失或为 null 时对应值为 `null`，与 0 区分。
-- `outbounds` 来自 `/runtime/outbounds`，按上传加下载从大到小排序（相同时按名称）；字节、连接数在本面板响应里是数字，全为 0 的出站也会返回。出站累计值是 dae 本次计数起点以来的值，不是最近一小时的窗口值。
-- 只统计经过 dae 用户态的流量；内核直接转发的直连等不经过用户态的数据不算在内。不采用 kdae 自带的 `/runtime/traffic/history`：它一小时最多给 180 个从 0.25 秒桶中抽出的样本，不是平均值，不能当连续流量使用。
+- `buckets`：固定 24 个，从旧到新，最后一个是当前的。`seconds` 是其中真正观测到的秒数，平均速度 = 字节 ÷ `seconds`；为 0 表示不知道（面板刚启动、dae 重启或读取中断），不是没有流量。
+- `rate`：最近一秒的速度（字节每秒），请求时现读；dae 没有给出计数时为 `null`。
+- `outbounds`：dae 启动以来的累计字节和进行中的连接数，按流量从大到小。
+- 只含经过 dae 用户态的流量，内核直接转发的直连不在内。
 
 ## 节点分组
 

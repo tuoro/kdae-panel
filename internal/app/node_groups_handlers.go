@@ -63,37 +63,26 @@ func writeDaeRouteError(writer http.ResponseWriter, err error) {
 	}
 }
 
-// enabledDaeAPISettings 是节点分组与流量路由共用的读取 api 段入口。
-func enabledDaeAPISettings(configuration configReader) func(context.Context) (daeconfig.APISettings, error) {
-	return func(ctx context.Context) (daeconfig.APISettings, error) {
-		_, location, err := readDaeAPIConfig(ctx, configuration)
-		if err != nil {
-			return daeconfig.APISettings{}, &apiError{http.StatusServiceUnavailable, "dae_api_error", "读取 dae 配置失败，请稍后重试"}
-		}
-		if !location.Settings.Enabled {
-			return daeconfig.APISettings{}, &apiError{http.StatusConflict, "dae_api_disabled", "dae API 没有开启；请先开启原生 API 并重启 dae"}
-		}
-		return location.Settings, nil
-	}
-}
-
-func daeRouteHandler(readSettings func(context.Context) (daeconfig.APISettings, error), run func(http.ResponseWriter, *http.Request, daeconfig.APISettings) error) http.HandlerFunc {
+// daeRouteHandler 供需要 dae API 的接口共用：读出 api 段再执行，错误统一转成面板的错误码。
+func daeRouteHandler(configuration configReader, run func(http.ResponseWriter, *http.Request, daeconfig.APISettings) error) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		settings, err := readSettings(request.Context())
+		_, location, err := readDaeAPIConfig(request.Context(), configuration)
 		if err != nil {
-			writeDaeRouteError(writer, err)
+			writeDaeRouteError(writer, &apiError{http.StatusServiceUnavailable, "dae_api_error", "读取 dae 配置失败，请稍后重试"})
 			return
 		}
-		if err := run(writer, request, settings); err != nil {
+		if !location.Settings.Enabled {
+			writeDaeRouteError(writer, &apiError{http.StatusConflict, "dae_api_disabled", "dae API 没有开启；请先开启原生 API 并重启 dae"})
+			return
+		}
+		if err := run(writer, request, location.Settings); err != nil {
 			writeDaeRouteError(writer, mapDaeError(err))
 		}
 	}
 }
 
 func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, configuration configReader) {
-	readSettings := enabledDaeAPISettings(configuration)
-
-	router.HandleFunc("GET /api/v1/dae/groups", daeRouteHandler(readSettings, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("GET /api/v1/dae/groups", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		result, err := client.Groups(request.Context(), settings)
 		if err != nil {
 			return err
@@ -102,7 +91,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("PUT /api/v1/dae/groups/{id}/selection", daeRouteHandler(readSettings, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("PUT /api/v1/dae/groups/{id}/selection", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		var payload struct {
 			Member string `json:"member"`
 		}
@@ -120,7 +109,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("DELETE /api/v1/dae/groups/{id}/selection", daeRouteHandler(readSettings, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("DELETE /api/v1/dae/groups/{id}/selection", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		if err := client.ClearSelection(request.Context(), settings, request.PathValue("id")); err != nil {
 			return err
 		}
@@ -128,7 +117,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("POST /api/v1/dae/groups/{id}/probe", daeRouteHandler(readSettings, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("POST /api/v1/dae/groups/{id}/probe", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		var payload struct {
 			Members []string `json:"members"`
 		}

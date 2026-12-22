@@ -113,8 +113,8 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 	tracker.ingestNativeLocked(ctx, batch, status)
 	tracker.logsOK = true
 	tracker.syncedAt = time.Now()
-	if runtime, runtimeErr := tracker.native.Runtime(ctx, settings); runtimeErr == nil && tracker.traffic != nil {
-		tracker.traffic.observe(time.Now(), runtime)
+	if runtime, runtimeErr := tracker.native.Runtime(ctx, settings); runtimeErr == nil && runtime.Traffic != nil {
+		tracker.traffic.observe(time.Now(), *runtime.Traffic)
 	}
 	return true
 }
