@@ -140,7 +140,7 @@ X-CSRF-Token: <csrfToken>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/dae/install` | 安装状态与当前任务 |
-| `GET` | `/dae/versions?source=official\|kdae` | 上游与本地版本，`limit` 1–100，默认 30 |
+| `GET` | `/dae/versions?source=kdae\|official` | 上游与本地版本，`limit` 1–100，默认 30 |
 | `GET` | `/dae/compatibility` | 读取预检任务 |
 | `POST` | `/dae/compatibility` | 下载并预检某个版本，不替换当前二进制 |
 | `POST` | `/dae/install` | 安装指定版本 |
@@ -154,7 +154,7 @@ X-CSRF-Token: <csrfToken>
 { "source": "kdae", "ref": "30187784287", "label": "d63a0c1" }
 ```
 
-`source` 只接受 `official` 和 `kdae`。`ref` 对官方是发布 tag，对 kdae 是构建编号。版本管理任务同一时刻只能有一个，重复提交返回 `409 install_in_progress`。
+`source` 只接受 `kdae` 和 `official`。`ref` 对 kdae 是构建编号，对官方是发布 tag。版本管理任务同一时刻只能有一个，重复提交返回 `409 install_in_progress`。
 
 **安装状态**中三个平台字段含义不同，不能互相替代：
 

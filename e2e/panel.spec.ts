@@ -950,17 +950,18 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   await test.step('预检并切换直接进入安装事务且不再二次确认', async () => {
     let installRequests = 0
     let compatibilityRequests = 0
+    const versionSources: string[] = []
     await page.route('**/api/v1/dae/install', async (route) => {
       if (route.request().method() === 'POST') {
         installRequests++
         expect(route.request().postDataJSON()).toEqual({
-          source: 'official', ref: 'v1.9.0', label: 'v1.9.0',
+          source: 'kdae', ref: '123456789', label: 'a1b2c3d',
         })
         await route.fulfill({
           status: 202,
           contentType: 'application/json',
           body: JSON.stringify({
-            job: { phase: 'downloading', source: 'official', ref: 'v1.9.0', label: 'v1.9.0' },
+            job: { phase: 'downloading', source: 'kdae', ref: '123456789', label: 'a1b2c3d' },
           }),
         })
         return
@@ -981,13 +982,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         }),
       })
     })
-    await page.route('**/api/v1/dae/versions**', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({ versions: [{
-        source: 'official', ref: 'v1.9.0', label: 'v1.9.0', description: '待切换版本',
-        publishedAt: '2026-07-01T00:00:00Z', installable: true,
-      }] }),
-    }))
+    await page.route('**/api/v1/dae/versions**', (route) => {
+      versionSources.push(new URL(route.request().url()).searchParams.get('source') || '')
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ versions: [{
+          source: 'kdae', ref: '123456789', label: 'a1b2c3d', description: '待切换版本',
+          publishedAt: '2026-07-01T00:00:00Z', installable: true,
+        }] }),
+      })
+    })
     await page.route('**/api/v1/dae/compatibility', async (route) => {
       compatibilityRequests++
       await route.fulfill({
@@ -997,7 +1001,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     })
 
     await page.goto('/versions')
-    await page.locator('tr', { hasText: 'v1.9.0' }).getByRole('button', { name: '预检并切换' }).click()
+    const sourceTabs = page.getByRole('tab')
+    await expect(sourceTabs.first()).toHaveText('kdae 分支')
+    await expect(sourceTabs.first()).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => versionSources[0]).toBe('kdae')
+    const headline = page.locator('.version-headline')
+    await expect(headline.locator('.version-headline-copy strong')).toHaveText('v2.0.0')
+    await expect(headline.getByText(/有更新/)).toHaveCount(0)
+    await expect(headline.getByText(/已是/)).toHaveCount(0)
+    await expect(headline.getByRole('button', { name: /预检并切换到/ })).toHaveCount(0)
+    await page.locator('tr', { hasText: 'a1b2c3d' }).getByRole('button', { name: '预检并切换' }).click()
     await expect.poll(() => installRequests).toBe(1)
     await expect(page.locator('.n-dialog')).toHaveCount(0)
     expect(compatibilityRequests).toBe(0)
@@ -1045,32 +1058,41 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         }),
       })
     })
-    await page.route('**/api/v1/dae/versions**', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        versions: [
-          {
-            source: 'official', ref: 'v2.0.0', label: 'v2.0.0', description: '当前稳定版',
-            publishedAt: '2026-07-09T00:00:00Z', installable: true, cached: true,
-            cachedAt: '2026-07-30T00:00:00Z', cachedBytes: 33_554_432,
-          },
-          {
-            source: 'official', ref: 'v1.8.0', label: 'v1.8.0', description: '历史稳定版',
-            publishedAt: '2026-06-12T00:00:00Z', installable: true,
-          },
-          {
-            source: 'official', ref: 'v1.7.2', label: 'v1.7.2', description: '历史稳定版',
-            publishedAt: '2026-05-18T00:00:00Z', installable: true,
-          },
-          {
-            // 后端保持上游时间顺序，本地旧版本可能落在很后面；页面应把它提到当前版本之后。
-            source: 'official', ref: 'v1.9.0', label: 'v1.9.0', description: '已保存在本机',
-            publishedAt: '2026-07-01T00:00:00Z', installable: true, cached,
-            cachedAt: '2026-07-30T00:00:00Z', cachedBytes: 33_554_432,
-          },
-        ],
-      }),
-    }))
+    await page.route('**/api/v1/dae/versions**', (route) => {
+      const requested = new URL(route.request().url()).searchParams.get('source')
+      if (requested !== 'official') {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ versions: [] }),
+        })
+      }
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          versions: [
+            {
+              source: 'official', ref: 'v2.0.0', label: 'v2.0.0', description: '当前稳定版',
+              publishedAt: '2026-07-09T00:00:00Z', installable: true, cached: true,
+              cachedAt: '2026-07-30T00:00:00Z', cachedBytes: 33_554_432,
+            },
+            {
+              source: 'official', ref: 'v1.8.0', label: 'v1.8.0', description: '历史稳定版',
+              publishedAt: '2026-06-12T00:00:00Z', installable: true,
+            },
+            {
+              source: 'official', ref: 'v1.7.2', label: 'v1.7.2', description: '历史稳定版',
+              publishedAt: '2026-05-18T00:00:00Z', installable: true,
+            },
+            {
+              // 后端保持上游时间顺序，本地旧版本可能落在很后面；页面应把它提到当前版本之后。
+              source: 'official', ref: 'v1.9.0', label: 'v1.9.0', description: '已保存在本机',
+              publishedAt: '2026-07-01T00:00:00Z', installable: true, cached,
+              cachedAt: '2026-07-30T00:00:00Z', cachedBytes: 33_554_432,
+            },
+          ],
+        }),
+      })
+    })
     await page.route('**/api/v1/dae/cache', async (route) => {
       if (route.request().method() !== 'DELETE') return route.continue()
       deleted = route.request().postDataJSON()
@@ -1079,12 +1101,14 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     })
 
     await page.goto('/versions')
+    await page.getByRole('tab', { name: '官方 dae' }).click()
     await expect(page.getByText('正在验证配置并替换二进制，随后会重启 dae，期间连接会短暂中断…')).toBeVisible()
     await expect(page.getByText(/发现上一次安装留下的暂存备份/)).toHaveCount(0)
     await expect(page.getByText(/磁盘上的二进制与面板记录不一致/)).toHaveCount(0)
 
     applying = false
     await page.reload()
+    await page.getByRole('tab', { name: '官方 dae' }).click()
     const installCard = page.locator('.n-card', { hasText: '当前安装' }).first()
     await expect(installCard.getByText('x86_64', { exact: true })).toBeVisible()
     await expect(installCard.getByText('x86_64_v3_avx2', { exact: true })).toBeVisible()
@@ -1557,7 +1581,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
           status: {
             binaryPath: '/usr/bin/dae', platform: 'linux-amd64', ready: true, present: true,
             version: 'dae version v2.0.0',
-            managed: { source: 'official', ref: 'v2.0.0', label: 'v2.0.0', installedAt: '2026-07-30T00:00:00Z', sha256: 'e2e' },
+            managed: { source: 'kdae', ref: '200', label: 'v2.0.0', installedAt: '2026-07-30T00:00:00Z', sha256: 'e2e' },
             rollbackAvailable: true, serviceActive: true,
           },
           job: { phase: 'idle' },
@@ -1567,7 +1591,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.route('**/api/v1/dae/versions**', (route) => route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({ versions: [{
-        source: 'official', ref: 'v2.0.0', label: 'v2.0.0', description: '稳定版本',
+        source: 'kdae', ref: '200', label: 'v2.0.0', description: '稳定版本',
         publishedAt: '2026-07-30T00:00:00Z', installable: true, cached: true,
         cachedBytes: 33554432, cachedAt: '2026-07-30T00:00:00Z',
       }] }),
