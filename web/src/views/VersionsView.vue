@@ -53,7 +53,7 @@ const status = ref<InstallStatus | null>(null)
 const provision = ref<InstallProvision | null>(null)
 const job = ref<InstallJob | null>(null)
 const versions = ref<UpstreamVersion[]>([])
-const source = ref<UpstreamSource>('official')
+const source = ref<UpstreamSource>('kdae')
 const loadError = ref('')
 const listError = ref('')
 const cacheDeleting = ref('')
@@ -74,6 +74,8 @@ const installPolling = useJobPolling({
 })
 
 const activeSource = computed(() => SOURCES.find((item) => item.value === source.value)!)
+// 来源不同只是浏览另一来源；不能把另一来源的最新版说成当前安装的更新。
+const sameSource = computed(() => status.value?.managed?.source === source.value)
 const installBusy = computed(() => job.value?.phase === 'downloading' || job.value?.phase === 'applying')
 const busy = installBusy
 const installedRef = computed(() => status.value?.managed?.ref || '')
@@ -113,8 +115,12 @@ const latestVersion = computed(() =>
   versions.value.find((item) => item.installable && !item.prerelease) ?? null)
 const currentVersionLabel = computed(() => {
   if (status.value?.drifted) return '已被外部替换'
+  // 安装接口的 label 可省略，安装记录可能只有 ref；列表命中时以上游标签为准。
   const managed = versions.value.find((item) => isInstalled(item))
   if (managed) return managed.label
+  const installed = status.value?.managed
+  if (installed?.label) return installed.label
+  if (installed?.ref) return installed.ref
   return (status.value?.version || '').trim() || '未知'
 })
 // 只有能确认当前版本、且最新版与它不同，才谈得上"有更新"。当前版本未知时
@@ -122,7 +128,7 @@ const currentVersionLabel = computed(() => {
 const updateAvailable = computed(() => {
   const latest = latestVersion.value
   if (!latest || firstInstall.value || status.value?.drifted) return false
-  if (!installedRef.value) return false
+  if (!sameSource.value) return false
   return !isInstalled(latest)
 })
 
@@ -499,7 +505,7 @@ onBeforeUnmount(() => {
     <div class="page-toolbar">
       <div>
         <h2>dae 版本</h2>
-        <NText depth="3">在官方发布与 kdae 构建之间切换，安装前校验、失败自动回滚</NText>
+        <NText depth="3">在 kdae 构建与官方发布之间切换，安装前校验、失败自动回滚</NText>
       </div>
       <NSpace class="version-toolbar-actions">
         <NButton
@@ -565,7 +571,7 @@ onBeforeUnmount(() => {
           <span v-if="updateAvailable" class="version-headline-note">
             {{ activeSource.label }}有更新 <code class="mono">{{ latestVersion?.label }}</code>
           </span>
-          <span v-else-if="latestVersion && !status?.drifted && installedRef" class="version-headline-note ok">
+          <span v-else-if="sameSource && latestVersion && !status?.drifted" class="version-headline-note ok">
             已是 {{ activeSource.label }}最新
           </span>
           <span v-else-if="!installedRef" class="version-headline-note">
