@@ -117,7 +117,15 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByRole('heading', { name: '创建管理员', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '完成初始化' })).toBeVisible()
     await capture(page, 'setup.png', 1600, 900)
-    await page.getByPlaceholder('至少 12 个字符').fill(PASSWORD)
+    const password = page.getByPlaceholder('至少 12 个字符')
+    await password.focus()
+    await page.getByRole('button', { name: '显示密码', exact: true }).click()
+    await expect(password).toBeFocused()
+    await expect(page.locator('.ui-field-error')).toHaveCount(0)
+    await page.getByRole('button', { name: '隐藏密码', exact: true }).click()
+    await expect(password).toBeFocused()
+    await expect(page.locator('.ui-field-error')).toHaveCount(0)
+    await password.fill(PASSWORD)
     await page.getByLabel('确认密码', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: '完成初始化' }).click()
     // 初始化成功即已登录，落在概览
@@ -1494,15 +1502,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const mobileConfig = mobileNav.getByRole('link', { name: '配置', exact: true })
     const mobileSystem = mobileNav.getByRole('link', { name: '系统', exact: true })
     await expect(mobileConfig).toHaveAttribute('aria-current', 'page')
-    const configTabs = page.getByRole('navigation', { name: '配置子页面', exact: true })
+    const configTabs = page.getByRole('tablist', { name: '配置子页面', exact: true })
     await expect(configTabs).toBeVisible()
-    await expect(configTabs.getByRole('link', { name: '代理配置', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(configTabs.getByRole('tab', { name: '代理配置', exact: true })).toHaveAttribute('aria-selected', 'true')
     await mobileSystem.click()
     await expect(page).toHaveURL(/\/versions$/)
-    const systemTabs = page.getByRole('navigation', { name: '系统子页面', exact: true })
+    const systemTabs = page.getByRole('tablist', { name: '系统子页面', exact: true })
     await expect(systemTabs).toBeVisible()
-    await systemTabs.getByRole('link', { name: 'Geo 数据', exact: true }).click()
+    await systemTabs.getByRole('tab', { name: 'Geo 数据', exact: true }).click()
     await expect(page).toHaveURL(/\/geo$/)
+    await expect(systemTabs.getByRole('tab', { name: 'Geo 数据', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(mobileSystem).toHaveAttribute('aria-current', 'page')
     await mobileOverview.click()
     await expect(page).toHaveURL(/\/$/)
@@ -1737,6 +1746,46 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(overflow).toBeLessThanOrEqual(1)
     await page.unroute('**/api/v1/service/actions/reload')
     await page.unroute('**/api/v1/service')
+  })
+
+  await test.step('更新弹层里的升级动作先收起弹层再打开确认框', async () => {
+    const targetPanelVersion = 'v1.0.0'
+    await page.route('**/api/v1/panel/update', (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          check: { current: 'v0.9.6', latest: targetPanelVersion, updateAvailable: true, checkedAt: '2026-07-30T00:00:00Z' },
+          status: {
+            current: 'v0.9.6',
+            binaryPath: '/usr/bin/kdae-panel',
+            platform: 'linux/amd64',
+            enabled: true,
+            updatable: true,
+            channel: 'stable',
+          },
+        }),
+      })
+    })
+    for (const viewport of [{ width: 1600, height: 1120 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      await page.goto('/')
+      const bell = page.getByRole('button', { name: '面板有新版本', exact: true })
+      await expect(bell).toBeVisible()
+      await bell.click()
+      const popover = page.locator('#update-popover')
+      await expect(popover).toBeVisible()
+      await popover.getByRole('button', { name: '立即升级', exact: true }).click()
+      await expect(popover).not.toBeVisible()
+      await expect(page.locator('[popover]:popover-open')).toHaveCount(0)
+      const dialog = page.locator('.n-dialog').filter({ hasText: '升级面板到' })
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(dialog).not.toBeVisible()
+      await expect(popover).not.toBeVisible()
+    }
+    await page.unroute('**/api/v1/panel/update')
+    await page.setViewportSize({ width: 1600, height: 1120 })
   })
 
   await test.step('退出后凭密码重新登录并回到站内 redirect', async () => {

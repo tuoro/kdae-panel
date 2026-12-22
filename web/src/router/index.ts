@@ -5,6 +5,7 @@ const router = createRouter({
   history: createWebHistory(),
   scrollBehavior: () => ({ top: 0 }),
   routes: [
+    ...(import.meta.env.DEV ? [{ path: '/ui', name: 'ui-kit', component: () => import('../views/UiKitView.vue'), meta: { public: true, title: '组件清单' } }] : []),
     {
       path: '/setup',
       name: 'setup',
@@ -39,6 +40,8 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  // DEV 组件清单不请求接口，也不依赖登录态；必须在 bootstrap 前放行。
+  if (import.meta.env.DEV && to.name === 'ui-kit') return true
   const auth = useAuthStore()
   try {
     await auth.bootstrap()

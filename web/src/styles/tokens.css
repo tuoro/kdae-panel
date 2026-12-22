@@ -1,4 +1,4 @@
-/* 来源仓库：tuoro/kixdns-panel（web/src/styles/），提交 ce34de1dd82143eb81fab777a1b09a0cf4194a09；GPL-3.0。 */
+/* 来源仓库：tuoro/kixdns-panel（web/src/styles/tokens.css），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。 */
 /* ============================================================
    KixDNS Panel · 设计 token
    唯一事实来源。组件里不允许出现字面量色值、字号、圆角、间距。
@@ -214,23 +214,23 @@
   --shadow-xs: 0 1px 2px rgba(15, 20, 19, .05);       /* 次要按钮：白底细边下面一层极淡的影子，看得出能按 / secondary buttons: a faint lift under the white face, so it reads as pressable */
 
   /* ---------- 动效刻度 ----------
-     四档时长、三条曲线、三档位移，全站只用这些。关闭比打开快；回弹只给出现；
-     感觉慢就缩短时长，不加延迟。系统开了「减少动态效果」时只留颜色和透明度。
-     Four durations, three curves, three distances, and nothing else. Closing
-     is faster than opening; overshoot is for entrances only; if it feels slow,
-     shorten it rather than delay it. Under reduced motion only colour and
-     opacity change. */
-  --m-quick: 150ms;  /* 关闭、文字切换、悬停与按下 / close, text swap, hover and press */
-  --m-base: 250ms;   /* 打开、页签指示块、图标切换 / open, tab indicator, icon swap */
-  --m-slow: 400ms;   /* 展开一行、骨架换内容 / expanding a row, skeleton to content */
-  --m-emph: 500ms;   /* 数字弹入、完成对勾 / number pop-in, completion check */
-  --m-spin: 800ms;   /* 加载圈转一圈，不是界面过渡 / one spinner turn, not a transition */
-  --ease-out: cubic-bezier(.22, 1, .36, 1);      /* 开合与位移 / opening, closing, moving */
-  --ease-in-out: cubic-bezier(.65, 0, .35, 1);   /* 原地切换 / swapping in place */
-  --ease-pop: cubic-bezier(.34, 1.36, .64, 1);   /* 只给出现 / entrances only */
-  --move-1: 4px;   /* 文字切换 / text swap */
-  --move-2: 8px;   /* 数字、提示条、出错抖动 / numbers, banners, error shake */
-  --move-3: 12px;  /* 展开的内容 / expanding content */
+     三档时长、一条弹簧曲线、两档位移，全站只用这些。弹簧量自一段高水准的交互示范：阻尼比 0.9，起步先加速约 50 毫秒，
+     再长长地收住，不回弹（过冲 0.15%，看不出）；时长取它停稳的那一刻。关闭比打开快；感觉慢就缩短时长，不加延迟。
+     回弹只留给松手甩出去和完成的那一下，眼下没有这种地方，所以没有回弹曲线。系统开了「减少动态效果」时只留颜色和透明度。
+     Three durations, one spring curve, two distances, and nothing else. The spring is measured from a reel of
+     well-made interactions: damping ratio 0.9, speeding up for about 50 ms, then a long settle with no visible
+     overshoot (0.15%); a duration is the moment it comes to rest. Closing is faster than opening; if it feels slow,
+     shorten it rather than delay it. Overshoot is kept for a release with momentum and for the moment something
+     completes; nothing needs it yet, so there is no overshoot curve. Under reduced motion only colour and opacity change. */
+  --m-quick: 150ms;   /* 关闭、悬停与按下 / close, hover and press */
+  --m-base: 250ms;    /* 打开、页签指示块、数字滚动、完成对勾 / open, tab indicator, rolling digits, completion check */
+  --m-slow: 350ms;    /* 展开一行、骨架换内容 / expanding a row, skeleton to content */
+  --m-stagger: 25ms;  /* 依次动的间隔：数字从左到右逐位 / the step between things that move in turn: digits left to right */
+  --m-spin: 800ms;    /* 加载圈转一圈，不是界面过渡 / one spinner turn, not a transition */
+  --ease-spring: linear(0, .054, .175, .318, .459, .585, .69, .775, .841, .89, .926, .952, .97, .983, .991, .996, 1);  /* 位移、开合、换色 / moving, opening, closing, colour */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);  /* 来回扫的加载条 / the to-and-fro loading bar */
+  --move-1: 4px;   /* 换上来的内容、出错抖动 / swapped-in content, error shake */
+  --move-2: 8px;   /* 提示条、保存栏、底边升起的面板 / banners, the save bar, sheets rising from the bottom */
 }
 
 /* 手机：字号放大一档、控件回到 36 / 30（用户定的手机尺寸），列表和表单在手指下仍然够大

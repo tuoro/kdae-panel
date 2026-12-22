@@ -34,6 +34,9 @@ jobs:
           npm test --prefix web
           npm run build --prefix web
 
+      - name: 设计 token 棘轮
+        run: bash scripts/check-design-tokens.sh
+
       - name: 确认嵌入资源已同步
         run: git diff --exit-code -- internal/webui/dist
 

@@ -1,4 +1,4 @@
-/* 来源仓库：tuoro/kixdns-panel（web/src/styles/fonts.css 与字体文件），提交 ce34de1dd82143eb81fab777a1b09a0cf4194a09；GPL-3.0。 */
+/* 来源仓库：tuoro/kixdns-panel（web/src/styles/fonts.css 与字体文件），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。 */
 /* 打包进面板的两种拉丁字体：Inter 负责界面里的拉丁字母和数字（400–700 可变字重），IBM Plex Mono 负责机器值（400/600）。中文使用各平台中文字体。只打包实际用到的拉丁子集和字重，文件随包离线提供。 */
 @font-face {
   font-family: "Inter";

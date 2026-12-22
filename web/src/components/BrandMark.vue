@@ -1,4 +1,4 @@
-<!-- 来源仓库：tuoro/kixdns-panel（web/src/components/BrandMark.vue），提交 ce34de1dd82143eb81fab777a1b09a0cf4194a09；GPL-3.0。 -->
+<!-- 来源仓库：tuoro/kixdns-panel（web/src/components/BrandMark.vue），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。 -->
 <template>
   <svg class="brand-mark" viewBox="10.75 11 42 42" aria-hidden="true" focusable="false">
     <rect x="13" y="13" width="11" height="38" rx="3" fill="currentColor" />
