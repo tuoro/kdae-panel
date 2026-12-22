@@ -100,6 +100,33 @@ func TestEnableAPIKeepsWhatTheUserWrote(t *testing.T) {
 	}
 }
 
+func TestBindsInterface(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		bound   bool
+	}{
+		{name: "都没声明", content: "global { log_level: info }", bound: false},
+		{name: "空局域网", content: "global { lan_interface: '' }", bound: false},
+		{name: "空广域网", content: `global { wan_interface: "" }`, bound: false},
+		{name: "局域网", content: "global { lan_interface: br-lan }", bound: true},
+		{name: "广域网", content: "global { wan_interface: eth0 }", bound: true},
+		{name: "引号内逗号分隔", content: "global { lan_interface: 'br-lan,docker0' }", bound: true},
+		{name: "裸值逗号分隔", content: "global { lan_interface: a,b }", bound: true},
+		{name: "同一文件两个 global 段", content: "global { log_level: info }\nglobal { wan_interface: eth0 }", bound: true},
+		{name: "同一段先空后非空", content: "global { lan_interface: '' lan_interface: a,b }", bound: true},
+		{name: "注释里的不算", content: "# global { wan_interface: eth0 }\nglobal {}", bound: false},
+		{name: "嵌套段里的不算", content: "routing { rule { wan_interface: eth0 } }\nglobal {}", bound: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := BindsInterface(test.content); got != test.bound {
+				t.Fatalf("BindsInterface = %v，期望 %v", got, test.bound)
+			}
+		})
+	}
+}
+
 func TestIncludes(t *testing.T) {
 	content := "# include { no.dae }\ninclude {\n    config.d/*.dae # 模块\n    'api.dae'\n}\nglobal { include: x }"
 	if got := Includes(content); !slices.Equal(got, []string{"config.d/*.dae", "api.dae"}) {

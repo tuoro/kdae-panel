@@ -2243,7 +2243,7 @@ pre,
 }
 
 .card-alert {
-  margin-bottom: 14px;
+  margin-bottom: var(--space-4);
 }
 
 .service-suspended-copy,

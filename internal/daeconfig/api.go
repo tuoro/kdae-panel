@@ -18,33 +18,67 @@ type APISettings struct {
 	AllowAnonymousLoopback bool
 }
 
-// apiBlock 记录 api 段在原文中的位置，供就地修改时保留其余内容。
-type apiBlock struct {
+// configBlock 记录顶层配置段在原文中的位置，供就地修改时保留其余内容。
+type configBlock struct {
 	bodyStart int // 左花括号之后
-	fields    map[string]apiField
+	fields    map[string][]configField
 }
 
-type apiField struct {
+type configField struct {
 	value      string // 去掉引号后的内容
 	start, end int    // 值在原文中的范围，含引号
 }
 
+func (block configBlock) value(name string) string {
+	field, _ := block.first(name)
+	return field.value
+}
+
+func (block configBlock) first(name string) (configField, bool) {
+	fields := block.fields[name]
+	if len(fields) == 0 {
+		return configField{}, false
+	}
+	return fields[0], true
+}
+
 // API 读取 api 段。found 为假表示这份内容里没有声明。
 func API(content string) (settings APISettings, found bool) {
-	block, found := findAPIBlock(content)
+	block, _, found := findBlock(content, "api")
 	if !found {
 		return APISettings{}, false
 	}
 	settings = APISettings{
-		Enabled:                block.fields["enabled"].value == "true",
-		Listen:                 block.fields["listen"].value,
-		Secret:                 block.fields["secret"].value,
-		AllowAnonymousLoopback: block.fields["allow_anonymous_loopback"].value == "true",
+		Enabled:                block.value("enabled") == "true",
+		Listen:                 block.value("listen"),
+		Secret:                 block.value("secret"),
+		AllowAnonymousLoopback: block.value("allow_anonymous_loopback") == "true",
 	}
 	if settings.Listen == "" {
 		settings.Listen = DefaultAPIListen
 	}
 	return settings, true
+}
+
+// BindsInterface 报告 global 段是否绑定了局域网或广域网接口。dae 允许同一文件
+// 出现多个 global 段，对切片字段也是追加语义，所以逐段、逐字段检查，任意非空
+// 接口即算绑定。
+func BindsInterface(content string) bool {
+	for offset := 0; offset < len(content); {
+		block, next, found := findBlock(content[offset:], "global")
+		if !found {
+			return false
+		}
+		for _, name := range []string{"lan_interface", "wan_interface"} {
+			for _, field := range block.fields[name] {
+				if strings.Trim(field.value, " \t\r\n,") != "" {
+					return true
+				}
+			}
+		}
+		offset += next
+	}
+	return false
 }
 
 // EnableAPI 返回开启了 api 的配置。没有 api 段时在末尾追加一段，只监听给定的地址；
@@ -53,7 +87,7 @@ func EnableAPI(content, listen, secret string) (string, error) {
 	if secret == "" || strings.ContainsAny(secret, "'\"\\, \t\r\n") {
 		return "", errors.New("API 密钥含有不能写进配置的字符")
 	}
-	block, found := findAPIBlock(content)
+	block, _, found := findBlock(content, "api")
 	if !found {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
@@ -69,12 +103,12 @@ api {
 	}
 	settings, _ := API(content)
 	insert := ""
-	if _, declared := block.fields["enabled"]; !declared {
+	if _, declared := block.first("enabled"); !declared {
 		insert += "\n    enabled: true"
 	}
 	// 没有密钥时 dae 只在"回环监听 + 明确允许匿名"下才肯启动，其余情况必须补上。
 	needSecret := settings.Secret == "" && (!settings.AllowAnonymousLoopback || !loopbackListen(settings.Listen))
-	secretField, secretDeclared := block.fields["secret"]
+	secretField, secretDeclared := block.first("secret")
 	if needSecret && !secretDeclared {
 		insert += fmt.Sprintf("\n    secret: '%s'", secret)
 	}
@@ -84,7 +118,7 @@ api {
 		text       string
 	}
 	edits := []edit{{block.bodyStart, block.bodyStart, insert}}
-	if field, declared := block.fields["enabled"]; declared {
+	if field, declared := block.first("enabled"); declared {
 		edits = append(edits, edit{field.start, field.end, "true"})
 	}
 	if needSecret && secretDeclared {
@@ -138,16 +172,16 @@ func Includes(content string) []string {
 	return includes
 }
 
-func findAPIBlock(content string) (apiBlock, bool) {
-	start, found := findTopLevelBlock(content, "api")
+func findBlock(content, name string) (configBlock, int, bool) {
+	start, found := findTopLevelBlock(content, name)
 	if !found {
-		return apiBlock{}, false
+		return configBlock{}, 0, false
 	}
-	block := apiBlock{bodyStart: start, fields: make(map[string]apiField)}
+	block := configBlock{bodyStart: start, fields: make(map[string][]configField)}
 	for index := start; index < len(content); {
 		index = skipBlank(content, index)
 		if index >= len(content) || content[index] == '}' {
-			return block, true
+			return block, index + 1, true
 		}
 		if !isIdentifierStart(content[index]) {
 			index++
@@ -157,7 +191,7 @@ func findAPIBlock(content string) (apiBlock, bool) {
 		for end < len(content) && isIdentifierPart(content[end]) {
 			end++
 		}
-		name := content[index:end]
+		fieldName := content[index:end]
 		index = skipBlank(content, end)
 		if index >= len(content) || content[index] != ':' {
 			continue
@@ -167,13 +201,11 @@ func findAPIBlock(content string) (apiBlock, bool) {
 		if valueEnd <= index {
 			continue
 		}
-		if _, exists := block.fields[name]; !exists {
-			block.fields[name] = apiField{value: value, start: valueStart, end: valueEnd}
-		}
+		block.fields[fieldName] = append(block.fields[fieldName], configField{value: value, start: valueStart, end: valueEnd})
 		index = valueEnd
 	}
 	// 花括号没有闭合：dae 自己会拒绝这份配置，面板不去猜。
-	return apiBlock{}, false
+	return configBlock{}, 0, false
 }
 
 // findTopLevelBlock 返回顶层 name { 之后的位置。注释、字符串和嵌套段里的同名内容不算。
@@ -196,7 +228,8 @@ func findTopLevelBlock(content, name string) (int, bool) {
 			index++
 		case isIdentifierStart(char):
 			end := index
-			for end < len(content) && isIdentifierPart(content[end]) {
+			for end < len(content) && !isSpace(content[end]) &&
+				!strings.ContainsRune("{}:#'\"", rune(content[end])) {
 				end++
 			}
 			if depth == 0 && content[index:end] == name {

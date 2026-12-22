@@ -25,9 +25,11 @@ type fakeDae struct {
 	flows       []string // 最新在前
 	nodes       string
 	settings    string
+	runtime     string
 	// gone 大于零时，带游标的请求先返回这么多次 410。
-	gone     int
-	requests []string
+	gone       int
+	flowLimits []string
+	requests   []string
 }
 
 func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -40,6 +42,12 @@ func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
 	case "/api/v1/version":
 		_, _ = writer.Write([]byte(`{"api":{"name":"daeuniverse/native","major":1,"status":"draft"},"engine":{"name":"kdae","version":"unstable-20261218.r1635.dd083f"}}`))
+	case "/api/v1/runtime":
+		if f.runtime == "" {
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(f.runtime))
 	case "/api/v1/connections":
 		_, _ = writer.Write([]byte(f.connections))
 	case "/api/v1/nodes":
@@ -51,6 +59,7 @@ func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		_, _ = writer.Write([]byte(f.settings))
 	case "/api/v1/flows":
+		f.flowLimits = append(f.flowLimits, request.URL.Query().Get("limit"))
 		limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
 		start, _ := strconv.Atoi(request.URL.Query().Get("cursor"))
 		if start > 0 && f.gone > 0 {
@@ -93,10 +102,41 @@ const emptyConnections = `{"truncated":false,"tcp":[],"udp":[]}`
 
 func none(string) bool { return false }
 
+func TestRuntimeStateReadsLifecycle(t *testing.T) {
+	settings := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"suspended"}}`})
+	state, err := New().RuntimeState(context.Background(), settings)
+	if err != nil || state != "suspended" {
+		t.Fatalf("运行状态 = %q，err=%v", state, err)
+	}
+	// 端点不可用时返回错误，由调用方退回面板记录，不能当成已暂停。
+	if _, err := New().RuntimeState(context.Background(), start(t, &fakeDae{})); err == nil {
+		t.Fatal("缺少运行状态端点时应报错")
+	}
+}
+
+// 总数取 kdae 报告的 total_tcp + total_udp；截断标记沿用 kdae 的 truncated 定义。
+func TestCollectReportsActiveTotals(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dae := &fakeDae{
+		connections: fmt.Sprintf(`{"truncated":true,"total_tcp":1001,"total_udp":25,
+			"tcp":[{"id":"c_f_a","flow_id":"f_a","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
+				"outbound":"proxy","chain":["g_1","n_1"],"started_at":%q}],
+			"udp":[]}`, now.Format(time.RFC3339)),
+		nodes: `{"nodes":[]}`,
+	}
+	batch, err := New().Collect(context.Background(), start(t, dae), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.ActiveTotal != 1026 || !batch.ActiveTruncated || len(batch.Active) != 1 {
+		t.Fatalf("进行中连接总数或截断标记不对: %+v", batch)
+	}
+}
+
 func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{
-		connections: fmt.Sprintf(`{"truncated":true,"total_tcp":1,
+		connections: fmt.Sprintf(`{"truncated":false,"total_tcp":1,"total_udp":1,
 			"tcp":[{"id":"c_f_a","flow_id":"f_a","pname":"curl","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
 				"domain":"github.com","outbound":"proxy","chain":["g_1","n_1"],"started_at":%q,"upload_bytes":"111","download_bytes":"0"}],
 			"udp":[{"id":"c_f_b","flow_id":"f_b","pname":null,"state":"active","src":"[2001:db8::2]:5000","dst":"[2001:db8::1]:443",
@@ -114,7 +154,7 @@ func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !batch.ActiveTruncated || len(batch.Active) != 2 || len(batch.Closed) != 1 {
+	if batch.ActiveTruncated || len(batch.Active) != 2 || len(batch.Closed) != 1 {
 		t.Fatalf("批次异常: %+v", batch)
 	}
 	byID := map[string]daeconn.Event{}
@@ -153,20 +193,125 @@ func TestCollectStopsAtKnownFlows(t *testing.T) {
 	}
 }
 
-func TestCollectRestartsWalkWhenCursorExpires(t *testing.T) {
-	now := time.Now().UTC()
+// busyFlowRing 模拟历史环已满的 kdae：每次请求前又结束一条连接，最旧一条被挤掉，
+// 带游标的翻页因此总是 410 snapshot_expired。
+type busyFlowRing struct {
+	flows  []string
+	base   time.Time
+	served int
+}
+
+func (ring *busyFlowRing) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	switch request.URL.Path {
+	case "/api/v1/connections":
+		_, _ = writer.Write([]byte(emptyConnections))
+	case "/api/v1/nodes":
+		_, _ = writer.Write([]byte(`{"nodes":[],"next_cursor":null}`))
+	case "/api/v1/flows":
+		if request.URL.Query().Get("cursor") != "" {
+			writer.WriteHeader(http.StatusGone)
+			_, _ = writer.Write([]byte(`{"error":{"code":"snapshot_expired"}}`))
+			return
+		}
+		id := fmt.Sprintf("new_%d", ring.served)
+		ended := ring.base.Add(time.Duration(ring.served) * time.Second)
+		ring.served++
+		ring.flows = append([]string{flow(id, "tcp", "203.0.113.2:443", "", ended)}, ring.flows...)
+		if len(ring.flows) > 2048 {
+			ring.flows = ring.flows[:2048]
+		}
+		limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
+		end := min(limit, len(ring.flows))
+		next := "null"
+		if end < len(ring.flows) {
+			next = `"next"`
+		}
+		_, _ = fmt.Fprintf(writer, `{"flows":[%s],"next_cursor":%s}`, strings.Join(ring.flows[:end], ","), next)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func TestCollectMakesProgressWhenHistoryKeepsChanging(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Second)
+	ring := &busyFlowRing{base: base}
+	for index := 0; index < 2048; index++ {
+		ended := base.Add(-time.Duration(index/40) * time.Second)
+		ring.flows = append(ring.flows, flow(fmt.Sprintf("old_%d", index), "tcp", "203.0.113.2:443", "", ended))
+	}
+	settings := start(t, ring)
+	client := New()
+	seen := map[string]bool{}
+	for round := 0; round < 5; round++ {
+		batch, err := client.Collect(context.Background(), settings, func(id string) bool { return seen[id] })
+		if err != nil {
+			t.Fatalf("第 %d 轮采集失败: %v", round+1, err)
+		}
+		if len(batch.Closed) == 0 {
+			t.Fatalf("第 %d 轮没有拿到任何新结束的连接", round+1)
+		}
+		for _, event := range batch.Closed {
+			if seen[event.ID] {
+				t.Fatalf("第 %d 轮重复返回 %s", round+1, event.ID)
+			}
+			seen[event.ID] = true
+		}
+		if round == 0 {
+			if batch.CoveredSince.IsZero() {
+				t.Fatal("游标失效丢了部分历史，必须报告 CoveredSince")
+			}
+			oldest := batch.Closed[len(batch.Closed)-1]
+			if oldest.EndedAt == nil || !batch.CoveredSince.Equal(*oldest.EndedAt) {
+				t.Fatalf("CoveredSince = %v，期望最旧一条的结束时间 %v", batch.CoveredSince, oldest.EndedAt)
+			}
+		} else if !batch.CoveredSince.IsZero() {
+			t.Fatalf("第 %d 轮已接上已知记录，不应报告缺口: %v", round+1, batch.CoveredSince)
+		}
+	}
+}
+
+func TestCollectNormalTrafficUsesOneShortPage(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dae := &fakeDae{connections: emptyConnections, nodes: `{"nodes":[]}`}
+	for index := 0; index < 450; index++ {
+		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "", now.Add(-time.Duration(index)*time.Second)))
+	}
+	settings := start(t, dae)
+	batch, err := New().Collect(context.Background(), settings, func(id string) bool { return id == "f_50" })
+	if err != nil || len(batch.Closed) != 50 || !batch.CoveredSince.IsZero() {
+		t.Fatalf("应恰好读到上次为止: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
+	}
+	requests := 0
+	for _, path := range dae.requests {
+		if path == "/api/v1/flows" {
+			requests++
+		}
+	}
+	if requests != 1 || len(dae.flowLimits) != 1 || dae.flowLimits[0] != "200" {
+		t.Fatalf("正常流量下拉取已结束连接应只请求一次 200 条，实际请求 %d 次，limit=%v", requests, dae.flowLimits)
+	}
+}
+
+func TestCollectKeepsPartialHistoryWhenCursorExpires(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{connections: emptyConnections, nodes: `{"nodes":[]}`, gone: 1}
 	for index := 0; index < 1500; index++ {
-		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "", now))
+		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "",
+			now.Add(-time.Duration(index/2)*time.Second)))
 	}
 	settings := start(t, dae)
 	batch, err := New().Collect(context.Background(), settings, none)
-	if err != nil || len(batch.Closed) != 1500 {
-		t.Fatalf("游标失效后应整体重来并取全: %d 条，err=%v", len(batch.Closed), err)
+	if err != nil || len(batch.Closed) != 1000 || batch.CoveredSince.IsZero() {
+		t.Fatalf("游标失效时应保留已取到的部分并报告缺口: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
+	}
+	oldest := batch.Closed[len(batch.Closed)-1]
+	if oldest.EndedAt == nil || !batch.CoveredSince.Equal(*oldest.EndedAt) {
+		t.Fatalf("CoveredSince = %v，期望最旧一条的结束时间 %v", batch.CoveredSince, oldest.EndedAt)
 	}
 	dae.gone = 100
-	if _, err := New().Collect(context.Background(), settings, none); err == nil {
-		t.Fatal("一直失效时应报错，而不是返回半截结果")
+	batch, err = New().Collect(context.Background(), settings, none)
+	if err != nil || len(batch.Closed) == 0 || batch.CoveredSince.IsZero() {
+		t.Fatalf("游标持续失效也不该让整轮失败: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
 	}
 }
 
@@ -275,6 +420,59 @@ func TestLocateFollowsIncludes(t *testing.T) {
 	}
 	if location := Locate(entry, "global { }"); location.Path != "" {
 		t.Errorf("没有声明时应为空: %+v", location)
+	}
+}
+
+func TestGlobalInterfacesFollowsIncludes(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "config.dae")
+	write := func(name, content string) {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entryContent := "include {\n config.d/*.dae\n}\nglobal { log_level: info }"
+	write("config.d/global.dae", "global { lan_interface: br-lan }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || !bound {
+		t.Fatalf("include 里的 lan_interface 应视为已绑定: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "global { lan_interface: '' }")
+	if bound, known := GlobalInterfaces(entry, "include { config.d/*.dae }\nglobal { wan_interface: eth0 }"); !known || !bound {
+		t.Fatalf("dae 对接口字段是追加语义，入口里的 wan_interface 不能被后声明的空值清掉: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "global { wan_interface: '' }\ninclude { sub.dae }")
+	write("sub.dae", "global { lan_interface: '' }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || bound {
+		t.Fatalf("所有文件都只声明空接口时应视为未绑定: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "include { sub.dae }\nglobal { lan_interface: br-lan }")
+	write("sub.dae", "global { wan_interface: eth0 }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || !bound {
+		t.Fatalf("嵌套 include 应生效: bound=%v known=%v", bound, known)
+	}
+	if _, known := GlobalInterfaces(entry, "include { [bad }\nglobal {}"); known {
+		t.Fatal("include 无法解析时应返回未知，不能断定没绑网卡")
+	}
+}
+
+func TestGlobalInterfacesReportsIncompleteIncludeLimit(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "config.dae")
+	if err := os.MkdirAll(filepath.Join(root, "config.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < includeFileLimit+1; index++ {
+		path := filepath.Join(root, "config.d", fmt.Sprintf("f%02d.dae", index))
+		if err := os.WriteFile(path, []byte("global {}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bound, known := GlobalInterfaces(entry, "include { config.d/*.dae }\nglobal {}"); bound || known {
+		t.Fatalf("超过 include 数量上限应视为未读全: bound=%v known=%v", bound, known)
 	}
 }
 

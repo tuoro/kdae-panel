@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   NAlert,
   NButton,
@@ -28,12 +29,13 @@ import {
   RefreshOutline,
   SearchOutline,
 } from '@vicons/ionicons5'
-import { getJSON } from '../api/client'
+import { getJSON, POLL_TIMEOUT_MS, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { useNativeAPI } from '../composables/useNativeAPI'
 import type { ConnectionEvent, ConnectionFacet, ConnectionFacets, ConnectionSnapshot, ConnectionsResponse } from '../types/api'
 import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
-import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { emptyConnectionNotice } from '../utils/connectionNotice'
+import { updateDaeLogLevel, logLevelBelow, type DaeLogLevel } from '../utils/loglevel'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -61,7 +63,10 @@ let refreshTimer: number | undefined
 let snapshotTimer: number | undefined
 let clockTimer: number | undefined
 let snapshotInFlight = false
-let reloadQueued = false
+let loadRequest = 0
+let snapshotRequest = 0
+let loadController: AbortController | undefined
+let snapshotController: AbortController | undefined
 
 const limitOptions = [100, 200, 500, 1000, 2000].map((value) => ({ label: `${value} 条`, value }))
 const windowOptions = [
@@ -89,14 +94,6 @@ const facetOptions: Array<{ label: string, value: keyof ConnectionFacets }> = [
   { label: '节点', value: 'nodes' },
   { label: '出站组', value: 'groups' },
 ]
-const logLevelRank: Record<DaeLogLevel, number> = {
-  error: 0,
-  warn: 1,
-  info: 2,
-  debug: 3,
-  trace: 4,
-}
-
 const entries = computed(() => data.value?.entries ?? [])
 const summary = computed(() => data.value?.summary)
 // 从 dae 的 API 读取时才知道连接还在不在、传了多少；日志只在建立时写一行。
@@ -180,10 +177,10 @@ const mobileEntries = computed(() => filteredEntries.value.slice(0, mobileListCa
 const endpointMaximum = computed(() => data.value?.endpoints[0]?.count ?? 1)
 const requiredLogLevel = computed<DaeLogLevel>(() => data.value?.requiredLogLevel ?? 'info')
 const debugHistoryRequired = computed(() => requiredLogLevel.value === 'debug')
+const connectionNotice = computed(() => emptyConnectionNotice(data.value))
 const historySuppressed = computed(() => {
   if (fromAPI.value) return false
-  const current = data.value?.logLevel
-  return current ? logLevelRank[current] < logLevelRank[requiredLogLevel.value] : false
+  return logLevelBelow(data.value?.logLevel, requiredLogLevel.value)
 })
 
 function visibleSocketCount(value?: number): string {
@@ -371,23 +368,33 @@ function toggleSort() {
 
 async function load(silent = false) {
   if (refreshing.value) {
-    if (!silent) reloadQueued = true
-    return
+    if (silent) return
+    loadRequest++
+    loadController?.abort()
+    loadController = undefined
   }
+  const ticket = ++loadRequest
+  const controller = new AbortController()
+  loadController = controller
   refreshing.value = true
   if (!silent && !data.value) loading.value = true
   try {
-    data.value = await getJSON<ConnectionsResponse>(`/api/v1/connections?limit=${limit.value}&window=${windowMinutes.value}`)
+    const next = await getJSON<ConnectionsResponse>(
+      `/api/v1/connections?limit=${limit.value}&window=${windowMinutes.value}`,
+      silent ? { signal: controller.signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : { signal: controller.signal },
+    )
+    if (ticket !== loadRequest) return
+    data.value = next
     errorMessage.value = ''
   } catch (error) {
+    if (ticket !== loadRequest) return
     errorMessage.value = error instanceof Error ? error.message : '读取连接活动失败'
     if (!silent) message.error(errorMessage.value)
   } finally {
-    refreshing.value = false
-    loading.value = false
-    if (reloadQueued) {
-      reloadQueued = false
-      void load(true)
+    if (ticket === loadRequest) {
+      loadController = undefined
+      refreshing.value = false
+      loading.value = false
     }
   }
 }
@@ -399,9 +406,15 @@ async function load(silent = false) {
 async function loadSnapshot() {
   if (snapshotInFlight || !data.value) return
   snapshotInFlight = true
+  const ticket = ++snapshotRequest
+  const controller = new AbortController()
+  snapshotController = controller
   try {
-    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot')
-    if (!data.value) return
+    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot', {
+      signal: controller.signal,
+      timeoutMs: POLL_TIMEOUT_MS,
+    })
+    if (ticket !== snapshotRequest || !data.value) return
     data.value = {
       ...data.value,
       snapshotAt: snapshot.snapshotAt,
@@ -414,7 +427,10 @@ async function loadSnapshot() {
   } catch {
     // 快照失败不该打断流水：完整轮询仍会在 5 秒后纠正这里的状态
   } finally {
-    snapshotInFlight = false
+    if (ticket === snapshotRequest) {
+      snapshotInFlight = false
+      snapshotController = undefined
+    }
   }
 }
 
@@ -439,7 +455,7 @@ function confirmConnectionHistory() {
   dialog.warning({
     title: '启用连接建立流水',
     content: targetLevel === 'debug'
-      ? '当前 kdae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     positiveText: `切换为 ${targetLevel}`,
     negativeText: '取消',
@@ -447,8 +463,23 @@ function confirmConnectionHistory() {
   })
 }
 
+// 切回前台时不等卡住的旧请求超时：中止它们并立刻按当前条件重新拉取。
+function refreshStuckRequests() {
+  loadRequest++
+  loadController?.abort()
+  loadController = undefined
+  snapshotRequest++
+  snapshotController?.abort()
+  snapshotController = undefined
+  snapshotInFlight = false
+  refreshing.value = false
+  loading.value = false
+  void load(data.value !== null)
+  void loadSnapshot()
+}
+
 function handleVisibilityChange() {
-  if (document.visibilityState === 'visible' && autoRefresh.value) void load(true)
+  if (document.visibilityState === 'visible' && autoRefresh.value) refreshStuckRequests()
 }
 
 onMounted(() => {
@@ -467,6 +498,10 @@ onBeforeUnmount(() => {
   window.clearInterval(snapshotTimer)
   window.clearInterval(clockTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  loadRequest++
+  snapshotRequest++
+  loadController?.abort()
+  snapshotController?.abort()
 })
 </script>
 
@@ -506,11 +541,20 @@ onBeforeUnmount(() => {
     <NAlert v-else-if="historySuppressed" type="warning">
       <div class="connection-log-level-alert">
         <span v-if="debugHistoryRequired">
-          当前 kdae 将连接建立流水写入 <code>debug</code>；当前输出级别为 <code>{{ data?.logLevel }}</code>，不会产生可读取的流水。
+          当前 dae 将连接建立流水写入 <code>debug</code>；当前输出级别为 <code>{{ data?.logLevel }}</code>，不会产生可读取的流水。
           启用 debug 会增加日志量和运行开销；实时 socket 统计仍可使用。
         </span>
         <span v-else>当前 dae 输出级别为 <code>{{ data?.logLevel }}</code>，不会产生连接建立流水；实时 socket 统计仍可使用。</span>
         <NButton size="small" secondary :loading="logLevelSaving" @click="confirmConnectionHistory">切换为 {{ requiredLogLevel }}</NButton>
+      </div>
+    </NAlert>
+
+    <NAlert v-if="connectionNotice" :type="connectionNotice.type">
+      <div class="connection-log-level-alert">
+        <span>{{ connectionNotice.text }}</span>
+        <RouterLink v-if="connectionNotice.to" :to="connectionNotice.to">
+          <NButton size="small" secondary type="primary">{{ connectionNotice.action }}</NButton>
+        </RouterLink>
       </div>
     </NAlert>
 

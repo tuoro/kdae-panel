@@ -64,14 +64,27 @@ func TestParseAcceptsDebugOnlyFromCurrentPID(t *testing.T) {
 			Message: `level=debug msg="192.0.2.1:1 <-> 8.8.8.8:53" _qname=example.com network=udp4 outbound=direct qtype=A`,
 		},
 	}
-	events, dropped := Parse(lines, ParseOptions{AcceptDebug: true, CurrentPID: "42"})
+	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
 	if dropped != 0 || len(events) != 1 {
 		t.Fatalf("debug PID 边界失效: events=%+v dropped=%d", events, dropped)
 	}
 
-	events, dropped = Parse(lines, ParseOptions{CurrentPID: "42"})
+	events, dropped = Parse(lines, ParseOptions{})
 	if dropped != 0 || len(events) != 0 {
-		t.Fatalf("未授权版本接收了 debug: events=%+v dropped=%d", events, dropped)
+		t.Fatalf("没有当前 PID 时不应接收 debug: events=%+v dropped=%d", events, dropped)
+	}
+}
+
+func TestParseAcceptsCurrentPIDDebugWithoutVersionGate(t *testing.T) {
+	lines := []LogLine{
+		{PID: "42", Message: "DEBUG 192.0.2.23:4567 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com"},
+		{PID: "42", Message: "DEBUG 192.0.2.23:4568 <-> 203.0.113.8:53 dialer=tokyo dscp=0 mac=00:11:22:33:44:55 network=udp4 outbound=proxy pname=curl policy=min_moving_avg _qname=example.com qtype=A"},
+		{PID: "41", Message: "DEBUG 192.0.2.23:4569 <-> stale.example:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy"},
+		{PID: "42", Message: " INFO 192.0.2.23:4570 <-> info.example:443 dialer=tokyo ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy"},
+	}
+	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
+	if dropped != 0 || len(events) != 2 || events[0].Target != "example.com:443" || events[1].Target != "info.example:443" {
+		t.Fatalf("应接收当前进程的 info 与 debug 连接行，排除 DNS 调试行和旧进程: events=%+v dropped=%d", events, dropped)
 	}
 }
 
@@ -85,7 +98,7 @@ func TestParseV2FormatConnectionEvents(t *testing.T) {
 		{PID: "42", Message: "DEBUG localhost:4569 <-> example.com:443 dialer=tokyo dscp=0 ebpf_offload=false ebpf_offload_reason=sniff required ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com"},
 		{PID: "42", Message: " INFO 192.0.2.23:4570 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com"},
 	}
-	events, dropped := Parse(lines, ParseOptions{AcceptDebug: true, CurrentPID: "42"})
+	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
 	if dropped != 0 || len(events) != 5 {
 		t.Fatalf("events=%+v dropped=%d", events, dropped)
 	}
@@ -105,10 +118,10 @@ func TestParseV2FormatConnectionEvents(t *testing.T) {
 		t.Fatalf("localhost 归一化或卸载标记异常: %+v", events[3])
 	}
 
-	// 未确认 kdae 版本时只收 info，v2 格式下这条约束同样成立。
+	// 没有当前 PID 时只收 info，v2 格式下这条边界同样成立。
 	events, dropped = Parse(lines, ParseOptions{})
 	if dropped != 0 || len(events) != 1 || events[0].Src != "192.0.2.23:4570" {
-		t.Fatalf("未授权时应只接收 info: events=%+v dropped=%d", events, dropped)
+		t.Fatalf("没有当前 PID 时应只接收 info: events=%+v dropped=%d", events, dropped)
 	}
 }
 
@@ -121,7 +134,7 @@ func TestParseCountsUnrecognisedConnectionFormat(t *testing.T) {
 		{Message: "Successfully created Netkit device pair dae0 <-> dae0-peer"},
 		{Message: "完全无关的输出"},
 	}
-	events, dropped := Parse(lines, ParseOptions{AcceptDebug: true})
+	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
 	if len(events) != 0 || dropped != 1 {
 		t.Fatalf("未知格式的连接日志应计入 dropped: events=%+v dropped=%d", events, dropped)
 	}

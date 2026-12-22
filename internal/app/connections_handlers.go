@@ -14,11 +14,10 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
-	"github.com/tuoro/kdae-panel/internal/daeinstall"
 	"github.com/tuoro/kdae-panel/internal/host"
-	"github.com/tuoro/kdae-panel/internal/upstream"
 )
 
 const (
@@ -51,7 +50,6 @@ const (
 const (
 	connectionInfoLogLevel  = "info"
 	connectionDebugLogLevel = "debug"
-	kdaeDebugLogCommit      = "502d976ee63539f198be18c40221691701b1cbcb"
 )
 
 type connectionsSummary struct {
@@ -117,33 +115,29 @@ type connectionsResponse struct {
 	ServiceRunning      bool      `json:"serviceRunning"`
 	SocketWindowSeconds int       `json:"socketWindowSeconds"`
 	// Source 是连接记录的来源：dae 的 API，或 dae 的日志。LogsOK 表示该来源当前可读。
-	Source           string               `json:"source"`
-	NativeAPI        nativeAPIStatus      `json:"nativeApi"`
-	LogsOK           bool                 `json:"logsOk"`
-	LogLevel         string               `json:"logLevel,omitempty"`
-	RequiredLogLevel string               `json:"requiredLogLevel"`
-	Dropped          int                  `json:"dropped,omitempty"`
-	Truncated        bool                 `json:"truncated,omitempty"`
-	FacetLimited     bool                 `json:"facetLimited,omitempty"`
-	Summary          connectionsSummary   `json:"summary"`
-	Series           []connectionBucket   `json:"series"`
-	SeriesSince      *time.Time           `json:"seriesSince,omitempty"`
-	Facets           connectionFacets     `json:"facets"`
-	Endpoints        []connectionEndpoint `json:"endpoints"`
-	Entries          []daeconn.Event      `json:"entries"`
-}
-
-// ConnectionInstallStateService 只暴露连接兼容判断需要的安装来源，不把版本
-// 管理器的下载、替换和卸载能力带进只读连接端点。
-type ConnectionInstallStateService interface {
-	InstalledState() (*daeinstall.State, error)
+	Source           string          `json:"source"`
+	NativeAPI        nativeAPIStatus `json:"nativeApi"`
+	LogsOK           bool            `json:"logsOk"`
+	LogLevel         string          `json:"logLevel,omitempty"`
+	RequiredLogLevel string          `json:"requiredLogLevel"`
+	// InterfaceBound 为假表示配置里没有绑定局域网/广域网接口；配置读不到时为 nil。
+	InterfaceBound *bool                `json:"interfaceBound,omitempty"`
+	Dropped        int                  `json:"dropped,omitempty"`
+	Truncated      bool                 `json:"truncated,omitempty"`
+	FacetLimited   bool                 `json:"facetLimited,omitempty"`
+	Summary        connectionsSummary   `json:"summary"`
+	Series         []connectionBucket   `json:"series"`
+	SeriesSince    *time.Time           `json:"seriesSince,omitempty"`
+	Facets         connectionFacets     `json:"facets"`
+	Endpoints      []connectionEndpoint `json:"endpoints"`
+	Entries        []daeconn.Event      `json:"entries"`
 }
 
 type connectionDaeVersionReader interface {
 	Version(context.Context) (string, error)
 }
 
-type connectionConfigReader interface {
+type configReader interface {
 	Read(context.Context) (configstore.Document, error)
 }
 
@@ -162,8 +156,7 @@ type connectionLogLevelCache struct {
 type connectionTracker struct {
 	dae           connectionDaeVersionReader
 	host          connectionHostReader
-	configuration connectionConfigReader
-	installation  ConnectionInstallStateService
+	configuration configReader
 	snapshotter   daeconn.Snapshotter
 	store         *daeconn.Store
 	levelMu       sync.Mutex
@@ -209,8 +202,7 @@ func registerConnectionRoutes(
 	router *http.ServeMux,
 	daeService connectionDaeVersionReader,
 	hostService connectionHostReader,
-	configuration connectionConfigReader,
-	installation ConnectionInstallStateService,
+	configuration configReader,
 	snapshotter daeconn.Snapshotter,
 	native connectionNativeClient,
 	outline connectionOutlineReader,
@@ -219,7 +211,7 @@ func registerConnectionRoutes(
 		snapshotter = daeconn.NewProcSnapshotter()
 	}
 	tracker := &connectionTracker{
-		dae: daeService, host: hostService, configuration: configuration, installation: installation,
+		dae: daeService, host: hostService, configuration: configuration,
 		snapshotter: snapshotter, store: daeconn.NewStore(),
 		native: native, outline: outline, source: connectionSourceLog,
 		accepted: daeconn.NewTimeline(connectionsMaxWindow),
@@ -358,9 +350,13 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		snapshotAt = now
 	}
 	logLevel := ""
+	var interfaceBound *bool
 	if tracker.configuration != nil {
 		if document, configErr := tracker.configuration.Read(request.Context()); configErr == nil {
 			logLevel = daeconfig.LogLevel(document.Content)
+			if bound, known := daeapi.GlobalInterfaces(document.Path, document.Content); known {
+				interfaceBound = &bound
+			}
 		}
 	}
 	writeJSON(writer, http.StatusOK, connectionsResponse{
@@ -373,8 +369,9 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		LogsOK:              current.logsOK,
 		LogLevel:            logLevel,
 		RequiredLogLevel:    requiredLogLevel,
+		InterfaceBound:      interfaceBound,
 		Dropped:             dropped,
-		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated,
+		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated || current.activeTruncated,
 		FacetLimited:        facetLimited,
 		Summary: connectionsSummary{
 			OutboundTCP:    snapshot.OutboundTCP,
@@ -385,7 +382,7 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 			WindowClients:  clientCount,
 			WindowTargets:  targetCount,
 
-			ActiveConnections: activeConnections(current.source, windowed),
+			ActiveConnections: activeConnections(current.source, current.activeTotal),
 		},
 		Series:      series,
 		SeriesSince: seriesSince,
@@ -395,11 +392,12 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 	})
 }
 
-// connectionLogLevel 每个 dae PID 只探测一次运行版本。版本切换会重启 dae，
-// 新 PID 使缓存自然失效；探测临时失败则短暂退回 info 后重试。
+// connectionLogLevel 每个 dae PID 只探测一次运行版本，只决定提示里的
+// requiredLogLevel；接收端不看版本，当前进程的 info 与 debug 连接行都收。
+// 探测临时失败按未知版本取 debug 后短暂重试。
 func (tracker *connectionTracker) connectionLogLevel(ctx context.Context, pid int) string {
 	if pid <= 0 || tracker.dae == nil {
-		return connectionInfoLogLevel
+		return connectionDebugLogLevel
 	}
 
 	tracker.levelMu.Lock()
@@ -412,60 +410,52 @@ func (tracker *connectionTracker) connectionLogLevel(ctx context.Context, pid in
 
 	version, err := tracker.dae.Version(ctx)
 	if err != nil || strings.TrimSpace(version) == "" {
-		tracker.levelCache = connectionLogLevelCache{pid: pid, level: connectionInfoLogLevel, checkedAt: now}
-		return connectionInfoLogLevel
+		tracker.levelCache = connectionLogLevelCache{pid: pid, level: connectionDebugLogLevel, checkedAt: now}
+		return connectionDebugLogLevel
 	}
-	var state *daeinstall.State
-	if tracker.installation != nil {
-		state, err = tracker.installation.InstalledState()
-		if err != nil {
-			tracker.levelCache = connectionLogLevelCache{pid: pid, level: connectionInfoLogLevel, checkedAt: now}
-			return connectionInfoLogLevel
-		}
-	}
-	level := connectionLogLevelFor(version, state)
+	level := connectionLogLevelFor(version)
 	tracker.levelCache = connectionLogLevelCache{
 		pid: pid, level: level, known: true, checkedAt: now,
 	}
 	return level
 }
 
-func connectionLogLevelFor(version string, state *daeinstall.State) string {
-	revision, commit, ok := unstableDaeRevision(version)
-	if !ok {
-		return connectionInfoLogLevel
-	}
-	// 精确命中首个变更提交时，即使旧安装没有面板账本也能恢复连接流水。
-	if sameCommit(commit, kdaeDebugLogCommit) {
-		return connectionDebugLogLevel
-	}
-	if state == nil || state.Source != upstream.SourceKdae || revision < kdaeDebugLogRevision {
-		return connectionInfoLogLevel
-	}
-	// 后续提交必须由面板账本证明来自受信任的 kdae 构建，并与运行版本一致；
-	// 不能仅凭递增 revision 把未来官方 dae 误判为这个分支。
-	if strings.TrimSpace(state.Version) != strings.TrimSpace(version) && !sameCommit(commit, state.Label) {
-		return connectionInfoLogLevel
+// connectionLogLevelFor 决定提示里的 requiredLogLevel：kdae 自 r1148 起、官方 dae
+// 自 v2.1.0 起把连接建立流水降到 debug；确认是更早版本才返回 info，认不出版本按
+// 新版取 debug（接收端两种级别都收，旧版不会因此丢数据）。
+func connectionLogLevelFor(version string) string {
+	for _, field := range strings.Fields(version) {
+		if revision, ok := unstableDaeRevision(field); ok {
+			if revision < kdaeDebugLogRevision {
+				return connectionInfoLogLevel
+			}
+			return connectionDebugLogLevel
+		}
+		if len(field) > 1 && field[0] == 'v' && field[1] >= '0' && field[1] <= '9' {
+			if parsed, ok := parseSemver(field); ok {
+				if parsed.parts[0] < 2 || (parsed.parts[0] == 2 && parsed.parts[1] < 1) {
+					return connectionInfoLogLevel
+				}
+				return connectionDebugLogLevel
+			}
+		}
 	}
 	return connectionDebugLogLevel
 }
 
-func unstableDaeRevision(version string) (revision int, commit string, ok bool) {
-	for _, field := range strings.Fields(version) {
-		if !strings.HasPrefix(field, "unstable-") {
-			continue
-		}
-		parts := strings.Split(field, ".")
-		if len(parts) != 3 || !strings.HasPrefix(parts[1], "r") || !validCommitID(parts[2]) {
-			return 0, "", false
-		}
-		parsed, err := strconv.Atoi(strings.TrimPrefix(parts[1], "r"))
-		if err != nil || parsed < 1 {
-			return 0, "", false
-		}
-		return parsed, strings.ToLower(parts[2]), true
+func unstableDaeRevision(value string) (int, bool) {
+	if !strings.HasPrefix(value, "unstable-") {
+		return 0, false
 	}
-	return 0, "", false
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 || !strings.HasPrefix(parts[1], "r") || !validCommitID(parts[2]) {
+		return 0, false
+	}
+	parsed, err := strconv.Atoi(strings.TrimPrefix(parts[1], "r"))
+	if err != nil || parsed < 1 {
+		return 0, false
+	}
+	return parsed, true
 }
 
 func validCommitID(value string) bool {
@@ -481,14 +471,6 @@ func validCommitID(value string) bool {
 	return true
 }
 
-func sameCommit(left, right string) bool {
-	left, right = strings.ToLower(strings.TrimSpace(left)), strings.ToLower(strings.TrimSpace(right))
-	if !validCommitID(left) || !validCommitID(right) {
-		return false
-	}
-	return strings.HasPrefix(left, right) || strings.HasPrefix(right, left)
-}
-
 func connectionWindow(request *http.Request) (time.Duration, error) {
 	raw := request.URL.Query().Get("window")
 	if raw == "" {
@@ -501,17 +483,11 @@ func connectionWindow(request *http.Request) (time.Duration, error) {
 	return time.Duration(minutes) * time.Minute, nil
 }
 
-func activeConnections(source string, events []daeconn.Event) *int {
+func activeConnections(source string, total int) *int {
 	if source != connectionSourceAPI {
 		return nil
 	}
-	count := 0
-	for _, event := range events {
-		if event.State == daeconn.StateActive {
-			count++
-		}
-	}
-	return &count
+	return &total
 }
 
 func connectionEventsSince(events []daeconn.Event, cutoff time.Time) []daeconn.Event {
@@ -677,10 +653,12 @@ func buildConnectionSeries(count func(from, to time.Time) int, end time.Time, wi
 
 // connectionState 是某一刻采集状态的只读副本。
 type connectionState struct {
-	source    string
-	nativeAPI nativeAPIStatus
-	logsOK    bool
-	coverage  time.Time
+	source          string
+	nativeAPI       nativeAPIStatus
+	logsOK          bool
+	coverage        time.Time
+	activeTotal     int
+	activeTruncated bool
 }
 
 // refresh 在数据比 connectionFreshness 旧时补采一次，返回采集状态。
@@ -696,8 +674,10 @@ func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
 			Enabled:   tracker.nativeState.enabled,
 			Reachable: tracker.nativeState.reachable,
 		},
-		logsOK:   tracker.logsOK,
-		coverage: tracker.coverage,
+		logsOK:          tracker.logsOK,
+		coverage:        tracker.coverage,
+		activeTotal:     tracker.nativeState.activeTotal,
+		activeTruncated: tracker.nativeState.activeTruncated,
 	}
 }
 
@@ -715,8 +695,7 @@ func (tracker *connectionTracker) syncLocked(ctx context.Context) {
 	}
 	level := tracker.connectionLogLevel(ctx, pid)
 	options := daeconn.ParseOptions{
-		AcceptDebug: level == connectionDebugLogLevel,
-		CurrentPID:  strconv.Itoa(pid),
+		CurrentPID: strconv.Itoa(pid),
 	}
 
 	for round := 0; round < connectionMaxSyncRounds; round++ {
@@ -752,7 +731,7 @@ func (tracker *connectionTracker) syncLocked(ctx context.Context) {
 // 起点取这批日志里最早的时间：journald 可能只保留了这么久，或者这批读满了、更早的
 // 没读到——两种情况下更早的区间都是"不知道"。宁可少声称知道，也不把无知报成零。
 //
-// 收 debug 级连接日志时只认当前 dae 进程（见 connectionLogLevelFor），本次启动之前的
+// debug 级连接日志只认当前 dae 进程（见 daeconn.ParseOptions），本次启动之前的
 // 记录会被丢弃，那段时间同样不可信，所以起点不早于进程启动时间。
 func (tracker *connectionTracker) updateCoverage(entries []host.LogEntry, status host.Status, level string, full bool) {
 	earliest := time.Time{}

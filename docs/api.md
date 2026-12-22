@@ -341,7 +341,8 @@ X-CSRF-Token: <csrfToken>
 | `logsOk` / `snapshotOk` | 连接记录与 socket 快照是否可用，一边失败不影响另一边 |
 | `serviceRunning` | 区分"dae 未运行"和"运行中但没采到" |
 | `logLevel` | 当前配置的日志级别，读取失败时省略 |
-| `requiredLogLevel` | 从日志读取时，当前 dae 版本输出连接流水所需的最低级别：`info` 或 `debug` |
+| `requiredLogLevel` | 从日志读取时，当前 dae 版本输出连接流水所需的最低级别：`info` 或 `debug`。kdae 自 r1148、官方 dae 自 v2.1.0 起为 `debug`；确认是更早版本才为 `info`，认不出版本按 `debug` |
+| `interfaceBound` | 生效配置（含 include）是否声明了非空的 `lan_interface` 或 `wan_interface`；配置或 include 读不到时省略 |
 | `truncated` | 明细或端点不完整 |
 | `facetLimited` | 某个聚合维度超过 200 项被截断 |
 | `dropped` | 无法解析的连接日志行数 |

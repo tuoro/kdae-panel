@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NIcon, NSkeleton, NTag, NText, useDialog, useMessage } from 'naive-ui'
 import { PauseOutline, PlayOutline, RefreshOutline, ReloadOutline, StopOutline } from '@vicons/ionicons5'
 import { RouterLink } from 'vue-router'
-import { APIError, getJSON, postJSON } from '../api/client'
+import { APIError, getJSON, POLL_TIMEOUT_MS, postJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type {
   ConnectionsResponse,
   ConfigDocument,
@@ -16,13 +16,14 @@ import type {
   ServiceStatus,
 } from '../types/api'
 import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
+import { emptyConnectionNotice } from '../utils/connectionNotice'
 
 function formatClock(value: string): string {
   return formatDateTime(value).split(' ').pop() ?? ''
 }
 import { parseGroups, readSection } from '../utils/daeconf'
 import { latencyTarget, parseNodeLink } from '../utils/nodelink'
-import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { updateDaeLogLevel, logLevelBelow, type DaeLogLevel } from '../utils/loglevel'
 import { useNativeAPI } from '../composables/useNativeAPI'
 
 const TRAFFIC_WINDOW_MINUTES = 15
@@ -57,6 +58,8 @@ const trafficError = ref('')
 const now = ref(Date.now())
 let clockTimer: number | undefined
 let pollTimer: number | undefined
+let pollController: AbortController | undefined
+let pollInFlight = false
 
 const running = computed(() => service.value?.activeState === 'active')
 const suspended = computed(() => service.value?.suspended === true)
@@ -76,12 +79,9 @@ const uptime = computed(() => running.value
 // 页面必须走另一条分支，不能把空数据画成一条贴底的零线。
 const telemetryOff = computed(() => {
   if (traffic.value?.source === 'api') return false
-  const current = traffic.value?.logLevel
-  const required = traffic.value?.requiredLogLevel
-  if (!current || !required) return false
-  const rank = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 } as Record<string, number>
-  return (rank[current] ?? 0) < (rank[required] ?? 0)
+  return logLevelBelow(traffic.value?.logLevel, traffic.value?.requiredLogLevel)
 })
+const connectionNotice = computed(() => emptyConnectionNotice(traffic.value))
 const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable: confirmEnableAPI } =
   useNativeAPI(traffic, refreshTraffic)
 const requiredLevel = computed(() => traffic.value?.requiredLogLevel ?? 'info')
@@ -272,11 +272,12 @@ const attention = computed<AttentionItem[]>(() => {
 
 /* ---------- 数据加载 ---------- */
 
-async function refreshCore(silent: boolean) {
+async function refreshCore(silent: boolean, signal?: AbortSignal) {
+  const options = (timeoutMs: number) => signal ? { signal, timeoutMs } : {}
   const [serviceResult, daeResult, configResult] = await Promise.allSettled([
-    getJSON<ServiceStatus>('/api/v1/service'),
-    getJSON<DaeReport>('/api/v1/dae/capabilities'),
-    getJSON<ConfigDocument>('/api/v1/config'),
+    getJSON<ServiceStatus>('/api/v1/service', options(POLL_TIMEOUT_MS)),
+    getJSON<DaeReport>('/api/v1/dae/capabilities', options(SLOW_POLL_TIMEOUT_MS)),
+    getJSON<ConfigDocument>('/api/v1/config', options(POLL_TIMEOUT_MS)),
   ])
   if (serviceResult.status === 'fulfilled') {
     service.value = serviceResult.value
@@ -292,13 +293,15 @@ async function refreshCore(silent: boolean) {
   }
 }
 
-async function refreshTraffic() {
+async function refreshTraffic(signal?: AbortSignal) {
   try {
     traffic.value = await getJSON<ConnectionsResponse>(
       `/api/v1/connections?window=${TRAFFIC_WINDOW_MINUTES}&buckets=${TRAFFIC_BUCKETS}&limit=${TRAFFIC_ENTRY_LIMIT}`,
+      signal ? { signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : {},
     )
     trafficError.value = ''
   } catch (error) {
+    if (signal?.aborted) return
     trafficError.value = error instanceof Error ? error.message : '读取连接活动失败'
   }
 }
@@ -339,7 +342,16 @@ async function probeLatency(force = false) {
   }
 }
 
+function cancelPoll() {
+  if (!pollController) return
+  const controller = pollController
+  pollController = undefined
+  pollInFlight = false
+  controller.abort()
+}
+
 async function refreshAll(silent = false) {
+  cancelPoll()
   if (silent) refreshing.value = true
   else loading.value = true
   await Promise.all([refreshCore(silent), refreshTraffic()])
@@ -350,12 +362,22 @@ async function refreshAll(silent = false) {
 }
 
 async function poll() {
-  if (document.visibilityState !== 'visible') return
+  if (document.visibilityState !== 'visible' || pollInFlight) return
+  pollInFlight = true
+  const controller = new AbortController()
+  pollController = controller
   refreshing.value = true
-  await Promise.all([refreshCore(true), refreshTraffic()])
-  refreshing.value = false
+  try {
+    await Promise.all([refreshCore(true, controller.signal), refreshTraffic(controller.signal)])
+  } finally {
+    if (pollController === controller) {
+      pollController = undefined
+      pollInFlight = false
+      refreshing.value = false
+    }
+  }
   // 命中节点变了就重新探：缓存按 host:port 做键，新节点自然没有条目。
-  void probeLatency()
+  if (!controller.signal.aborted) void probeLatency()
 }
 
 /* ---------- 动作 ---------- */
@@ -384,7 +406,7 @@ function enableTelemetry() {
   dialog.warning({
     title: '启用连接建立流水',
     content: level === 'debug'
-      ? '当前 kdae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     positiveText: `切换为 ${level}`,
     negativeText: '取消',
@@ -421,7 +443,10 @@ function onMoreAction(key: string) {
 }
 
 function onVisibility() {
-  if (document.visibilityState === 'visible') void poll()
+  if (document.visibilityState !== 'visible') return
+  // 切回前台不等卡住的旧请求超时：中止旧轮询后立刻重拉。
+  cancelPoll()
+  void poll()
 }
 
 onMounted(() => {
@@ -435,6 +460,7 @@ onBeforeUnmount(() => {
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
   if (pollTimer !== undefined) window.clearInterval(pollTimer)
   document.removeEventListener('visibilitychange', onVisibility)
+  cancelPoll()
 })
 
 // 分组或命中节点变化后补探新目标；缓存让这里不会变成重复发包。
@@ -557,6 +583,10 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
       </template>
 
       <template v-else>
+        <NAlert v-if="connectionNotice" class="card-alert" :type="connectionNotice.type" :bordered="false">
+          {{ connectionNotice.text }}
+          <RouterLink v-if="connectionNotice.to" class="dash-link" :to="connectionNotice.to">{{ connectionNotice.action }} ↗</RouterLink>
+        </NAlert>
         <div class="dash-traffic-head">
           <div class="dash-traffic-primary">
             <div class="dash-traffic-label">

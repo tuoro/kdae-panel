@@ -53,16 +53,7 @@ func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 		store.events[key] = &stored
 	}
 
-	for key, event := range store.events {
-		// 还在进行的连接不论建立多久都要留着，它是当前状态而不是历史。
-		if now.Sub(event.Timestamp) > store.ttl && event.State != StateActive {
-			delete(store.events, key)
-		}
-	}
-	if len(store.events) > store.capacity {
-		truncated = true
-		store.evictOldest(len(store.events) - store.capacity)
-	}
+	truncated = store.pruneLocked(now)
 
 	result = make([]Event, 0, len(store.events))
 	for _, event := range store.events {
@@ -78,6 +69,7 @@ func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 }
 
 // Update 写入带 ID 的事件：同一条连接再次出现时就地更新状态与流量，不新增一行。
+// 日志和 API 两种来源都走同一套 TTL 与容量清理，没人打开页面时记录也不会无限增长。
 func (store *Store) Update(events []Event) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -85,6 +77,22 @@ func (store *Store) Update(events []Event) {
 		stored := event
 		store.events[event.dedupKey()] = &stored
 	}
+	store.pruneLocked(store.now().UTC())
+}
+
+// pruneLocked 清理过期和超出容量的已结束记录；调用方必须持有 store.mu。
+func (store *Store) pruneLocked(now time.Time) bool {
+	for key, event := range store.events {
+		// 还在进行的连接不论建立多久都要留着，它是当前状态而不是历史。
+		if now.Sub(event.Timestamp) > store.ttl && event.State != StateActive {
+			delete(store.events, key)
+		}
+	}
+	if len(store.events) <= store.capacity {
+		return false
+	}
+	store.evictOldest(len(store.events) - store.capacity)
+	return true
 }
 
 // CloseMissing 把不在 active 里的进行中连接标成已结束。dae 重启，或结束记录在两次

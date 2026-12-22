@@ -24,7 +24,7 @@ import {
   TimerOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { APIError, deleteJSON, getJSON, postJSON, putJSON } from '../../api/client'
+import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON, putJSON } from '../../api/client'
 import type {
   CustomGeoSource,
   CustomGeoSourceInput,
@@ -67,7 +67,7 @@ const geoTargetSummary = computed(() => {
 })
 
 const geoPolling = useJobPolling({
-  refresh: () => loadGeo(),
+  refresh: (signal) => loadGeo(signal),
   phase: () => geoJob.value?.phase,
   onSettled: (phase) => {
     if (phase === 'done') {
@@ -79,9 +79,12 @@ const geoPolling = useJobPolling({
   },
 })
 
-async function loadGeo() {
+async function loadGeo(signal?: AbortSignal) {
   try {
-    const payload = await getJSON<{ status: GeoStatus; job: InstallJob }>('/api/v1/dae/geo')
+    const payload = await getJSON<{ status: GeoStatus; job: InstallJob }>(
+      '/api/v1/dae/geo',
+      signal ? { signal, timeoutMs: POLL_TIMEOUT_MS } : {},
+    )
     geoStatus.value = payload.status
     geoJob.value = payload.job
     // 只在首次加载时采用后端的预选值。此后以用户的选择为准——轮询期间把它
@@ -90,6 +93,7 @@ async function loadGeo() {
     geoError.value = ''
     geoDisabled.value = false
   } catch (error) {
+    if (signal?.aborted) return
     if (error instanceof APIError && error.code === 'geo_update_disabled') {
       geoDisabled.value = true
       geoError.value = error.message

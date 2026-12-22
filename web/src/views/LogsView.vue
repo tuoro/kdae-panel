@@ -17,7 +17,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { RefreshOutline, SearchOutline } from '@vicons/ionicons5'
-import { getJSON } from '../api/client'
+import { getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type { LogEntry } from '../types/api'
 import { formatDateTime } from '../utils/format'
 import {
@@ -44,6 +44,8 @@ const outputLevelDraft = ref<DaeLogLevel>('info')
 const outputLevelLoading = ref(true)
 const outputLevelSaving = ref(false)
 let timer: number | undefined
+let loadController: AbortController | undefined
+let loadRequest = 0
 
 const levelOptions = [
   { label: '显示全部记录', value: '' },
@@ -79,15 +81,33 @@ function levelType(entry: LogEntry): 'error' | 'warning' | 'info' | 'default' {
 }
 
 async function load(silent = false) {
+  if (silent && loadController) return
+  if (loadController) {
+    loadRequest++
+    loadController.abort()
+    loadController = undefined
+  }
+  const ticket = ++loadRequest
+  const controller = new AbortController()
+  loadController = controller
   if (!silent) loading.value = true
   try {
-    entries.value = await getJSON<LogEntry[]>(`/api/v1/logs?limit=${limit.value}`)
+    const next = await getJSON<LogEntry[]>(
+      `/api/v1/logs?limit=${limit.value}`,
+      silent ? { signal: controller.signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : { signal: controller.signal },
+    )
+    if (ticket !== loadRequest) return
+    entries.value = next
     errorMessage.value = ''
   } catch (error) {
+    if (ticket !== loadRequest) return
     errorMessage.value = error instanceof Error ? error.message : '读取日志失败'
     if (!silent) message.error(errorMessage.value)
   } finally {
-    loading.value = false
+    if (ticket === loadRequest) {
+      loadController = undefined
+      loading.value = false
+    }
   }
 }
 
@@ -139,12 +159,26 @@ function schedule() {
   }, 5000)
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState !== 'visible' || !autoRefresh.value) return
+  loadRequest++
+  loadController?.abort()
+  loadController = undefined
+  void load(true)
+}
+
 onMounted(() => {
   void load()
   void loadOutputLevel()
   schedule()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
-onBeforeUnmount(() => window.clearInterval(timer))
+onBeforeUnmount(() => {
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  loadRequest++
+  loadController?.abort()
+})
 </script>
 
 <template>

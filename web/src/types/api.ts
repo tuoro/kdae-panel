@@ -493,6 +493,8 @@ export interface ConnectionsResponse {
   logsOk: boolean
   logLevel?: 'error' | 'warn' | 'info' | 'debug' | 'trace'
   requiredLogLevel: 'info' | 'debug'
+  /** 配置里是否绑定了局域网或广域网接口；配置读不到时缺省。 */
+  interfaceBound?: boolean
   dropped?: number
   truncated?: boolean
   facetLimited?: boolean

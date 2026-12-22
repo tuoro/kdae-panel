@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -23,7 +24,9 @@ type fakeNativeClient struct {
 	active  []daeconn.Event
 	closed  []daeconn.Event
 	// history 是 dae 保留历史的时长。
-	history time.Duration
+	history         time.Duration
+	activeTotal     int
+	activeTruncated bool
 }
 
 func (c *fakeNativeClient) Ping(context.Context, daeconfig.APISettings) error {
@@ -35,7 +38,11 @@ func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, k
 	if c.err != nil {
 		return daeapi.Batch{}, c.err
 	}
-	batch := daeapi.Batch{Active: c.active, CoveredSince: time.Now().UTC().Add(-c.history)}
+	total := c.activeTotal
+	if total == 0 {
+		total = len(c.active)
+	}
+	batch := daeapi.Batch{Active: c.active, ActiveTotal: total, ActiveTruncated: c.activeTruncated, CoveredSince: time.Now().UTC().Add(-c.history)}
 	for _, event := range c.closed {
 		if known(event.ID) {
 			batch.CoveredSince = time.Time{}
@@ -72,7 +79,7 @@ func newNativeTracker(t *testing.T, client *fakeNativeClient, content string, lo
 		logs:   logs,
 	}
 	outline := stubDaeService{outline: dae.Outline{Structure: []dae.OutlineElement{{Mapping: "global"}, {Mapping: "api"}}}}
-	return registerConnectionRoutes(http.NewServeMux(), stubDaeService{}, hostService, configuration, nil,
+	return registerConnectionRoutes(http.NewServeMux(), stubDaeService{}, hostService, configuration,
 		&stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}, client, outline), configuration
 }
 
@@ -135,6 +142,58 @@ func TestNativeConnectionsThatVanishAreNotLeftActive(t *testing.T) {
 	resync(tracker)
 	if entries := requestConnections(t, tracker, "window=15").Entries; len(entries) != 1 || entries[0].State != daeconn.StateClosed {
 		t.Fatalf("消失的连接应标为已结束: %+v", entries)
+	}
+}
+
+// 后台采集不依赖页面请求：连续采到超过存储上限的新连接后，旧记录也要被挤掉。
+func TestNativeBackgroundCollectionEnforcesStoreCapacity(t *testing.T) {
+	client := &fakeNativeClient{}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	const rounds, perRound = 90, 25 // 2250 条，超过存储上限
+	for round := 0; round < rounds; round++ {
+		client.closed = make([]daeconn.Event, 0, perRound)
+		for index := 0; index < perRound; index++ {
+			id := fmt.Sprintf("r%d-c%d", round, index)
+			client.closed = append(client.closed, nativeEvent(id, daeconn.StateClosed, time.Minute))
+		}
+		resync(tracker)
+	}
+	if evicted := tracker.store.EvictedThrough(); evicted.IsZero() {
+		t.Fatal("没人打开页面时，后台采集从未淘汰超出容量的记录")
+	}
+	response := requestConnections(t, tracker, "?window=1440&limit=2000")
+	if len(response.Entries) != connectionsMaxEntries {
+		t.Fatalf("记录数 = %d，期望受上限约束为 %d", len(response.Entries), connectionsMaxEntries)
+	}
+}
+
+func TestNativeActiveConnectionsUseReportedTotals(t *testing.T) {
+	client := &fakeNativeClient{
+		active:          []daeconn.Event{nativeEvent("a", daeconn.StateActive, time.Minute), nativeEvent("b", daeconn.StateActive, time.Minute)},
+		activeTotal:     1500,
+		activeTruncated: true,
+	}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	resync(tracker)
+	response := requestConnections(t, tracker, "?window=1440")
+	if response.Summary.ActiveConnections == nil || *response.Summary.ActiveConnections != 1500 {
+		t.Fatalf("进行中连接数 = %v，期望采用 dae 报告的总数 1500", response.Summary.ActiveConnections)
+	}
+	if !response.Truncated {
+		t.Fatal("进行中连接未读全时响应应标记截断")
+	}
+
+	// dae 停止后不再有进行中的连接，即使存储里还留着刚才的记录。
+	hostService := tracker.host.(*stubHostService)
+	hostService.status.MainPID, hostService.status.ActiveState = 0, "inactive"
+	tracker.pidCache = connectionPIDCache{}
+	resync(tracker)
+	response = requestConnections(t, tracker, "?window=1440")
+	if response.Summary.ActiveConnections == nil || *response.Summary.ActiveConnections != 0 {
+		t.Fatalf("dae 停止后进行中连接数 = %v，期望 0", response.Summary.ActiveConnections)
+	}
+	if response.Truncated {
+		t.Fatal("dae 停止后不应继续标记进行中连接被截断")
 	}
 }
 

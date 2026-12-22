@@ -1299,7 +1299,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       }),
     }))
     await page.goto('/connections')
-    await expect(page.getByText(/当前 kdae 将连接建立流水写入/)).toBeVisible()
+    await expect(page.getByText(/当前 dae 将连接建立流水写入/)).toBeVisible()
     await expect(page.getByText(/启用 debug 会增加日志量和运行开销/)).toBeVisible()
     await expect(page.getByRole('button', { name: '切换为 debug' })).toBeVisible()
     await expect(page.getByText('当前日志级别不记录连接建立流水')).toBeVisible()

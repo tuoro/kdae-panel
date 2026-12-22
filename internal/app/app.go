@@ -89,7 +89,6 @@ type Dependencies struct {
 	SubscriptionNodes    SubscriptionNodeService
 	ManagedSubscriptions ManagedSubscriptionService
 	Connections          daeconn.Snapshotter
-	ConnectionInstall    ConnectionInstallStateService
 }
 
 type SubscriptionNodeService interface {
@@ -195,7 +194,6 @@ func New(cfg Config, logger *slog.Logger) (*App, error) {
 			return nil, fmt.Errorf("初始化 dae 版本管理: %w", err)
 		}
 		dependencies.Install = installer
-		dependencies.ConnectionInstall = installer
 	}
 	geoRegistry, err := upstream.OpenGeoRegistryWithGitHubToken(githubCredentials, cfg.GeoSourcesPath)
 	if err != nil {
@@ -369,11 +367,10 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 		writeJSON(writer, http.StatusOK, outline)
 	})
 	registerConfigurationRoutes(router, dependencies.Configuration, dependencies.ManagedSubscriptions, operations)
-	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, operations)
 	nativeClient := daeapi.New()
+	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, dependencies.Configuration, nativeClient, operations)
 	application.connections = registerConnectionRoutes(router, dependencies.Dae, dependencies.Host,
-		dependencies.Configuration, dependencies.ConnectionInstall, dependencies.Connections,
-		nativeClient, dependencies.Dae)
+		dependencies.Configuration, dependencies.Connections, nativeClient, dependencies.Dae)
 	registerNativeAPIRoutes(router, nativeAPIEnabler{
 		dae: dependencies.Dae, host: dependencies.Host, configuration: dependencies.Configuration, client: nativeClient,
 	}, operations)

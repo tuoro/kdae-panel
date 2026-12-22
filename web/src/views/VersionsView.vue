@@ -25,7 +25,7 @@ import {
   SwapHorizontalOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { APIError, deleteJSON, getJSON, postJSON } from '../api/client'
+import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON } from '../api/client'
 import type {
   InstallJob,
   InstallProvision,
@@ -62,7 +62,7 @@ const githubStatus = ref<GitHubCredentialStatus | null>(null)
 let unmounted = false
 
 const installPolling = useJobPolling({
-  refresh: () => loadStatus(),
+  refresh: (signal) => loadStatus(signal),
   phase: () => job.value?.phase,
   onSettled: (phase) => {
     if (phase === 'done') {
@@ -147,10 +147,11 @@ const uninstallHint = computed(() => {
 const purgeConfig = ref(false)
 const purgeGeo = ref(false)
 
-async function loadStatus() {
+async function loadStatus(signal?: AbortSignal) {
   try {
     const payload = await getJSON<{ status: InstallStatus; job: InstallJob; provision?: InstallProvision }>(
       '/api/v1/dae/install',
+      signal ? { signal, timeoutMs: POLL_TIMEOUT_MS } : {},
     )
     status.value = payload.status
     job.value = payload.job
@@ -164,6 +165,7 @@ async function loadStatus() {
     loadError.value = ''
     disabled.value = false
   } catch (error) {
+    if (signal?.aborted) return
     if (error instanceof APIError && error.code === 'dae_install_disabled') {
       disabled.value = true
       loadError.value = error.message
