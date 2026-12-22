@@ -212,20 +212,6 @@ func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error
 	return nil
 }
 
-// RuntimeState 读取 kdae 报告的运行状态（lifecycle.state）。请求失败或端点不可用时
-// 返回错误，调用方退回面板自己的记录，不影响服务状态接口。
-func (c *Client) RuntimeState(ctx context.Context, settings daeconfig.APISettings) (string, error) {
-	var runtime struct {
-		Lifecycle struct {
-			State string `json:"state"`
-		} `json:"lifecycle"`
-	}
-	if err := c.get(ctx, settings, "/api/v1/runtime", nil, &runtime); err != nil {
-		return "", err
-	}
-	return runtime.Lifecycle.State, nil
-}
-
 type connectionRecord struct {
 	FlowID        *string  `json:"flow_id"`
 	Pname         *string  `json:"pname"`

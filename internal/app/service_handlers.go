@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daediag"
 	"github.com/tuoro/kdae-panel/internal/host"
@@ -18,7 +19,7 @@ import (
 const serviceRuntimeTimeout = time.Second
 
 type serviceRuntimeClient interface {
-	RuntimeState(context.Context, daeconfig.APISettings) (string, error)
+	Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error)
 }
 
 type serviceActionRequest struct {
@@ -241,11 +242,11 @@ func runtimeSuspended(ctx context.Context, client serviceRuntimeClient, configur
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, serviceRuntimeTimeout)
 	defer cancel()
-	state, err := client.RuntimeState(probeCtx, settings)
+	runtime, err := client.Runtime(probeCtx, settings)
 	if err != nil {
 		return false, false
 	}
-	switch state {
+	switch runtime.State {
 	case "suspended":
 		return true, true
 	case "running":

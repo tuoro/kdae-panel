@@ -27,11 +27,19 @@ type fakeNativeClient struct {
 	history         time.Duration
 	activeTotal     int
 	activeTruncated bool
+	runtime         daeapi.Runtime
+	runtimeErr      error
+	runtimeCalls    int
 }
 
 func (c *fakeNativeClient) Ping(context.Context, daeconfig.APISettings) error {
 	c.pings++
 	return c.pingErr
+}
+
+func (c *fakeNativeClient) Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error) {
+	c.runtimeCalls++
+	return c.runtime, c.runtimeErr
 }
 
 func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, known func(string) bool) (daeapi.Batch, error) {
@@ -300,5 +308,47 @@ func TestCoverageUsesTheStartTimeAfterRestart(t *testing.T) {
 	resync(tracker)
 	if !tracker.coverage.Equal(restarted) {
 		t.Fatalf("起点 = %v，期望 dae 最近一次启动的时间 %v", tracker.coverage, restarted)
+	}
+}
+
+func TestRuntimeSampleFeedsTrafficRecorder(t *testing.T) {
+	client := &fakeNativeClient{
+		active:  []daeconn.Event{nativeEvent("live", daeconn.StateActive, time.Minute)},
+		runtime: runtimeSample("since-a", 100, 200),
+	}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	response := requestConnections(t, tracker, "window=15")
+	if response.Source != connectionSourceAPI || !response.LogsOK || !response.NativeAPI.Reachable {
+		t.Fatalf("连接采集未成功: %+v", response)
+	}
+	if client.runtimeCalls != 1 {
+		t.Fatalf("runtimeCalls = %d, want 1", client.runtimeCalls)
+	}
+	tracker.traffic.mu.Lock()
+	hasBaseline := tracker.traffic.hasBaseline
+	tracker.traffic.mu.Unlock()
+	if !hasBaseline {
+		t.Fatal("/runtime 读数没有喂给流量基线")
+	}
+}
+
+func TestRuntimeFailureDoesNotBreakConnectionCollection(t *testing.T) {
+	client := &fakeNativeClient{
+		active:     []daeconn.Event{nativeEvent("live", daeconn.StateActive, time.Minute)},
+		runtimeErr: errors.New("runtime endpoint down"),
+	}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	response := requestConnections(t, tracker, "window=15")
+	if response.Source != connectionSourceAPI || !response.LogsOK || !response.NativeAPI.Reachable {
+		t.Fatalf("/runtime 失败影响了连接采集: %+v", response)
+	}
+	if client.runtimeCalls != 1 {
+		t.Fatalf("runtimeCalls = %d, want 1", client.runtimeCalls)
+	}
+	tracker.traffic.mu.Lock()
+	hasBaseline := tracker.traffic.hasBaseline
+	tracker.traffic.mu.Unlock()
+	if hasBaseline {
+		t.Fatal("失败的 /runtime 不应建立流量基线")
 	}
 }

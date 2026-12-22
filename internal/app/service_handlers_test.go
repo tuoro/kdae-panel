@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
@@ -21,16 +22,16 @@ type fakeRuntimeClient struct {
 	delay time.Duration
 }
 
-func (c *fakeRuntimeClient) RuntimeState(ctx context.Context, _ daeconfig.APISettings) (string, error) {
+func (c *fakeRuntimeClient) Runtime(ctx context.Context, _ daeconfig.APISettings) (daeapi.Runtime, error) {
 	c.calls++
 	if c.delay > 0 {
 		select {
 		case <-time.After(c.delay):
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return daeapi.Runtime{}, ctx.Err()
 		}
 	}
-	return c.state, c.err
+	return daeapi.Runtime{State: c.state}, c.err
 }
 
 func newServiceTestRouter(content string, hostService HostService, client serviceRuntimeClient) http.Handler {

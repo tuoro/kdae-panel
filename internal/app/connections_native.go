@@ -22,6 +22,7 @@ const (
 type connectionNativeClient interface {
 	Ping(context.Context, daeconfig.APISettings) error
 	Collect(context.Context, daeconfig.APISettings, func(id string) bool) (daeapi.Batch, error)
+	Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error)
 }
 
 type connectionOutlineReader interface {
@@ -112,6 +113,9 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 	tracker.ingestNativeLocked(ctx, batch, status)
 	tracker.logsOK = true
 	tracker.syncedAt = time.Now()
+	if runtime, runtimeErr := tracker.native.Runtime(ctx, settings); runtimeErr == nil && tracker.traffic != nil {
+		tracker.traffic.observe(time.Now(), runtime)
+	}
 	return true
 }
 
