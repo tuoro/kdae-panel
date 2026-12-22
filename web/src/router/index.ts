@@ -24,8 +24,14 @@ const router = createRouter({
       children: [
         { path: '', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
         { path: 'connections', name: 'connections', component: () => import('../views/ConnectionsView.vue') },
-        { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
-        { path: 'config', name: 'config', component: () => import('../views/ConfigView.vue') },
+        {
+          path: '',
+          component: () => import('../components/ConfigWorkspace.vue'),
+          children: [
+            { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
+            { path: 'config', name: 'config', component: () => import('../views/ConfigView.vue') },
+          ],
+        },
         { path: 'backups', name: 'backups', component: () => import('../views/BackupsView.vue') },
         { path: 'schema', name: 'schema', component: () => import('../views/SchemaView.vue') },
         { path: 'versions', name: 'versions', component: () => import('../views/VersionsView.vue') },
