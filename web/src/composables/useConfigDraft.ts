@@ -9,7 +9,7 @@ import type {
 } from '../types/api'
 import { readSection } from '../utils/daeconf'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
-import { managedDefinitions, managedForContent, managedSnapshot } from '../utils/managedSubscriptions'
+import { managedDefinitions, managedForContent } from '../utils/managedSubscriptions'
 
 export interface ConfigDraftNotify {
   success: (message: string) => void
@@ -26,103 +26,96 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
   const content = ref('')
   const originalContent = ref('')
   const managedSubscriptions = ref<ManagedSubscription[]>([])
-  const originalManaged = ref('[]')
   const managedLoaded = ref(false)
+  const managedPending = ref(false)
   const managedError = ref('')
   const validationMessage = ref('')
   const validationError = ref('')
   const dnsDraftAdded = ref(false)
-  let alive = true
   let loadGeneration = 0
+  let inFlight: Promise<boolean> | null = null
 
-  const dirty = computed(() => content.value !== originalContent.value
-    || (managedLoaded.value && managedSnapshot(managedSubscriptions.value) !== originalManaged.value))
+  const dirty = computed(() => content.value !== originalContent.value)
+  // 默认 DNS 与 404 初始草稿是打开页面时自动生成的；只有用户自己改过才拦截离开。
+  const userDirty = computed(() => {
+    if (!dnsDraftAdded.value) return content.value !== originalContent.value
+    if (document.value === null && originalContent.value === '') {
+      return content.value !== '' && content.value !== defaultConfiguration()
+    }
+    return content.value !== withDefaultDNS(originalContent.value)
+  })
   const unparsedLines = computed(
     () => readSection(content.value, 'global').unparsedLines
       + readSection(content.value, 'node').unparsedLines
       + readSection(content.value, 'subscription').unparsedLines,
   )
 
-  async function loadManaged(generation: number, sourceContent: string): Promise<void> {
+  async function loadManaged(generation: number): Promise<void> {
     try {
       const managed = await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')
-      if (!alive || generation !== loadGeneration) return
+      if (generation !== loadGeneration) return
       managedLoaded.value = true
       managedError.value = ''
-      managedSubscriptions.value = managedForContent(sourceContent, managed.subscriptions)
-      originalManaged.value = managedSnapshot(managedSubscriptions.value)
+      managedSubscriptions.value = managed.subscriptions
     } catch (error) {
-      if (!alive || generation !== loadGeneration) return
+      if (generation !== loadGeneration) return
       managedLoaded.value = false
       managedError.value = error instanceof Error ? error.message : '读取托管订阅列表失败'
       managedSubscriptions.value = []
-      originalManaged.value = '[]'
+    } finally {
+      if (generation === loadGeneration) managedPending.value = false
     }
   }
 
   async function load(): Promise<void> {
     const generation = ++loadGeneration
     loading.value = true
+    managedPending.value = false
     validationMessage.value = ''
     validationError.value = ''
     dnsDraftAdded.value = false
     try {
-      const loaded = await getJSON<ConfigDocument>('/api/v1/config')
-      if (!alive || generation !== loadGeneration) return
+      let loaded: ConfigDocument | null = null
+      try {
+        loaded = await getJSON<ConfigDocument>('/api/v1/config')
+      } catch (error) {
+        if (!(error instanceof APIError && error.status === 404)) throw error
+      }
+      if (generation !== loadGeneration) return
       document.value = loaded
-      content.value = withDefaultDNS(loaded.content)
-      originalContent.value = loaded.content
-      dnsDraftAdded.value = content.value !== loaded.content
+      content.value = loaded ? withDefaultDNS(loaded.content) : defaultConfiguration()
+      originalContent.value = loaded?.content ?? ''
+      dnsDraftAdded.value = content.value !== originalContent.value
       managedLoaded.value = false
       managedError.value = ''
-      managedSubscriptions.value = []
-      originalManaged.value = '[]'
-      loading.value = false
-      void loadManaged(generation, loaded.content)
+      managedPending.value = true
+      if (!loaded) notify.missingDraft()
+      void loadManaged(generation)
     } catch (error) {
-      if (!alive || generation !== loadGeneration) return
-      if (error instanceof APIError && error.status === 404) {
-        document.value = null
-        content.value = defaultConfiguration()
-        originalContent.value = ''
-        dnsDraftAdded.value = true
-        managedLoaded.value = false
-        managedError.value = ''
-        managedSubscriptions.value = []
-        originalManaged.value = '[]'
-        loading.value = false
-        notify.missingDraft()
-        void loadManaged(generation, content.value)
-      } else {
+      if (generation === loadGeneration) {
         notify.error(error instanceof Error ? error.message : '读取配置失败')
       }
     } finally {
-      if (alive && generation === loadGeneration) loading.value = false
+      if (generation === loadGeneration) loading.value = false
     }
   }
 
-  async function validate(successMessage: string): Promise<boolean> {
+  async function validate(successMessage: string): Promise<void> {
     validating.value = true
     validationMessage.value = ''
     validationError.value = ''
     try {
       await postJSON('/api/v1/config/validate', { content: content.value })
-      if (!alive) return false
       validationMessage.value = successMessage
       notify.success('配置校验通过')
-      return true
     } catch (error) {
-      if (!alive) return false
       validationError.value = error instanceof Error ? error.message : '配置校验失败'
-      return false
     } finally {
-      if (alive) validating.value = false
+      validating.value = false
     }
   }
 
-  async function save(apply: boolean): Promise<void> {
-    if (saving.value || loading.value) return
-    saving.value = true
+  async function executeSave(apply: boolean): Promise<boolean> {
     validationMessage.value = ''
     validationError.value = ''
     // 提交的是点击那一刻的快照。请求在途时用户可能继续编辑，
@@ -132,23 +125,12 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
     const submittedManaged = managedDefinitions(managedForContent(submitted, managedSubscriptions.value))
     try {
       const payload: {
-        content: string
-        expectedHash: string
-        apply: boolean
+        content: string; expectedHash: string; apply: boolean
         managedSubscriptions?: ManagedSubscriptionDefinition[]
-      } = {
-        content: submitted,
-        expectedHash: document.value?.hash || '',
-        apply,
-      }
+      } = { content: submitted, expectedHash: document.value?.hash || '', apply }
       if (submittedManagedLoaded) payload.managedSubscriptions = submittedManaged
       const result = await putJSON<ConfigSaveResult>('/api/v1/config', payload)
-      if (!alive) return
       originalContent.value = submitted
-      if (submittedManagedLoaded) {
-        originalManaged.value = managedSnapshot(submittedManaged)
-        managedSubscriptions.value = managedForContent(content.value, managedSubscriptions.value)
-      }
       dnsDraftAdded.value = false
       document.value = {
         path: document.value?.path || '/etc/dae/config.dae',
@@ -164,45 +146,36 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
           ? '配置已保存；dae 当前未运行，下次启动时生效'
           : '配置已保存并完成无损重载'
       notify.success(validationMessage.value)
+      return true
     } catch (error) {
-      if (!alive) return
       if (error instanceof APIError && error.status === 409) {
         notify.conflict()
       } else {
         validationError.value = error instanceof Error ? error.message : '保存配置失败'
-        if (error instanceof APIError && error.code === 'configuration_apply_failed') {
-          await load()
-        }
       }
-    } finally {
-      if (alive) saving.value = false
+      return false
     }
   }
 
-  function dispose(): void {
-    alive = false
+  function save(apply: boolean): Promise<boolean> {
+    if (inFlight) return inFlight
+    if (loading.value) return Promise.resolve(false)
+    saving.value = true
+    return (inFlight = executeSave(apply).finally(() => {
+      inFlight = null
+      saving.value = false
+    }))
+  }
+
+  function waitForSave(): Promise<boolean> {
+    return inFlight ?? Promise.resolve(true)
   }
 
   return {
-    loading,
-    validating,
-    saving,
-    document,
-    content,
-    originalContent,
-    managedSubscriptions,
-    originalManaged,
-    managedLoaded,
-    managedError,
-    validationMessage,
-    validationError,
-    dnsDraftAdded,
-    dirty,
-    unparsedLines,
-    load,
-    validate,
-    save,
-    dispose,
+    loading, validating, saving, document, content,
+    managedSubscriptions, managedLoaded, managedPending, managedError,
+    validationMessage, validationError, dnsDraftAdded, dirty, userDirty, unparsedLines,
+    load, validate, save, waitForSave,
   }
 }
 

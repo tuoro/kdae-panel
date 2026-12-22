@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ManagedSubscription } from '../types/api'
-import { managedDefinitions, managedForContent, managedSnapshot } from './managedSubscriptions'
+import { managedDefinitions, managedForContent } from './managedSubscriptions'
 
 const items: ManagedSubscription[] = [
   { tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B', localUrl: 'file://managed.d/beta' },
@@ -13,7 +13,6 @@ describe('managedSubscriptions', () => {
       { tag: 'alpha', url: 'https://alpha.example/sub', userAgent: 'UA-A' },
       { tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B' },
     ])
-    expect(managedSnapshot(items)).toBe(managedSnapshot([...items].reverse()))
   })
 
   it('按 subscription 节里的 tag 与 localUrl 过滤，删掉原文条目后对应定义被排除', () => {

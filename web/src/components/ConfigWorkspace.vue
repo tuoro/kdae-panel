@@ -18,8 +18,10 @@ import {
   SaveOutline,
 } from '@vicons/ionicons5'
 import { configDraftKey, useConfigDraft } from '../composables/useConfigDraft'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
+const auth = useAuthStore()
 const message = useMessage()
 const dialog = useDialog()
 const isRaw = computed(() => route.name === 'config')
@@ -33,11 +35,9 @@ const draft = useConfigDraft({
   conflict: () => {
     dialog.warning({
       title: '配置已经变化',
-      content: isRaw.value
-        ? '磁盘配置在你编辑期间被其他操作修改。请重新读取后合并变更，避免覆盖。'
-        : '磁盘配置在你编辑期间被其他操作修改。请重新读取后再修改，避免覆盖。',
+      content: '磁盘配置在你编辑期间被其他操作修改。请重新读取后合并变更，避免覆盖。',
       positiveText: '重新读取',
-      negativeText: isRaw.value ? '保留当前编辑' : '保留当前修改',
+      negativeText: '保留当前编辑',
       onPositiveClick: () => draft.load(),
     })
   },
@@ -45,38 +45,19 @@ const draft = useConfigDraft({
 provide(configDraftKey, draft)
 
 const {
-  loading,
-  validating,
-  saving,
-  dirty,
-  validationMessage,
-  validationError,
-  dnsDraftAdded,
-  document,
-  managedError,
-  unparsedLines,
+  loading, validating, saving, dirty, userDirty,
+  validationMessage, validationError, dnsDraftAdded, document, managedError, unparsedLines,
 } = draft
 
+const VALIDATION_OK = '当前配置已通过安装版本的 dae 校验'
 const saveOverflowOptions = computed(() => [
   { label: '校验配置', key: 'validate', disabled: loading.value },
   { label: '仅保存，不重载', key: 'save', disabled: loading.value || !dirty.value },
 ])
 
-function loadNow(): void {
-  void draft.load()
-}
-
-function runValidate(): void {
-  void draft.validate(isRaw.value ? '当前内容已通过安装版本的 dae 校验' : '当前配置已通过安装版本的 dae 校验')
-}
-
-function runSave(apply: boolean): void {
-  void draft.save(apply)
-}
-
 function onSaveOverflow(key: string): void {
-  if (key === 'validate') runValidate()
-  if (key === 'save') runSave(false)
+  if (key === 'validate') void draft.validate(VALIDATION_OK)
+  if (key === 'save') void draft.save(false)
 }
 
 function confirmReload(): void {
@@ -87,9 +68,7 @@ function confirmReload(): void {
   }
   dialog.success({
     title: '保存并无损重载',
-    content: isRaw.value
-      ? '面板将先调用 dae validate，校验通过后备份旧配置、原子替换并执行 dae reload。'
-      : '面板将先调用 dae validate，校验通过后备份旧配置、原子替换并执行 dae reload。订阅链接也会随重载重新拉取。',
+    content: '面板将先调用 dae validate，校验通过后备份旧配置、原子替换并执行 dae reload。订阅链接也会随重载重新拉取。',
     positiveText: '保存并重载',
     negativeText: '取消',
     onPositiveClick: () => draft.save(true),
@@ -97,47 +76,48 @@ function confirmReload(): void {
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value) return
+  if (!userDirty.value) return
   event.preventDefault()
   event.returnValue = ''
 }
 
-watch(dirty, (unsaved) => {
+watch(userDirty, (unsaved) => {
   if (unsaved) window.addEventListener('beforeunload', handleBeforeUnload)
   else window.removeEventListener('beforeunload', handleBeforeUnload)
 }, { immediate: true })
 
-onBeforeRouteLeave(() => {
-  if (!dirty.value) return true
+onBeforeRouteLeave(async (to) => {
+  // 会话过期/主动登出要能立刻去登录页，不能被在途保存或未保存确认卡住。
+  if (to.name === 'login' || !auth.authenticated) return true
+  if (saving.value) {
+    const ok = await draft.waitForSave()
+    if (!ok) return false
+  }
+  if (!userDirty.value) return true
   return window.confirm('当前配置尚未保存，确认离开？')
 })
 
 onMounted(() => { void draft.load() })
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  draft.dispose()
 })
 </script>
 
 <template>
   <div class="page-stack" :class="isRaw ? 'config-page' : 'orchestrate-page'">
     <div class="page-toolbar">
-      <div v-if="isRaw">
-        <h2>入口配置</h2>
-        <NText depth="3">磁盘文本是唯一真实来源，所有保存均由当前 dae 二进制校验</NText>
-      </div>
-      <div v-else>
-        <h2>代理配置</h2>
-        <NText depth="3">可视化编辑全局设置、DNS、节点、订阅、分组与路由，未涉及的配置和注释保持原样</NText>
+      <div>
+        <h2>{{ isRaw ? '入口配置' : '代理配置' }}</h2>
+        <NText depth="3">{{ isRaw ? '磁盘文本是唯一真实来源，所有保存均由当前 dae 二进制校验' : '可视化编辑全局设置、DNS、节点、订阅、分组与路由，未涉及的配置和注释保持原样' }}</NText>
       </div>
       <NSpace v-if="isRaw" class="config-toolbar-actions">
-        <NButton secondary :disabled="loading" @click="loadNow">
+        <NButton secondary :disabled="loading" @click="draft.load()">
           <template #icon><NIcon><RefreshOutline /></NIcon></template>重新读取
         </NButton>
-        <NButton :loading="validating" :disabled="loading" @click="runValidate">
+        <NButton :loading="validating" :disabled="loading" @click="draft.validate(VALIDATION_OK)">
           <template #icon><NIcon><CheckmarkCircleOutline /></NIcon></template>校验
         </NButton>
-        <NButton class="desktop-only" :loading="saving" :disabled="loading || !dirty" @click="runSave(false)">
+        <NButton class="desktop-only" :loading="saving" :disabled="loading || !dirty" @click="draft.save(false)">
           <template #icon><NIcon><SaveOutline /></NIcon></template>仅保存
         </NButton>
         <NButton class="desktop-only" type="primary" :loading="saving" :disabled="loading || !dirty" @click="confirmReload">
@@ -145,7 +125,7 @@ onBeforeUnmount(() => {
         </NButton>
       </NSpace>
       <NSpace v-else class="orchestration-toolbar-actions">
-        <NButton secondary :disabled="loading" @click="loadNow">
+        <NButton secondary :disabled="loading" @click="draft.load()">
           <template #icon><NIcon><RefreshOutline /></NIcon></template>重新读取
         </NButton>
         <!-- 一页只留一个主操作。"校验"和"仅保存"是它的变体，收进溢出菜单；
@@ -162,7 +142,7 @@ onBeforeUnmount(() => {
     <NAlert v-if="validationMessage" type="success" closable @close="validationMessage = ''">{{ validationMessage }}</NAlert>
     <NAlert v-if="validationError" type="error" closable @close="validationError = ''"><pre class="error-detail">{{ validationError }}</pre></NAlert>
     <NAlert v-if="dnsDraftAdded" type="info" :bordered="false">
-      检测到入口配置缺少 dns 节，已把默认 DNS 加入{{ isRaw ? '当前编辑草稿' : '当前配置草稿' }}；尚未写入磁盘，保存后才会生效。
+      检测到入口配置缺少 dns 节，已把默认 DNS 加入当前草稿；尚未写入磁盘，保存后才会生效。
     </NAlert>
     <NAlert v-if="managedError && !isRaw" type="warning" :bordered="false">
       读取托管订阅列表失败：{{ managedError }}。仍可在「配置文件」页编辑原文；本次保存不会改动已有托管订阅定义。
@@ -181,7 +161,7 @@ onBeforeUnmount(() => {
     <RouterView />
 
     <div class="mobile-save-bar" aria-label="配置保存操作">
-      <NButton :loading="saving" :disabled="loading || !dirty" @click="runSave(false)">
+      <NButton :loading="saving" :disabled="loading || !dirty" @click="draft.save(false)">
         <template #icon><NIcon><SaveOutline /></NIcon></template>仅保存
       </NButton>
       <NButton type="primary" :loading="saving" :disabled="loading || !dirty" @click="confirmReload">

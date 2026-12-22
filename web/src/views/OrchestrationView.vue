@@ -8,11 +8,11 @@ import SubscriptionsCard from '../components/orchestration/SubscriptionsCard.vue
 import GroupsCard from '../components/orchestration/GroupsCard.vue'
 import RoutingCard from '../components/orchestration/RoutingCard.vue'
 
-const { loading, content, managedSubscriptions, dirty, managedLoaded } = injectConfigDraft()
+const { loading, managedPending, content, managedSubscriptions, dirty, managedLoaded } = injectConfigDraft()
 </script>
 
 <template>
-  <NSpin :show="loading">
+  <NSpin :show="loading || managedPending">
     <div class="page-stack">
       <GlobalCard v-model="content" />
       <DNSCard v-model="content" />
