@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -135,6 +136,28 @@ func TestNativeConnectionsThatVanishAreNotLeftActive(t *testing.T) {
 	resync(tracker)
 	if entries := requestConnections(t, tracker, "window=15").Entries; len(entries) != 1 || entries[0].State != daeconn.StateClosed {
 		t.Fatalf("消失的连接应标为已结束: %+v", entries)
+	}
+}
+
+// 后台采集不依赖页面请求：连续采到超过存储上限的新连接后，旧记录也要被挤掉。
+func TestNativeBackgroundCollectionEnforcesStoreCapacity(t *testing.T) {
+	client := &fakeNativeClient{}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	const rounds, perRound = 90, 25 // 2250 条，超过存储上限
+	for round := 0; round < rounds; round++ {
+		client.closed = make([]daeconn.Event, 0, perRound)
+		for index := 0; index < perRound; index++ {
+			id := fmt.Sprintf("r%d-c%d", round, index)
+			client.closed = append(client.closed, nativeEvent(id, daeconn.StateClosed, time.Minute))
+		}
+		resync(tracker)
+	}
+	if evicted := tracker.store.EvictedThrough(); evicted.IsZero() {
+		t.Fatal("没人打开页面时，后台采集从未淘汰超出容量的记录")
+	}
+	response := requestConnections(t, tracker, "?window=1440&limit=2000")
+	if len(response.Entries) != connectionsMaxEntries {
+		t.Fatalf("记录数 = %d，期望受上限约束为 %d", len(response.Entries), connectionsMaxEntries)
 	}
 }
 
