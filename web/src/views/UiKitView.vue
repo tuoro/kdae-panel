@@ -11,6 +11,8 @@ import UiFacts from '../components/ui/UiFacts.vue'
 import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
+import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
+import UiNumber from '../components/ui/UiNumber.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
@@ -44,6 +46,17 @@ const demoDiagnostics: DiagnosticItem[] = [
   { id: 'geo', category: '数据', title: 'Geo 数据', level: 'warning', summary: '面板可见目录缺少 geosite.dat', suggestion: '请先到 Geo 数据页更新数据' },
   { id: 'service', category: '服务', title: 'dae 服务', level: 'ok', summary: '服务运行正常', details: ['状态：active/running'] },
 ]
+const menuItems: UiMenuItem[] = [
+  { value: 'restart', label: '重启' },
+  { value: 'suspend', label: '暂停' },
+  { value: 'stop', label: '停止', danger: true },
+]
+const menuPicked = ref('')
+const numberValue = ref('12,847')
+function changeNumber(): void {
+  numberValue.value = numberValue.value === '12,847' ? '12,848' : '12,847'
+}
+
 const confirm = useConfirm()
 async function openConfirm() {
   await confirm.ask({ title: '切换为 debug？', body: '保存前会校验配置，成功后重载 dae。', confirmLabel: '保存并重载' })
@@ -73,6 +86,15 @@ async function openConfirm() {
         <button class="ui-btn ui-btn--danger ui-btn--sm ui-btn--inline" type="button">行内危险</button>
         <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" aria-busy="true">重载中</button>
         <span class="ui-spin" aria-hidden="true"></span>
+      </div>
+    </section>
+    <section class="ui-kit__section">
+      <h2>菜单与数字</h2>
+      <div class="ui-kit__row">
+        <UiMenu :items="menuItems" label="示例更多操作" size="md" @select="(value) => (menuPicked = value)" />
+        <UiNumber :value="numberValue" />
+        <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="changeNumber">数字变化</button>
+        <span v-if="menuPicked" class="ui-kit__hint">菜单选了：{{ menuPicked }}</span>
       </div>
     </section>
     <section class="ui-kit__section">

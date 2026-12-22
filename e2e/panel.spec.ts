@@ -133,23 +133,26 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   })
 
   await test.step('概览呈现 systemd 桩给出的健康状态', async () => {
-    const strip = page.locator('.dash-service')
-    await expect(strip).toContainText('dae 运行中')
-    await expect(strip).toContainText('开机自启')
-    // 版本号去掉了 "dae version " 前缀，窄栏左侧已经写了 dae
-    await expect(strip).toContainText('v1.0.6')
-    await expect(strip.getByRole('button', { name: '无损重载' })).toBeVisible()
-    // 出站健康与需要注意并排，必须共享底边
-    await expectCardsAligned(page.locator('.dash-columns > .dash-card'))
+    const header = page.locator('.ui-ph')
+    await expect(header).toContainText('运行中')
+    // 版本号去掉了 "dae version " 前缀，页头事实行直接写内核版本
+    await expect(header).toContainText('v1.0.6')
+    await expect(header.getByRole('button', { name: '无损重载' })).toBeVisible()
+    await expect(header.getByRole('button', { name: '更多操作' })).toBeVisible()
+    await expect(page.locator('.ui-skeleton')).toHaveCount(0)
+    // API 不可用时，新建连接卡和右侧空状态卡共享底边
+    await expectCardsAligned(page.locator('.ov-grid > *'))
   })
 
   await test.step('无连接流水时概览不把"测不到"画成零', async () => {
-    // journalctl 桩返回空日志：计数是 0，但必须明说面板还没采到任何记录，
-    // 出站健康也不能凭空编出一个"当前节点"。
-    await expect(page.locator('.dash-traffic-value')).toContainText('0')
-    await expect(page.getByText('面板尚未采集到任何连接记录')).toBeVisible()
-    await expect(page.locator('.dash-outbounds')).toHaveCount(0)
-    await expect(page.getByText('还没有分组')).toBeVisible()
+    // journalctl 桩返回空日志：计数是 0；没有绑网卡时用 emptyConnectionNotice 说明原因；
+    // 没有 API 时节点与流量用空状态，不编出分组或 0 流量。
+    await expect(page.locator('.ov-total')).toContainText('0')
+    await expect(page.locator('.ov-calm')).toContainText('dae 没有绑定网卡，流量不会经过它')
+    await expect(page.getByText('流量和节点还看不到')).toBeVisible()
+    await expect(page.getByText('这个版本的 dae 没有 API。')).toBeVisible()
+    await expect(page.getByText('还没有分组')).toHaveCount(0)
+    await expect(page.getByText('最近 15 分钟没有新建连接。')).toHaveCount(2)
   })
 
   await test.step('Geo 数据可从侧栏进入并持久化自定义来源', async () => {
@@ -607,38 +610,43 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
-    await expect(page.locator('.dash-service')).toContainText('dae 运行中')
-    await expect(page.locator('.dash-service')).toContainText('v1.0.6')
-    await expect(page.locator('.dash-card .n-skeleton')).toHaveCount(0)
-    // 服务控制直接摆在窄栏上：它们是用户到这一页来做的事，不该多一次点击。
-    // 破坏性的"停止"用危险色区分，防误触靠确认对话框而不是藏起来。
-    await expect(page.locator('.dash-service').getByRole('button', { name: '停止' })).toBeVisible()
-    await page.locator('.dash-service').getByRole('button', { name: '暂停' }).click()
+    const header = page.locator('.ui-ph')
+    await expect(header).toContainText('运行中')
+    await expect(header).toContainText('v1.0.6')
+    await expect(page.locator('.ui-skeleton')).toHaveCount(0)
+    // 服务控制在页头：无损重载常驻，其余动作收进菜单；停止用危险色区分。
+    await page.getByRole('button', { name: '更多操作' }).click()
+    const menu = page.getByRole('menu')
+    await expect(menu.getByRole('menuitem')).toHaveCount(3)
+    await expect(menu.getByRole('menuitem').nth(0)).toHaveText('重启')
+    await expect(menu.getByRole('menuitem').nth(1)).toHaveText('暂停')
+    await expect(menu.getByRole('menuitem').nth(2)).toHaveText('停止')
+    await expect(menu.getByRole('menuitem').nth(2)).toHaveClass(/ui-menu__item--danger/)
+    await menu.getByRole('menuitem', { name: '暂停', exact: true }).click()
     await page.getByRole('button', { name: '确认暂停' }).click()
-    await expect(page.locator('.dash-service')).toContainText('dae 已暂停')
-    // 提示条只解释暂停意味着什么，状态本身由窄栏陈述，不重复告警
-    await expect(page.getByText('代理流量处理已停止，但 dae 进程仍在运行；点击“无损重载”即可恢复。')).toBeVisible()
-    await page.getByRole('button', { name: '无损重载' }).click()
-    await expect(page.locator('.service-suspended-alert')).toHaveCount(0)
-    await expect(page.locator('.dash-service')).toContainText('dae 运行中')
+    await expect(header).toContainText('已暂停')
+    await expect(page.locator('.ov-suspended')).toHaveText('代理流量已停止处理，dae 进程还在运行。')
+    await expect(page.getByRole('button', { name: '恢复运行' })).toBeVisible()
+    await page.getByRole('button', { name: '更多操作' }).click()
+    await expect(page.getByRole('menu').getByRole('menuitem')).toHaveCount(2)
+    await expect(page.getByRole('menu').getByRole('menuitem', { name: '暂停', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '恢复运行' }).click()
+    await expect(page.locator('.ov-suspended')).toHaveCount(0)
+    await expect(header).toContainText('运行中')
+    await expect(page.getByRole('button', { name: '已重载' })).toBeVisible()
+    await page.getByRole('button', { name: '无损重载' }).waitFor()
     await capture(page, 'dashboard.png', 1600, 900)
     await page.setViewportSize({ width: 390, height: 844 })
-    const actionButtons = page.locator('.dash-service-actions .ui-btn')
-    await expect(actionButtons).toHaveCount(4)
-    await expect(page.locator('.dash-service-actions .n-button')).toHaveCount(0)
-    await expect(actionButtons.locator('svg')).toHaveCount(0)
-    for (const button of await actionButtons.all()) {
-      await expect(button).toHaveClass(/ui-btn--sm/)
-      await expect(button).toHaveClass(/ui-btn--inline/)
-    }
-    await expect(actionButtons.filter({ hasText: '无损重载' })).toHaveClass(/ui-btn--secondary/)
-    await expect(actionButtons.filter({ hasText: '停止' })).toHaveClass(/ui-btn--danger/)
-    const actionBoxes = await actionButtons.evaluateAll((buttons) => buttons.map((button) => {
-      const rect = button.getBoundingClientRect()
+    const actions = page.locator('.ui-ph__actions')
+    await expect(actions.getByRole('button', { name: '无损重载' })).toHaveClass(/ui-btn--secondary/)
+    await expect(actions.getByRole('button', { name: '更多操作' })).toBeVisible()
+    const actionBoxes = await actions.locator(':scope > button, :scope > .ui-menu-host').evaluateAll((elements) => elements.map((element) => {
+      const rect = element.getBoundingClientRect()
       return { top: rect.top, height: rect.height }
     }))
     expect(new Set(actionBoxes.map((box) => Math.round(box.top))).size).toBe(1)
-    expect(actionBoxes.every((box) => Math.abs(box.height - 30) <= 0.5)).toBe(true)
+    expect(actionBoxes.every((box) => box.height >= 30 && box.height <= 44)).toBe(true)
     const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(horizontalOverflow).toBeLessThanOrEqual(1)
     await page.setViewportSize({ width: 1600, height: 900 })
@@ -1783,13 +1791,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
-    const suspendedAlert = page.locator('.service-suspended-alert')
+    const suspendedAlert = page.locator('.ov-suspended')
     await expect(suspendedAlert).toBeVisible()
-    await expect(suspendedAlert.getByText('代理流量处理已停止，但 dae 进程仍在运行；点击“无损重载”即可恢复。')).toBeVisible()
+    await expect(suspendedAlert).toHaveText('代理流量已停止处理，dae 进程还在运行。')
     expect(await suspendedAlert.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    // 已经是暂停态，"暂停"不可再点
-    await expect(page.locator('.dash-service').getByRole('button', { name: '暂停' })).toBeDisabled()
-    await page.getByRole('button', { name: '无损重载' }).click()
+    // 已经是暂停态：主按钮变成恢复运行，菜单里不再出现「暂停」
+    await expect(page.getByRole('button', { name: '恢复运行' })).toBeVisible()
+    await page.getByRole('button', { name: '更多操作' }).click()
+    await expect(page.getByRole('menu').getByRole('menuitem', { name: '暂停', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '恢复运行' }).click()
     await expect(suspendedAlert).toHaveCount(0)
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)

@@ -570,3 +570,32 @@ export interface DaeProbeResult {
 export interface DaeProbeResponse {
   results: DaeProbeResult[]
 }
+
+/** dae 最近一小时的流量桶；seconds 为 0 表示这段时间不知道，不等于流量为零。 */
+export interface TrafficBucket {
+  /** 桶起点的 Unix 秒。 */
+  at: number
+  upload: number
+  download: number
+  seconds: number
+}
+
+export interface TrafficRate {
+  upload: number
+  download: number
+}
+
+export interface TrafficOutbound {
+  name: string
+  active: number
+  upload: number
+  download: number
+}
+
+/** `/dae/traffic`：桶固定 24 个，rate 是请求时现读的速度。 */
+export interface TrafficResponse {
+  bucketSeconds: number
+  buckets: TrafficBucket[]
+  rate: TrafficRate | null
+  outbounds: TrafficOutbound[]
+}

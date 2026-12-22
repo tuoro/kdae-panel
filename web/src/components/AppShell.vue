@@ -65,7 +65,6 @@ const allItems = navGroups.flatMap((group) => group.items)
 const currentNavItem = computed(() => allItems.find((item) => item.to === route.path) ?? null)
 const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => item.to === route.path)) ?? null)
 const sectionTabItems = computed<UiTabItem[]>(() => activeSection.value?.items.map((item) => ({ value: item.to, label: item.label })) ?? [])
-const shellHeading = computed(() => route.name === 'dashboard' ? currentNavItem.value?.label ?? '' : '')
 const username = computed(() => auth.user?.username || '')
 const initial = computed(() => username.value.slice(0, 1).toUpperCase())
 
@@ -200,7 +199,6 @@ onBeforeUnmount(() => {
         <UiTabs :model-value="route.path" :items="sectionTabItems" :label="`${activeSection.label}子页面`" @update:model-value="(value) => void router.push(value)" />
       </div>
       <main id="main-content" class="workspace__main" tabindex="-1">
-        <div v-if="shellHeading" class="page-heading"><h1>{{ shellHeading }}</h1></div>
         <RouterView />
       </main>
     </div>

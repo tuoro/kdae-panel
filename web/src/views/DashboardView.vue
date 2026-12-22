@@ -1,222 +1,435 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NSkeleton, NTag, NText, useDialog, useMessage } from 'naive-ui'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import {
+  ArrowRight,
+  Check,
+  MoreHorizontal,
+  Play,
+  Power,
+  RefreshCw,
+  TriangleAlert,
+  Waypoints,
+  WifiOff,
+} from '@lucide/vue'
 import { APIError, getJSON, POLL_TIMEOUT_MS, postJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type {
-  ConnectionsResponse,
   ConfigDocument,
+  ConnectionsResponse,
+  DaeGroupsResponse,
+  DaeNode,
   DaeReport,
   DiagnosticReport,
   GeoStatus,
-  LatencyResult,
-  LatencyTarget,
   PanelUpdatePayload,
   ServiceStatus,
+  TrafficResponse,
 } from '../types/api'
-import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
-import { emptyConnectionNotice } from '../utils/connectionNotice'
-
-function formatClock(value: string): string {
-  return formatDateTime(value).split(' ').pop() ?? ''
-}
-import { parseGroups, readSection } from '../utils/daeconf'
-import { latencyTarget, parseNodeLink } from '../utils/nodelink'
-import { updateDaeLogLevel, logLevelBelow, type DaeLogLevel } from '../utils/loglevel'
+import { useConfirm } from '../composables/useConfirm'
 import { useNativeAPI } from '../composables/useNativeAPI'
+import { useVisiblePolling } from '../composables/useVisiblePolling'
+import { emptyConnectionNotice } from '../utils/connectionNotice'
+import { readSection } from '../utils/daeconf'
+import { formatBytes, formatElapsedSince } from '../utils/format'
+import { logLevelBelow, updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { groupKindLabel, isRandomGroup, latencyText, nodeCountText } from '../utils/nodeGroups'
+import {
+  connectionCurve,
+  formatRate,
+  formatTrafficBytes,
+  trafficChart,
+  trafficShare,
+  trafficTimeLabels,
+} from '../utils/overview'
+import UiEmpty from '../components/ui/UiEmpty.vue'
+import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
+import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
+import UiNumber from '../components/ui/UiNumber.vue'
+import UiPageHeader from '../components/ui/UiPageHeader.vue'
+import UiSkeleton from '../components/ui/UiSkeleton.vue'
 
-const TRAFFIC_WINDOW_MINUTES = 15
-const TRAFFIC_BUCKETS = 60
-// 出站健康只需要从最近的流水里认出每个组当前在走哪个节点，不需要整页明细。
-const TRAFFIC_ENTRY_LIMIT = 200
-const POLL_INTERVAL_MS = 15_000
-// 延迟探测会让面板主动向外发包，首页是会自动打开的页面，因此复用服务端缓存；
-// 用户点刷新时不带这个参数，强制真实测量。
-const LATENCY_MAX_AGE_SECONDS = 300
+const POLL_INTERVAL_MS = 10_000
+const CONNECTIONS_URL = '/api/v1/connections?window=15&buckets=24&limit=1'
 
-const message = useMessage()
-const dialog = useDialog()
+type ServiceAction = 'start' | 'restart' | 'suspend' | 'stop' | 'reload'
+type CoreResult = {
+  service: PromiseSettledResult<ServiceStatus>
+  connections: PromiseSettledResult<ConnectionsResponse>
+  traffic: PromiseSettledResult<TrafficResponse>
+  groups: PromiseSettledResult<DaeGroupsResponse>
+}
 
-const loading = ref(true)
-const actionLoading = ref('')
-const levelSwitching = ref(false)
+const confirm = useConfirm()
 
 const service = ref<ServiceStatus | null>(null)
-const dae = ref<DaeReport | null>(null)
+const connections = ref<ConnectionsResponse | null>(null)
+const traffic = ref<TrafficResponse | null>(null)
+const groups = ref<DaeGroupsResponse | null>(null)
+const daeReport = ref<DaeReport | null>(null)
 const configContent = ref<string | null>(null)
-const traffic = ref<ConnectionsResponse | null>(null)
 const geo = ref<GeoStatus | null>(null)
 const diagnostics = ref<DiagnosticReport | null>(null)
 const panelUpdate = ref<PanelUpdatePayload | null>(null)
-const latency = ref(new Map<string, LatencyResult>())
-const probing = ref(false)
 
-const serviceError = ref('')
-const trafficError = ref('')
 const now = ref(Date.now())
+const coreLoading = ref(true)
+const fatalError = ref('')
+const pollNotice = ref('')
+const actionError = ref('')
+const actionBusy = ref<ServiceAction | null>(null)
+const pendingButtonLabel = ref('')
+const waitingReady = ref(false)
+const reloaded = ref(false)
+const levelSwitching = ref(false)
+const barsReady = ref(false)
+
+let initialDone = false
+let cancelled = false
 let clockTimer: number | undefined
-let pollTimer: number | undefined
-let pollController: AbortController | undefined
-let pollInFlight = false
+let reloadedTimer: number | undefined
+let barsFrame: number | undefined
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : '请求失败，请稍后重试'
+}
+
+function requestOptions(timeoutMs: number, signal?: AbortSignal) {
+  return signal ? { signal, timeoutMs } : { timeoutMs }
+}
+
+async function fetchCore(signal?: AbortSignal): Promise<CoreResult> {
+  const [serviceResult, connectionsResult, trafficResult, groupsResult] = await Promise.allSettled([
+    getJSON<ServiceStatus>('/api/v1/service', requestOptions(POLL_TIMEOUT_MS, signal)),
+    getJSON<ConnectionsResponse>(CONNECTIONS_URL, requestOptions(SLOW_POLL_TIMEOUT_MS, signal)),
+    getJSON<TrafficResponse>('/api/v1/dae/traffic', requestOptions(POLL_TIMEOUT_MS, signal)),
+    getJSON<DaeGroupsResponse>('/api/v1/dae/groups', requestOptions(SLOW_POLL_TIMEOUT_MS, signal)),
+  ] as const)
+  return { service: serviceResult, connections: connectionsResult, traffic: trafficResult, groups: groupsResult }
+}
+
+function applyCore(results: CoreResult): void {
+  if (results.service.status === 'fulfilled') service.value = results.service.value
+  if (results.connections.status === 'fulfilled') connections.value = results.connections.value
+  if (results.traffic.status === 'fulfilled') traffic.value = results.traffic.value
+  if (results.groups.status === 'fulfilled') groups.value = results.groups.value
+}
+
+function coreFailures(results: CoreResult): string[] {
+  const messages: string[] = []
+  const currentService = results.service.status === 'fulfilled' ? results.service.value : service.value
+  const currentConnections = results.connections.status === 'fulfilled' ? results.connections.value : connections.value
+  const running = currentService?.activeState === 'active'
+  if (results.service.status === 'rejected') messages.push(errorMessage(results.service.reason))
+  if (results.connections.status === 'rejected' && running !== false) {
+    messages.push(errorMessage(results.connections.reason))
+  }
+  const apiExpected = Boolean(currentConnections?.serviceRunning && currentConnections.source === 'api')
+  if (apiExpected && results.traffic.status === 'rejected') messages.push(errorMessage(results.traffic.reason))
+  if (apiExpected && results.groups.status === 'rejected') messages.push(errorMessage(results.groups.reason))
+  return [...new Set(messages)]
+}
+
+function handleCoreResults(results: CoreResult): void {
+  const failures = coreFailures(results)
+  applyCore(results)
+  if (!initialDone) {
+    if (failures.length > 0) {
+      fatalError.value = failures.join('；')
+      coreLoading.value = false
+      return
+    }
+    initialDone = true
+    fatalError.value = ''
+    coreLoading.value = false
+    pollNotice.value = ''
+    void refreshMeta()
+    return
+  }
+  if (failures.length > 0) {
+    // 等待启动/重启就绪时的临时读取不落页面，也不把短暂不通当成故障。
+    if (waitingReady.value || actionBusy.value === 'start' || actionBusy.value === 'restart') return
+    pollNotice.value = `读取失败，当前显示上次数据：${failures.join('；')}`
+  } else {
+    pollNotice.value = ''
+  }
+}
+
+async function refreshCore(signal?: AbortSignal): Promise<void> {
+  try {
+    const results = await fetchCore(signal)
+    if (signal?.aborted || cancelled) return
+    handleCoreResults(results)
+  } catch (error) {
+    if (signal?.aborted || cancelled) return
+    const message = errorMessage(error)
+    if (!initialDone) {
+      fatalError.value = message
+      coreLoading.value = false
+    } else if (!waitingReady.value && actionBusy.value !== 'start' && actionBusy.value !== 'restart') {
+      pollNotice.value = `读取失败，当前显示上次数据：${message}`
+    }
+  }
+}
+
+async function refreshMeta(): Promise<void> {
+  if (cancelled) return
+  const [capResult, geoResult, diagResult, updateResult, configResult] = await Promise.allSettled([
+    getJSON<DaeReport>('/api/v1/dae/capabilities', { timeoutMs: SLOW_POLL_TIMEOUT_MS }),
+    getJSON<GeoStatus>('/api/v1/dae/geo'),
+    getJSON<DiagnosticReport>('/api/v1/diagnostics/report'),
+    getJSON<PanelUpdatePayload>('/api/v1/panel/update'),
+    // /config 只用来判断有没有节点；/dae/groups 可用时不再读它。
+    groups.value === null
+      ? getJSON<ConfigDocument>('/api/v1/config', { timeoutMs: POLL_TIMEOUT_MS })
+      : Promise.resolve(null),
+  ] as const)
+  if (capResult.status === 'fulfilled') daeReport.value = capResult.value
+  if (geoResult.status === 'fulfilled') geo.value = geoResult.value
+  if (diagResult.status === 'fulfilled') diagnostics.value = diagResult.value
+  if (updateResult.status === 'fulfilled') panelUpdate.value = updateResult.value
+  if (configResult.status === 'fulfilled' && configResult.value) {
+    configContent.value = configResult.value.content
+  } else if (configResult.status === 'rejected' && configResult.reason instanceof APIError && configResult.reason.status === 404) {
+    configContent.value = null
+  }
+}
+
+async function refreshAfterAction(): Promise<void> {
+  await refreshCore()
+  await refreshMeta()
+}
+
+async function reloadAfterNativeAPI(): Promise<void> {
+  // 开启 API 时 dae 已停着，后端会延迟到下次启动；失败时也不要再等 5 秒盖掉原因。
+  if (actionError.value || (service.value && service.value.activeState !== 'active')) {
+    await refreshAfterAction()
+    return
+  }
+  await waitForReady()
+}
+
+const {
+  prompt: apiPrompt,
+  actionLabel: apiActionLabel,
+  enabling: apiEnabling,
+  confirmEnable: confirmEnableAPI,
+} = useNativeAPI(connections, reloadAfterNativeAPI, {
+  quiet: true,
+  onError: (message) => { actionError.value = message },
+})
+
+async function refreshPoll(signal: AbortSignal): Promise<void> {
+  if (actionBusy.value !== null || waitingReady.value || apiEnabling.value || levelSwitching.value) return
+  await refreshCore(signal)
+}
+
+const polling = useVisiblePolling({ refresh: refreshPoll, intervalMs: POLL_INTERVAL_MS })
+
+function retry(): void {
+  fatalError.value = ''
+  actionError.value = ''
+  coreLoading.value = true
+  void refreshCore()
+}
 
 const running = computed(() => service.value?.activeState === 'active')
 const suspended = computed(() => service.value?.suspended === true)
+const stopped = computed(() => service.value !== null && !running.value)
 const statusLabel = computed(() =>
   suspended.value ? '已暂停' : running.value ? '运行中' : service.value?.activeState === 'failed' ? '运行失败' : '未运行')
-const statusTone = computed(() =>
-  suspended.value ? 'warn' : running.value ? 'ok' : service.value?.activeState === 'failed' ? 'danger' : 'idle')
-// dae --version 的原文是 "dae version v1.0.6"，窄栏左边已经写了 dae，去掉前缀只留版本号
-const daeVersion = computed(() => (dae.value?.version ?? '').replace(/^dae\s+version\s+/i, '').trim())
+const statusDot = computed<UiFact['dot']>(() =>
+  suspended.value ? 'warn' : running.value ? 'ok' : service.value?.activeState === 'failed' ? 'err' : 'off')
 const uptime = computed(() => running.value
   ? formatElapsedSince(service.value?.startedAt || service.value?.activeSince, now.value)
   : '—')
-
-/* ---------- 流量观测 ---------- */
-
-// 日志级别不足时不会产生连接建立流水。这不是"没有流量"，而是"测不到"，
-// 页面必须走另一条分支，不能把空数据画成一条贴底的零线。
-const telemetryOff = computed(() => {
-  if (traffic.value?.source === 'api') return false
-  return logLevelBelow(traffic.value?.logLevel, traffic.value?.requiredLogLevel)
+const daeVersion = computed(() => (daeReport.value?.version ?? '').replace(/^dae\s+version\s+/i, '').trim())
+const facts = computed<UiFact[]>(() => {
+  const list: UiFact[] = [
+    { label: '状态', value: statusLabel.value, dot: statusDot.value },
+    { label: '已运行', value: uptime.value },
+    { label: '内核', value: daeVersion.value || '—' },
+    { label: '内存', value: formatBytes(service.value?.memoryBytes, 1) },
+  ]
+  if (groups.value) list.push({ label: '节点', value: nodeCountText(groups.value.nodes) })
+  return list
 })
-const connectionNotice = computed(() => emptyConnectionNotice(traffic.value))
-const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable: confirmEnableAPI } =
-  useNativeAPI(traffic, refreshTraffic)
-const requiredLevel = computed(() => traffic.value?.requiredLogLevel ?? 'info')
-const windowEvents = computed(() => traffic.value?.summary.windowEvents ?? 0)
 
-// socket 快照只统计 dae 持有的 userspace socket；直连和 eBPF 数据面连接不经过
-// 它，因此这个数经常是 0。它只能当旁证，不能当头条，措辞上也要说清楚。
-function socketText(value?: number): string {
-  if (!traffic.value) return '—'
-  if (!traffic.value.serviceRunning) return '未运行'
-  if (!traffic.value.snapshotOk) return '—'
-  return value && value > 0 ? String(value) : '未捕获'
+const logLevelInsufficient = computed(() => {
+  const data = connections.value
+  return Boolean(data && data.source === 'log' && logLevelBelow(data.logLevel, data.requiredLogLevel))
+})
+const logsEnough = computed(() => {
+  const data = connections.value
+  if (!data) return false
+  if (data.source === 'api') return true
+  return data.logsOk && !logLevelBelow(data.logLevel, data.requiredLogLevel)
+})
+const apiUnavailable = computed(() => Boolean(connections.value && connections.value.source !== 'api'))
+const offTitle = computed(() => logsEnough.value ? '流量和节点还看不到' : '连接、流量和节点还看不到')
+const offDescription = computed(() => {
+  const native = connections.value?.nativeApi
+  if (native?.enabled && !native.reachable) return '配置里已经开启 API，重启 dae 后生效。'
+  if (native && !native.enabled && !native.supported) return '这个版本的 dae 没有 API。'
+  if (native?.enabled && native.reachable) return '正在读取 dae 的 API。'
+  return logsEnough.value ? '这两样由 dae 的 API 提供，现在没有开启。' : '这些由 dae 的 API 提供，现在没有开启。'
+})
+const requiredLevel = computed(() => connections.value?.requiredLogLevel ?? 'info')
+const nativeOffAction = computed(() => apiPrompt.value === 'offer' || apiPrompt.value === 'restart')
+const debugOffAction = computed(() => {
+  const native = connections.value?.nativeApi
+  return !nativeOffAction.value && Boolean(native && !native.enabled && !native.supported && logLevelInsufficient.value)
+})
+const offButtonKind = computed<'native' | 'debug' | ''>(() => {
+  if (nativeOffAction.value) return 'native'
+  if (debugOffAction.value) return 'debug'
+  return ''
+})
+const offButtonLabel = computed(() => {
+  if (offButtonKind.value === 'native') return apiActionLabel.value
+  if (offButtonKind.value === 'debug') return `切换为 ${requiredLevel.value}`
+  return ''
+})
+const offButtonBusy = computed(() => apiEnabling.value || levelSwitching.value || actionBusy.value !== null)
+
+function offAction(): void {
+  if (offButtonKind.value === 'native') {
+    actionError.value = ''
+    confirmEnableAPI()
+  } else if (offButtonKind.value === 'debug') {
+    void switchLogLevel()
+  }
 }
-const socketPeakNote = computed(() => {
-  const summary = traffic.value?.summary
-  if (!summary || !traffic.value?.snapshotOk) return ''
-  const seconds = Math.max(1, traffic.value.socketWindowSeconds)
-  const peak = Math.max(summary.sampledTcpPeak, summary.sampledUdpPeak)
-  return peak > 0 ? `近 ${seconds} 秒峰值 TCP ${summary.sampledTcpPeak}` : `近 ${seconds} 秒未采样到`
-})
 
-interface SparkPoint {
-  x: number
-  y: number
-  covered: boolean
+async function switchLogLevel(): Promise<void> {
+  if (levelSwitching.value) return
+  const level = requiredLevel.value
+  const confirmed = await confirm.ask({
+    title: '启用连接建立流水',
+    body: level === 'debug'
+      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
+    confirmLabel: `切换为 ${level}`,
+    cancelLabel: '取消',
+  })
+  if (!confirmed) return
+  levelSwitching.value = true
+  actionError.value = ''
+  try {
+    await updateDaeLogLevel(level as DaeLogLevel)
+    await refreshAfterAction()
+  } catch (error) {
+    actionError.value = errorMessage(error)
+  } finally {
+    levelSwitching.value = false
+  }
 }
 
-const SPARK_WIDTH = 1000
-const SPARK_HEIGHT = 132
+/* ---------- 连接 ---------- */
 
-// 曲线按 seriesSince 分成"已覆盖"和"面板不知道"两段。未覆盖段不画线也不填色，
-// 否则会把无知报成零——和 socket 快照的"未捕获"是同一类错误。
-const spark = computed(() => {
-  const series = traffic.value?.series ?? []
-  if (series.length === 0) return null
-  const since = traffic.value?.seriesSince ? Date.parse(traffic.value.seriesSince) : Number.NaN
-  const peak = Math.max(1, ...series.map((bucket) => bucket.count))
-  const step = series.length > 1 ? SPARK_WIDTH / (series.length - 1) : SPARK_WIDTH
-  const points: SparkPoint[] = series.map((bucket, index) => ({
-    x: index * step,
-    y: SPARK_HEIGHT - (bucket.count / peak) * (SPARK_HEIGHT - 12) - 6,
-    // 存储为空(尚无任何记录)时不把整幅图涂成未覆盖：日志读取成功却没有连接行，
-    // 本身就是"这段时间确实没有新建连接"的证据，画成零线并由下方注记说明即可。
-    // 真正需要留白的是存储起点晚于窗口起点那一段——那才是面板确实不知道的区间。
-    covered: Number.isNaN(since) || Date.parse(bucket.at) >= since,
-  }))
-  const covered = points.filter((point) => point.covered)
-  const line = covered.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
-  const area = covered.length > 1
-    ? `${line} L${covered[covered.length - 1].x.toFixed(1)} ${SPARK_HEIGHT} L${covered[0].x.toFixed(1)} ${SPARK_HEIGHT} Z`
-    : ''
-  const uncoveredWidth = covered.length > 0 ? covered[0].x : SPARK_WIDTH
-  return { line, area, peak, uncoveredWidth, coveredCount: covered.length }
+const connectionNotice = computed(() => emptyConnectionNotice(connections.value))
+const curve = computed(() => connectionCurve(connections.value?.series ?? [], connections.value?.seriesSince))
+const connectionTotal = computed(() => (connections.value?.summary.windowEvents ?? 0).toLocaleString('en-US'))
+const volumeSubs = computed(() => {
+  const data = connections.value
+  const summary = data?.summary
+  const items: Array<{ label: string; value: string }> = []
+  if (data?.source === 'api') {
+    items.push({ label: '进行中', value: (summary?.activeConnections ?? 0).toLocaleString('en-US') })
+  }
+  items.push({ label: '客户端', value: (summary?.windowClients ?? 0).toLocaleString('en-US') })
+  items.push({ label: '目标', value: (summary?.windowTargets ?? 0).toLocaleString('en-US') })
+  return items
+})
+const clientRows = computed(() =>
+  [...(connections.value?.facets.clients ?? [])].sort((a, b) => b.count - a.count).slice(0, 5))
+const targetRows = computed(() =>
+  [...(connections.value?.facets.targets ?? [])].sort((a, b) => b.count - a.count).slice(0, 5))
+
+/* ---------- 流量 ---------- */
+
+const chart = computed(() => trafficChart(traffic.value?.buckets ?? []))
+const timeLabels = computed(() => trafficTimeLabels(traffic.value?.buckets ?? []))
+const share = computed(() => trafficShare(traffic.value?.outbounds ?? []))
+const trafficAria = computed(() => {
+  const result = chart.value
+  const rate = traffic.value?.rate
+  if (!result.hasKnown) return '最近一小时流量，刚开始统计，稍后这里会有曲线。'
+  const nowText = rate
+    ? `现在下行 ${formatRate(rate.download)}、上行 ${formatRate(rate.upload)}`
+    : '现在速度未知'
+  return `最近一小时流量，最高 ${formatRate(result.maxRate ?? 0)}，${nowText}。`
 })
 
-const seriesSinceLabel = computed(() => {
-  const since = traffic.value?.seriesSince
-  if (!since) return '面板尚未采集到任何连接记录'
-  const start = now.value - TRAFFIC_WINDOW_MINUTES * 60_000
-  if (Date.parse(since) <= start) return ''
-  // 起点来自 journald 还保留的历史，或 dae 本次启动的时间（debug 级只认当前进程），
-  // 不再是面板开始运行的时刻：面板启动后会先回填 journald 里已有的记录。
-  return `只有 ${formatDateTime(since)} 之后的连接记录，更早的区间无从判断`
-})
+watch(
+  () => chart.value.hasKnown,
+  async (hasKnown) => {
+    if (barsFrame !== undefined) cancelAnimationFrame(barsFrame)
+    barsFrame = undefined
+    if (!hasKnown) {
+      barsReady.value = false
+      return
+    }
+    await nextTick()
+    if (cancelled) return
+    barsFrame = requestAnimationFrame(() => { barsReady.value = true })
+  },
+  { immediate: true },
+)
 
-/* ---------- 出站健康 ---------- */
+function timeLabelPosition(index: number): string {
+  const count = traffic.value?.buckets.length ?? 0
+  return count > 1 ? `${(index / (count - 1)) * 100}%` : '0%'
+}
 
-interface OutboundRow {
-  group: string
-  policy: string
+/* ---------- 出站分组 ---------- */
+
+interface OverviewGroupRow {
+  id: string
+  name: string
   node: string
-  server?: string
-  protocol?: string
-  members: number
-  target: LatencyTarget | null
-  latency?: LatencyResult
+  latency: string
+  parts: string[]
 }
 
-const nodeIndex = computed(() => {
-  const index = new Map<string, ReturnType<typeof parseNodeLink>>()
-  if (configContent.value === null) return index
-  for (const entry of readSection(configContent.value, 'node').entries) {
-    if (entry.tag) index.set(entry.tag, parseNodeLink(entry.value))
-  }
-  return index
-})
-
-// dae 自己决定分组里走哪个节点，面板不读它的内部状态。当前节点从连接建立
-// 流水反推：同一出站组下最近一条记录的 dialer 就是它此刻实际在用的节点。
-const currentDialer = computed(() => {
-  const latest = new Map<string, string>()
-  for (const event of traffic.value?.entries ?? []) {
-    if (!event.outbound || !event.dialer) continue
-    if (!latest.has(event.outbound)) latest.set(event.outbound, event.dialer)
-  }
-  return latest
-})
-
-const outbounds = computed<OutboundRow[]>(() => {
-  if (configContent.value === null) return []
-  return parseGroups(configContent.value).map((group) => {
-    const node = currentDialer.value.get(group.name) ?? ''
-    const info = node ? nodeIndex.value.get(node) ?? null : null
-    const target = latencyTarget(info)
+const nodesById = computed(() => new Map((groups.value?.nodes ?? []).map((node) => [node.id, node])))
+const activeByOutbound = computed(() => new Map((traffic.value?.outbounds ?? []).map((outbound) => [outbound.name, outbound.active])))
+const allGroups = computed(() => groups.value?.groups ?? [])
+const groupRows = computed<OverviewGroupRow[]>(() => {
+  const data = groups.value
+  if (!data) return []
+  return data.groups.slice(0, 6).map((group) => {
+    const tcpNode = group.tcp ? nodesById.value.get(group.tcp) : undefined
+    const udpNode = group.udp ? nodesById.value.get(group.udp) : undefined
+    const current = tcpNode ?? udpNode
+    const random = isRandomGroup(group)
+    const active = activeByOutbound.value.get(group.name) ?? 0
+    const memberNodes = group.members
+      .map((id) => nodesById.value.get(id))
+      .filter((node): node is DaeNode => node !== undefined)
+    const parts = random
+      ? ['每条连接随机用一个节点', nodeCountText(memberNodes), `进行中 ${active} 条`]
+      : [group.pinned ? '已固定' : groupKindLabel(group), `进行中 ${active} 条`]
+    const nodeText = random
+      ? '随机'
+      : group.kind === 'none'
+        ? '固定节点'
+        : current?.name ?? '还没有选中节点'
     return {
-      group: group.name,
-      policy: group.policy?.value || 'min_moving_avg',
-      node,
-      server: info?.host,
-      protocol: info?.protocol,
-      members: group.filters.length,
-      target,
-      latency: target ? latency.value.get(`${target.host}:${target.port}`) : undefined,
+      id: group.id,
+      name: group.name,
+      node: nodeText,
+      latency: random || !current ? '' : latencyText(current.tcp),
+      parts,
     }
   })
 })
-
-function latencyTone(value?: number): string {
-  if (value === undefined) return 'idle'
-  if (value < 80) return 'ok'
-  if (value < 200) return 'warn'
-  return 'danger'
-}
-
-const latencyProbedAt = computed(() => {
-  let newest = ''
-  for (const result of latency.value.values()) {
-    if (result.probedAt && (!newest || result.probedAt > newest)) newest = result.probedAt
-  }
-  return newest
-})
+const groupsLinkLabel = computed(() => allGroups.value.length > 6 ? `全部 ${allGroups.value.length} 个分组` : '切换节点')
 
 /* ---------- 需要注意 ---------- */
 
 interface AttentionItem {
   id: string
-  tone: 'warn' | 'danger' | 'info'
+  tone: 'warn' | 'err' | 'info'
   title: string
   detail: string
   to?: string
@@ -225,7 +438,10 @@ interface AttentionItem {
 
 const attention = computed<AttentionItem[]>(() => {
   const items: AttentionItem[] = []
-  if (configContent.value !== null && readSection(configContent.value, 'node').entries.length === 0) {
+  let nodeCount: number | null = null
+  if (groups.value !== null) nodeCount = groups.value.nodes.length
+  else if (configContent.value !== null) nodeCount = readSection(configContent.value, 'node').entries.length
+  if (nodeCount === 0) {
     items.push({
       id: 'no-nodes', tone: 'warn', title: '还没有任何节点',
       detail: '粘贴分享链接导入，或添加订阅', to: '/proxy', action: '代理配置',
@@ -242,7 +458,7 @@ const attention = computed<AttentionItem[]>(() => {
   const report = diagnostics.value
   if (report && report.counts.error > 0) {
     items.push({
-      id: 'diag-error', tone: 'danger', title: `诊断发现 ${report.counts.error} 项故障`,
+      id: 'diag-error', tone: 'err', title: `诊断发现 ${report.counts.error} 项故障`,
       detail: report.items.find((item) => item.level === 'error')?.summary ?? '',
       to: '/diagnostics', action: '故障诊断',
     })
@@ -267,453 +483,389 @@ const attention = computed<AttentionItem[]>(() => {
   }
   return items
 })
-
-/* ---------- 数据加载 ---------- */
-
-async function refreshCore(silent: boolean, signal?: AbortSignal) {
-  const options = (timeoutMs: number) => signal ? { signal, timeoutMs } : {}
-  const [serviceResult, daeResult, configResult] = await Promise.allSettled([
-    getJSON<ServiceStatus>('/api/v1/service', options(POLL_TIMEOUT_MS)),
-    getJSON<DaeReport>('/api/v1/dae/capabilities', options(SLOW_POLL_TIMEOUT_MS)),
-    getJSON<ConfigDocument>('/api/v1/config', options(POLL_TIMEOUT_MS)),
-  ])
-  if (serviceResult.status === 'fulfilled') {
-    service.value = serviceResult.value
-    serviceError.value = ''
-  } else if (!silent) {
-    serviceError.value = serviceResult.reason instanceof Error ? serviceResult.reason.message : '无法读取服务状态'
-  }
-  if (daeResult.status === 'fulfilled') dae.value = daeResult.value
-  if (configResult.status === 'fulfilled') {
-    configContent.value = configResult.value.content
-  } else if (configResult.reason instanceof APIError && configResult.reason.status === 404) {
-    configContent.value = null
-  }
+function attentionDot(tone: AttentionItem['tone']): string {
+  return tone === 'err' ? 'err' : tone === 'warn' ? 'warn' : 'off'
 }
 
-async function refreshTraffic(signal?: AbortSignal) {
+/* ---------- 服务操作 ---------- */
+
+const mainActionLabel = computed(() => {
+  if (!service.value) return ''
+  if (suspended.value) return '恢复运行'
+  return running.value ? '无损重载' : '启动 dae'
+})
+const mainButtonBusy = computed(() =>
+  waitingReady.value || actionBusy.value === 'start' || actionBusy.value === 'restart' || actionBusy.value === 'reload')
+const mainButtonLabel = computed(() => {
+  if (reloaded.value) return '已重载'
+  if (mainButtonBusy.value) return pendingButtonLabel.value || mainActionLabel.value
+  return mainActionLabel.value
+})
+const menuItems = computed<UiMenuItem[]>(() => {
+  const disabled = actionBusy.value !== null
+  if (suspended.value) {
+    return [
+      { value: 'restart', label: '重启', disabled },
+      { value: 'stop', label: '停止', danger: true, disabled },
+    ]
+  }
+  return [
+    { value: 'restart', label: '重启', disabled },
+    { value: 'suspend', label: '暂停', disabled },
+    { value: 'stop', label: '停止', danger: true, disabled },
+  ]
+})
+
+function clearReloaded(): void {
+  if (reloadedTimer !== undefined) window.clearTimeout(reloadedTimer)
+  reloadedTimer = undefined
+  reloaded.value = false
+}
+
+function runMainAction(): void {
+  if (!service.value || actionBusy.value !== null) return
+  void runAction(running.value ? 'reload' : 'start')
+}
+
+function coreIsReady(results: CoreResult): boolean {
+  const nextService = results.service.status === 'fulfilled' ? results.service.value : null
+  const nextConnections = results.connections.status === 'fulfilled' ? results.connections.value : null
+  if (nextService?.activeState !== 'active' || !nextConnections?.serviceRunning) return false
+  if (nextConnections.source === 'api') return true
+  if (nextConnections.nativeApi?.enabled && nextConnections.nativeApi.supported) {
+    return nextConnections.nativeApi.reachable
+  }
+  return true
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function waitForReady(): Promise<void> {
+  waitingReady.value = true
+  let latest: CoreResult | null = null
   try {
-    traffic.value = await getJSON<ConnectionsResponse>(
-      `/api/v1/connections?window=${TRAFFIC_WINDOW_MINUTES}&buckets=${TRAFFIC_BUCKETS}&limit=${TRAFFIC_ENTRY_LIMIT}`,
-      signal ? { signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : {},
-    )
-    trafficError.value = ''
-  } catch (error) {
-    if (signal?.aborted) return
-    trafficError.value = error instanceof Error ? error.message : '读取连接活动失败'
-  }
-}
-
-// 这三项都不随流量变化，只在进入页面或服务动作后取一次：诊断会真的去跑一遍
-// 系统检查，面板更新检查会走网络，都不适合跟着 15 秒轮询。
-async function refreshAttention() {
-  const [geoResult, diagResult, updateResult] = await Promise.allSettled([
-    getJSON<GeoStatus>('/api/v1/dae/geo'),
-    getJSON<DiagnosticReport>('/api/v1/diagnostics/report'),
-    getJSON<PanelUpdatePayload>('/api/v1/panel/update'),
-  ])
-  if (geoResult.status === 'fulfilled') geo.value = geoResult.value
-  if (diagResult.status === 'fulfilled') diagnostics.value = diagResult.value
-  if (updateResult.status === 'fulfilled') panelUpdate.value = updateResult.value
-}
-
-// force 为真时不带 maxAgeSeconds，绕过服务端缓存重新测量。
-async function probeLatency(force = false) {
-  const targets = new Map<string, LatencyTarget>()
-  for (const row of outbounds.value) {
-    if (row.target) targets.set(`${row.target.host}:${row.target.port}`, row.target)
-  }
-  if (targets.size === 0) return
-  probing.value = true
-  try {
-    const { results } = await postJSON<{ results: LatencyResult[] }>('/api/v1/net/latency', {
-      targets: [...targets.values()],
-      ...(force ? {} : { maxAgeSeconds: LATENCY_MAX_AGE_SECONDS }),
-    })
-    const merged = new Map(latency.value)
-    for (const result of results) merged.set(`${result.host}:${result.port}`, result)
-    latency.value = merged
-  } catch (error) {
-    if (force) message.error(error instanceof Error ? error.message : '延迟探测失败')
-  } finally {
-    probing.value = false
-  }
-}
-
-function cancelPoll() {
-  if (!pollController) return
-  const controller = pollController
-  pollController = undefined
-  pollInFlight = false
-  controller.abort()
-}
-
-async function refreshAll(silent = false) {
-  cancelPoll()
-  if (!silent) loading.value = true
-  await Promise.all([refreshCore(silent), refreshTraffic()])
-  await refreshAttention()
-  loading.value = false
-  void probeLatency()
-}
-
-async function poll() {
-  if (document.visibilityState !== 'visible' || pollInFlight) return
-  pollInFlight = true
-  const controller = new AbortController()
-  pollController = controller
-  try {
-    await Promise.all([refreshCore(true, controller.signal), refreshTraffic(controller.signal)])
-  } finally {
-    if (pollController === controller) {
-      pollController = undefined
-      pollInFlight = false
-    }
-  }
-  // 命中节点变了就重新探：缓存按 host:port 做键，新节点自然没有条目。
-  if (!controller.signal.aborted) void probeLatency()
-}
-
-/* ---------- 动作 ---------- */
-
-async function runAction(action: string) {
-  actionLoading.value = action
-  try {
-    const result = await postJSON<{ message?: string }>(`/api/v1/service/actions/${action}`)
-    message.success(result.message || `${actionName(action)}已执行`)
-    await new Promise((resolve) => window.setTimeout(resolve, 500))
-    await refreshAll(true)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : `${actionName(action)}失败`)
-  } finally {
-    actionLoading.value = ''
-  }
-}
-
-function actionName(action: string): string {
-  return ({ start: '启动', stop: '停止', restart: '重启', reload: '重载', suspend: '暂停' } as Record<string, string>)[action] || action
-}
-
-// 与连接活动页同一套说明和确认流程：切级别要改配置、校验并重载 dae。
-function enableTelemetry() {
-  const level = requiredLevel.value
-  dialog.warning({
-    title: '启用连接建立流水',
-    content: level === 'debug'
-      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
-      : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
-    positiveText: `切换为 ${level}`,
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      levelSwitching.value = true
-      try {
-        const result = await updateDaeLogLevel(level as DaeLogLevel)
-        message.success(result.deferred
-          ? '日志级别已保存，dae 下次启动后开始记录连接流水'
-          : `日志级别已切换为 ${level}，新的连接会出现在曲线里`)
-        await refreshTraffic()
-      } catch (error) {
-        message.error(error instanceof Error ? error.message : '更新 dae 日志级别失败')
-      } finally {
-        levelSwitching.value = false
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await sleep(1000)
+      if (cancelled) return
+      latest = await fetchCore()
+      if (coreIsReady(latest)) {
+        applyCore(latest)
+        initialDone = true
+        coreLoading.value = false
+        fatalError.value = ''
+        pollNotice.value = ''
+        return
       }
-    },
-  })
+    }
+    if (latest) applyCore(latest)
+    actionError.value = '等待 dae 就绪超时，请稍后重试'
+  } finally {
+    waitingReady.value = false
+    void refreshMeta()
+  }
 }
 
-function onMoreAction(key: string) {
-  const copy: Record<string, string> = {
+async function runAction(action: ServiceAction): Promise<void> {
+  if (actionBusy.value !== null || !service.value) return
+  clearReloaded()
+  actionError.value = ''
+  pollNotice.value = ''
+  actionBusy.value = action
+  pendingButtonLabel.value = mainActionLabel.value
+  try {
+    await postJSON<{ message?: string }>(`/api/v1/service/actions/${action}`)
+    if (action === 'start' || action === 'restart') {
+      await waitForReady()
+    } else {
+      await refreshCore()
+      await refreshMeta()
+      actionBusy.value = null
+      if (action === 'reload') {
+        reloaded.value = true
+        reloadedTimer = window.setTimeout(() => { reloaded.value = false; reloadedTimer = undefined }, 1600)
+      }
+    }
+  } catch (error) {
+    actionBusy.value = null
+    actionError.value = errorMessage(error)
+  } finally {
+    if (!waitingReady.value) actionBusy.value = null
+  }
+}
+
+async function askAction(action: 'restart' | 'suspend' | 'stop'): Promise<void> {
+  if (actionBusy.value !== null) return
+  const title = ({ restart: '重启 dae', suspend: '暂停 dae', stop: '停止 dae' } as const)[action]
+  const body = ({
     restart: '重启会中断现有连接，确认继续？',
     suspend: '暂停后可通过无损重载恢复。',
     stop: '停止 dae 后代理流量将不可用。',
-  }
-  dialog.warning({
-    title: actionName(key),
-    content: copy[key],
-    positiveText: `确认${actionName(key)}`,
-    negativeText: '取消',
-    onPositiveClick: () => runAction(key),
+  } as const)[action]
+  const confirmed = await confirm.ask({
+    title,
+    body,
+    confirmLabel: `确认${{ restart: '重启', suspend: '暂停', stop: '停止' }[action]}`,
+    cancelLabel: '取消',
+    destructive: action === 'stop',
   })
+  if (!confirmed) return
+  void runAction(action)
 }
 
-function onVisibility() {
-  if (document.visibilityState !== 'visible') return
-  // 切回前台不等卡住的旧请求超时：中止旧轮询后立刻重拉。
-  cancelPoll()
-  void poll()
+function onMenuSelect(value: string): void {
+  if (value === 'restart' || value === 'suspend' || value === 'stop') void askAction(value)
 }
 
 onMounted(() => {
-  void refreshAll()
-  clockTimer = window.setInterval(() => { now.value = Date.now() }, 1000)
-  pollTimer = window.setInterval(() => { void poll() }, POLL_INTERVAL_MS)
-  document.addEventListener('visibilitychange', onVisibility)
+  polling.start()
+  clockTimer = window.setInterval(() => { now.value = Date.now() }, 30_000)
 })
 
 onBeforeUnmount(() => {
+  cancelled = true
+  polling.stop()
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
-  if (pollTimer !== undefined) window.clearInterval(pollTimer)
-  document.removeEventListener('visibilitychange', onVisibility)
-  cancelPoll()
-})
-
-// 分组或命中节点变化后补探新目标；缓存让这里不会变成重复发包。
-watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row.target.port}`).join('|'), () => {
-  void probeLatency()
+  clearReloaded()
+  if (barsFrame !== undefined) cancelAnimationFrame(barsFrame)
 })
 </script>
 
 <template>
-  <div class="page-stack dashboard-page">
-    <NAlert v-if="serviceError" type="error" closable @close="serviceError = ''">{{ serviceError }}</NAlert>
-
-    <!-- 服务状态窄栏：状态和主操作常驻，但不占据第一屏的主要位置 -->
-    <section class="dash-service" :class="`tone-${statusTone}`">
-      <div class="dash-service-copy">
-        <span class="dash-dot" :class="`tone-${statusTone}`" />
-        <strong>dae {{ statusLabel }}</strong>
-        <NSkeleton v-if="loading" text style="width: 220px" />
-        <template v-else>
-          <span v-if="daeVersion" class="dash-service-meta">{{ daeVersion }}</span>
-          <span class="dash-service-meta">{{ service?.unitFileState === 'enabled' ? '开机自启' : '不随系统启动' }}</span>
-          <span v-if="running" class="dash-service-meta">{{ uptime }}</span>
-          <span v-if="running" class="dash-service-meta">{{ formatBytes(service?.memoryBytes, 1) }}</span>
-        </template>
-      </div>
-      <div class="dash-service-actions">
-        <!-- 启动与无损重载是同一个位置的互斥两态：没跑就启动，跑着就重载。
-             重启/暂停/停止则常驻，不可用时禁用。 -->
-        <button
-          v-if="!running" class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
-          :disabled="actionLoading !== ''" :aria-busy="actionLoading === 'start' || undefined" @click="runAction('start')"
-        >{{ actionLoading === 'start' ? '启动中' : '启动 dae' }}</button>
-        <button
-          v-else class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
-          :disabled="actionLoading !== ''" :aria-busy="actionLoading === 'reload' || undefined" @click="runAction('reload')"
-        >{{ actionLoading === 'reload' ? '重载中' : '无损重载' }}</button>
-        <!-- 重启/暂停/停止常驻，不可用时禁用；破坏性的“停止”用危险色区分，
-             防误触靠确认对话框而不是藏起来。 -->
-        <button
-          class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
-          :disabled="actionLoading !== '' || !running" :aria-busy="actionLoading === 'restart' || undefined" @click="onMoreAction('restart')"
-        >{{ actionLoading === 'restart' ? '重启中' : '重启' }}</button>
-        <button
-          class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
-          :disabled="actionLoading !== '' || !running || suspended" :aria-busy="actionLoading === 'suspend' || undefined" @click="onMoreAction('suspend')"
-        >{{ actionLoading === 'suspend' ? '暂停中' : '暂停' }}</button>
-        <button
-          class="ui-btn ui-btn--danger ui-btn--sm ui-btn--inline" type="button"
-          :disabled="actionLoading !== '' || !running" :aria-busy="actionLoading === 'stop' || undefined" @click="onMoreAction('stop')"
-        >{{ actionLoading === 'stop' ? '停止中' : '停止' }}</button>
-      </div>
-    </section>
-
-    <NAlert v-if="suspended" type="warning" :bordered="false" class="service-suspended-alert">
-      <!-- 状态窄栏已经写了"dae 已暂停"，这里不再重复状态，只补它意味着什么 -->
-      代理流量处理已停止，但 dae 进程仍在运行；点击“无损重载”即可恢复。
-    </NAlert>
-
-    <!-- 流量：三种状态各有各的画法，绝不用 0 或空白冒充测量值 -->
-    <section class="dash-card dash-traffic">
-      <NSkeleton v-if="loading" text :repeat="4" />
-
-      <template v-else-if="!traffic?.serviceRunning">
-        <header class="dash-card-head">
-          <strong>此刻流量</strong>
-          <RouterLink class="dash-link" to="/connections">连接活动 ↗</RouterLink>
-        </header>
-        <div class="dash-telemetry-empty">
-          <span class="dash-beacon idle" />
-          <span>dae 未运行，现在没有可观测的出站连接。</span>
-        </div>
+  <div class="page-stack ov-page">
+    <UiPageHeader title="概览">
+      <template #meta>
+        <UiFacts v-if="service" class="ov-facts" :facts="facts" />
       </template>
-
-      <!-- 日志级别不够：不画任何数字，说清楚为什么没有、代价是什么，给一个开关 -->
-      <template v-else-if="telemetryOff">
-        <header class="dash-card-head">
-          <strong>流量观测未开启</strong>
-          <RouterLink class="dash-link" to="/connections">连接活动 ↗</RouterLink>
-        </header>
-        <div class="dash-telemetry-off">
-          <span class="dash-beacon idle" />
-          <div class="dash-telemetry-copy">
-            <template v-if="apiPrompt !== 'none'">
-              <p v-if="apiPrompt === 'restart'">配置里已经开启 dae 的 API，重启 dae 后这里就有连接数据。</p>
-              <p v-else>
-                当前日志级别是 <code>{{ traffic?.logLevel }}</code>，日志里没有连接记录。
-                这个版本的 dae 可以直接提供连接记录，不需要开 {{ requiredLevel }}。
-              </p>
-              <p class="dash-telemetry-cost">需要重启一次 dae，现有连接会中断几秒。</p>
-              <NButton type="primary" size="small" :loading="apiEnabling" @click="confirmEnableAPI">{{ apiActionLabel }}</NButton>
-            </template>
-            <template v-else>
-            <p>
-              当前 dae 把连接建立流水写入 <code>{{ requiredLevel }}</code>，而输出级别是
-              <code>{{ traffic?.logLevel }}</code>，因此没有可读的流水。
-              dae 持有的 socket 快照也不能代替——直连和 eBPF 数据面的连接不经过 userspace socket，数不进去。
-            </p>
-            <p class="dash-telemetry-cost">
-              切换会增加日志量和运行开销。配置会先校验，保存成功后无损重载，不中断现有连接。
-            </p>
-            <NButton type="primary" size="small" :loading="levelSwitching" @click="enableTelemetry">
-              切换为 {{ requiredLevel }} 并重载
-            </NButton>
-            </template>
-          </div>
-          <dl class="dash-socket">
-            <dt>dae 当前持有的 socket</dt>
-            <dd>
-              <span>TCP <strong>{{ socketText(traffic?.summary.outboundTcp) }}</strong></span>
-              <span>UDP <strong>{{ socketText(traffic?.summary.udpSockets) }}</strong></span>
-            </dd>
-            <dd class="dash-socket-note">{{ socketPeakNote }} · 仅供参考，不代表全部流量</dd>
-          </dl>
-        </div>
+      <template v-if="service" #actions>
+        <button
+          class="ui-btn" :class="[running && !suspended ? 'ui-btn--secondary' : 'ui-btn--primary']"
+          type="button" :disabled="actionBusy !== null || apiEnabling" :aria-busy="mainButtonBusy || undefined" @click="runMainAction"
+        >
+          <span v-if="mainButtonBusy" class="ui-spin" aria-hidden="true" />
+          <Check v-else-if="reloaded" :size="16" aria-hidden="true" />
+          <RefreshCw v-else-if="running" :size="16" aria-hidden="true" />
+          <Play v-else :size="16" aria-hidden="true" />
+          {{ mainButtonLabel }}
+        </button>
+        <UiMenu
+          v-if="running && actionBusy === null && !apiEnabling"
+          :items="menuItems" label="更多操作" size="md" @select="onMenuSelect"
+        />
+        <button
+          v-else-if="running" class="ui-btn ui-btn--secondary ov-more" type="button" disabled aria-label="更多操作"
+        >
+          <MoreHorizontal :size="16" aria-hidden="true" />
+        </button>
       </template>
+    </UiPageHeader>
 
-      <template v-else>
-        <NAlert v-if="connectionNotice" class="card-alert" :type="connectionNotice.type" :bordered="false">
-          {{ connectionNotice.text }}
-          <RouterLink v-if="connectionNotice.to" class="dash-link" :to="connectionNotice.to">{{ connectionNotice.action }} ↗</RouterLink>
-        </NAlert>
-        <div class="dash-traffic-head">
-          <div class="dash-traffic-primary">
-            <div class="dash-traffic-label">
-              <span class="dash-beacon" :class="windowEvents > 0 ? 'live' : 'idle'" />
-              <span>最近 {{ TRAFFIC_WINDOW_MINUTES }} 分钟新建连接</span>
+    <p v-if="suspended" class="ov-suspended">代理流量已停止处理，dae 进程还在运行。</p>
+    <p v-if="actionError || pollNotice" class="ov-alert" role="alert">{{ actionError || pollNotice }}</p>
+
+    <div v-if="coreLoading" class="ov">
+      <section class="ui-card ov-card ov-off ov-off--wide">
+        <UiSkeleton :lines="4" label="正在读取概览" />
+      </section>
+    </div>
+
+    <div v-else-if="fatalError" class="ov">
+      <section class="ui-card ov-card ov-off ov-off--wide">
+        <UiEmpty :icon="TriangleAlert" title="读取概览失败" :desc="fatalError">
+          <button class="ui-btn ui-btn--secondary" type="button" @click="retry">重试</button>
+        </UiEmpty>
+      </section>
+    </div>
+
+    <div v-else class="ov">
+      <section v-if="stopped" class="ui-card ov-card ov-off ov-off--wide">
+        <UiEmpty :icon="Power" title="dae 没有运行" />
+      </section>
+
+      <section v-else-if="apiUnavailable && !logsEnough" class="ui-card ov-card ov-off ov-off--wide">
+        <UiEmpty :icon="WifiOff" :title="offTitle" :desc="offDescription">
+          <button
+            v-if="offButtonLabel" class="ui-btn ui-btn--secondary" type="button"
+            :disabled="offButtonBusy" :aria-busy="offButtonBusy || undefined" @click="offAction"
+          >
+            <span v-if="offButtonBusy" class="ui-spin" aria-hidden="true" />
+            {{ offButtonLabel }}
+          </button>
+        </UiEmpty>
+      </section>
+
+      <div v-else class="ov-grid">
+        <div class="ov-col" :class="{ 'ov-col--solo': apiUnavailable }">
+          <section class="ui-card ov-card ov-card--vol">
+            <div class="ov-head">
+              <h2>新建连接</h2>
+              <span class="ov-note">最近 15 分钟</span>
             </div>
-            <div class="dash-traffic-value">
-              <strong>{{ windowEvents.toLocaleString() }}</strong><span>条</span>
+            <p class="ov-total">
+              <b><UiNumber :value="connectionTotal" /></b><small>条</small>
+            </p>
+            <dl class="ov-subs">
+              <div v-for="item in volumeSubs" :key="item.label">
+                <dt class="ui-lbl">{{ item.label }}</dt>
+                <dd>{{ item.value }}</dd>
+              </div>
+            </dl>
+            <p v-if="connectionNotice" class="ov-calm">
+              {{ connectionNotice.text }}
+              <RouterLink v-if="connectionNotice.to" to="/proxy">{{ connectionNotice.action }} ↗</RouterLink>
+            </p>
+            <svg
+              v-if="curve.line" class="ov-spark" :viewBox="`0 0 ${curve.width} ${curve.height}`"
+              preserveAspectRatio="none" aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="ov-spark-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="currentColor" stop-opacity=".22" />
+                  <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path v-if="curve.area" :d="curve.area" fill="url(#ov-spark-fill)" />
+              <path :d="curve.line" />
+            </svg>
+          </section>
+
+          <section v-if="!apiUnavailable" class="ui-card ov-card">
+            <div class="ov-head">
+              <h2>流量</h2>
+              <span v-if="traffic?.rate" class="ov-note">
+                现在 <b>↓ {{ formatRate(traffic.rate.download) }}</b>　<b>↑ {{ formatRate(traffic.rate.upload) }}</b>
+              </span>
             </div>
-            <small>{{ traffic?.source === 'api' ? '来自 dae 的 API' : '来自 dae 连接建立日志' }}</small>
-          </div>
-
-          <dl class="dash-traffic-metrics">
-            <div><dt>客户端</dt><dd>{{ traffic?.summary.windowClients ?? 0 }}</dd></div>
-            <div><dt>目标主机</dt><dd>{{ traffic?.summary.windowTargets ?? 0 }}</dd></div>
-          </dl>
-
-          <dl class="dash-socket">
-            <dt>dae 当前持有的 socket</dt>
-            <dd>
-              <span>TCP <strong>{{ socketText(traffic?.summary.outboundTcp) }}</strong></span>
-              <span>UDP <strong>{{ socketText(traffic?.summary.udpSockets) }}</strong></span>
-            </dd>
-            <dd class="dash-socket-note">
-              {{ socketPeakNote }} · 只含 dae 持有的 userspace socket，直连与 eBPF 数据面连接不计入
-            </dd>
-          </dl>
-
-          <RouterLink class="dash-link" to="/connections">连接活动 ↗</RouterLink>
-        </div>
-
-        <div class="dash-spark">
-          <svg :viewBox="`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`" preserveAspectRatio="none" role="img"
-               :aria-label="`最近 ${TRAFFIC_WINDOW_MINUTES} 分钟新建连接曲线，峰值每桶 ${spark?.peak ?? 0} 条`">
-            <defs>
-              <linearGradient id="dashSpark" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
-              </linearGradient>
-            </defs>
-            <line v-for="ratio in [0.25, 0.5, 0.75]" :key="ratio" class="dash-spark-grid"
-                  x1="0" :y1="SPARK_HEIGHT * ratio" :x2="SPARK_WIDTH" :y2="SPARK_HEIGHT * ratio" />
-            <!-- 未覆盖区间只留底纹：面板不知道，不等于当时没有流量 -->
-            <rect v-if="spark && spark.uncoveredWidth > 0" class="dash-spark-unknown"
-                  x="0" y="0" :width="spark.uncoveredWidth" :height="SPARK_HEIGHT" />
-            <path v-if="spark?.area" :d="spark.area" fill="url(#dashSpark)" />
-            <path v-if="spark?.line" class="dash-spark-line" :d="spark.line" />
-          </svg>
-          <div class="dash-spark-axis">
-            <span>{{ TRAFFIC_WINDOW_MINUTES }} 分钟前</span>
-            <span v-if="seriesSinceLabel" class="dash-spark-note">{{ seriesSinceLabel }}</span>
-            <span>现在</span>
-          </div>
-        </div>
-      </template>
-
-      <NAlert v-if="trafficError" type="warning" :bordered="false" class="card-alert">{{ trafficError }}</NAlert>
-      <NAlert v-else-if="traffic && !traffic.logsOk" type="warning" :bordered="false" class="card-alert">
-        暂时无法读取 dae 日志，曲线保留已经收集到的记录。
-      </NAlert>
-    </section>
-
-    <div class="dash-columns">
-      <!-- 出站健康：当前节点从连接流水反推，不读 dae 内部状态 -->
-      <section class="dash-card">
-        <header class="dash-card-head">
-          <div class="dash-card-title">
-            <strong>出站健康</strong>
-            <NText depth="3" v-if="latencyProbedAt">入口延迟 {{ formatClock(latencyProbedAt) }} 探测</NText>
-          </div>
-          <div class="dash-card-tools">
-            <NButton quaternary size="tiny" :loading="probing" @click="probeLatency(true)">重新探测</NButton>
-            <RouterLink class="dash-link" to="/proxy">代理配置 ↗</RouterLink>
-          </div>
-        </header>
-
-        <NSkeleton v-if="loading" text :repeat="3" />
-        <div v-else-if="outbounds.length === 0" class="dash-empty">
-          <strong>还没有分组</strong>
-          <span>分组是路由规则的出站目标，按策略从命中的节点中选择。先导入节点，再建一个分组，这里就会显示每个分组当前实际在走哪个节点。</span>
-          <RouterLink to="/proxy"><NButton size="small" secondary type="primary">去代理配置</NButton></RouterLink>
-        </div>
-        <ul v-else class="dash-outbounds">
-          <li v-for="row in outbounds" :key="row.group">
-            <code class="dash-group">{{ row.group }}</code>
-            <div class="dash-outbound-node">
-              <template v-if="row.node">
-                <div class="dash-outbound-name">
-                  <strong>{{ row.node }}</strong>
-                  <NTag v-if="row.protocol" size="tiny" :bordered="false">{{ row.protocol }}</NTag>
+            <p v-if="!chart.hasKnown" class="ov-empty-line">刚开始统计，稍后这里会有曲线。</p>
+            <div v-else class="ov-bars" role="img" :aria-label="trafficAria">
+              <div class="ov-plot">
+                <div class="ov-cols" :class="{ 'ov-cols--ready': barsReady }">
+                  <span v-for="(bar, index) in chart.bars" :key="index" class="ov-slot">
+                    <i
+                      v-if="bar.height !== null" :class="{ live: bar.live }"
+                      :style="{ height: `${bar.height}%` }"
+                    />
+                  </span>
                 </div>
-                <small>{{ row.policy }}<template v-if="row.server"> · {{ row.server }}</template></small>
-              </template>
-              <template v-else>
-                <strong class="dash-muted">最近无流量</strong>
-                <small>{{ row.policy }} · 这段时间没有命中该组的连接，无法判断当前节点</small>
-              </template>
+                <span v-for="tick in chart.ticks" :key="tick.value" class="ov-line" :style="{ bottom: `${tick.bottom}%` }">
+                  <i>{{ tick.label }}</i>
+                </span>
+              </div>
+              <div class="ov-axis">
+                <span
+                  v-for="label in timeLabels" :key="label.index" :class="{ 'ov-wide': label.wide }"
+                  :style="{ left: timeLabelPosition(label.index) }"
+                >{{ label.text }}</span>
+              </div>
             </div>
-            <div class="dash-latency" :class="`tone-${latencyTone(row.latency?.latencyMs)}`">
-              <template v-if="!row.node">—</template>
-              <template v-else-if="!row.target">节点地址无法解析</template>
-              <template v-else-if="probing && !row.latency">探测中…</template>
-              <template v-else-if="row.latency?.reachable && row.latency.latencyMs !== undefined">
-                {{ Math.round(row.latency.latencyMs) }} ms
-              </template>
-              <template v-else-if="row.latency">不可达</template>
-              <template v-else>未探测</template>
-            </div>
-          </li>
-        </ul>
-        <NText depth="3" class="dash-foot-note">
-          入口延迟不经 dae 转发，测的是面板到节点入口的可达性，不代表经过代理的实际体验。
-        </NText>
-      </section>
-
-      <section class="dash-card">
-        <header class="dash-card-head">
-          <div class="dash-card-title">
-            <strong>需要注意</strong>
-            <NTag v-if="attention.length" size="tiny" round type="warning">{{ attention.length }}</NTag>
-          </div>
-        </header>
-        <NSkeleton v-if="loading" text :repeat="3" />
-        <div v-else-if="attention.length === 0" class="dash-empty compact">
-          <strong>没有需要处理的事项</strong>
-          <span>服务、配置、Geo 数据与面板版本都正常。</span>
+          </section>
         </div>
-        <ul v-else class="dash-attention">
-          <li v-for="item in attention" :key="item.id">
-            <span class="dash-dot" :class="`tone-${item.tone}`" />
-            <div>
-              <strong>{{ item.title }}</strong>
-              <small v-if="item.detail">{{ item.detail }}</small>
+
+        <div v-if="!apiUnavailable" class="ov-col ov-col--side">
+          <section class="ui-card ov-card">
+            <div class="ov-head">
+              <h2>出站分组</h2>
+              <RouterLink v-if="allGroups.length" class="ov-note" to="/nodes">{{ groupsLinkLabel }}</RouterLink>
             </div>
-            <RouterLink v-if="item.to" class="dash-link" :to="item.to">{{ item.action }} ↗</RouterLink>
-          </li>
-        </ul>
-      </section>
+            <div v-if="allGroups.length" class="ov-rows">
+              <div v-for="group in groupRows" :key="group.id" class="ov-row">
+                <span class="ov-name">
+                  <span>{{ group.name }}</span>
+                  <ArrowRight class="ov-arrow" :size="14" aria-hidden="true" />
+                  <span>{{ group.node }}</span>
+                </span>
+                <span v-if="group.latency" class="ov-val">{{ group.latency }}</span>
+                <p class="ov-sub ui-dots">
+                  <span v-for="part in group.parts" :key="part">{{ part }}</span>
+                </p>
+              </div>
+            </div>
+            <UiEmpty
+              v-else :icon="Waypoints" title="还没有分组"
+              desc="在代理配置里添加出站分组；保存后这里会自动更新。"
+            >
+              <RouterLink class="ui-btn ui-btn--secondary" to="/proxy">代理配置</RouterLink>
+            </UiEmpty>
+          </section>
+
+          <section class="ui-card ov-card">
+            <div class="ov-head">
+              <h2>流量分布</h2>
+              <span class="ov-note">启动以来</span>
+            </div>
+            <div v-if="share.rows.length" class="ov-rows">
+              <div v-for="row in share.rows" :key="row.name" class="ov-row">
+                <span class="ov-name">{{ row.name }}</span>
+                <span class="ov-val">{{ formatTrafficBytes(row.bytes) }} · {{ Math.round(row.percent) }}%</span>
+                <span class="ov-bar"><i :style="{ width: `${row.percent}%` }" /></span>
+              </div>
+            </div>
+            <p v-else class="ov-empty-line">还没有经过代理的流量。</p>
+            <p class="ov-foot">不含内核直接转发的直连流量。</p>
+          </section>
+        </div>
+
+        <section v-else class="ui-card ov-card ov-off">
+          <UiEmpty :icon="WifiOff" :title="offTitle" :desc="offDescription">
+            <button
+              v-if="offButtonLabel" class="ui-btn ui-btn--secondary" type="button"
+              :disabled="offButtonBusy" :aria-busy="offButtonBusy || undefined" @click="offAction"
+            >
+              <span v-if="offButtonBusy" class="ui-spin" aria-hidden="true" />
+              {{ offButtonLabel }}
+            </button>
+          </UiEmpty>
+        </section>
+      </div>
+
+      <div class="ov-trio">
+        <section class="ui-card ov-card">
+          <div class="ov-head">
+            <h2>客户端</h2>
+            <span class="ov-note">最近 15 分钟</span>
+          </div>
+          <div v-if="clientRows.length" class="ov-rows">
+            <div v-for="row in clientRows" :key="row.id" class="ov-row">
+              <span class="ov-name">{{ row.label }}</span>
+              <span class="ov-val">{{ row.count.toLocaleString('en-US') }} 条</span>
+            </div>
+          </div>
+          <p v-else class="ov-empty-line">最近 15 分钟没有新建连接。</p>
+        </section>
+
+        <section class="ui-card ov-card">
+          <div class="ov-head">
+            <h2>目标</h2>
+            <span class="ov-note">最近 15 分钟</span>
+          </div>
+          <div v-if="targetRows.length" class="ov-rows">
+            <div v-for="row in targetRows" :key="row.id" class="ov-row">
+              <span class="ov-name">{{ row.label }}</span>
+              <span class="ov-val">{{ row.count.toLocaleString('en-US') }} 条</span>
+            </div>
+          </div>
+          <p v-else class="ov-empty-line">最近 15 分钟没有新建连接。</p>
+        </section>
+
+        <section class="ui-card ov-card ov-attn" :class="{ 'ov-attn--active': attention.length > 0 }">
+          <div class="ov-head">
+            <h2>需要注意</h2>
+            <span v-if="attention.length" class="ui-tag ui-tag--warn">{{ attention.length }} 项</span>
+          </div>
+          <div v-if="attention.length" class="ov-rows">
+            <div v-for="item in attention" :key="item.id" class="ov-row">
+              <span class="ov-name">
+                <i class="ui-dot" :class="`ui-dot--${attentionDot(item.tone)}`" aria-hidden="true" />
+                <span>{{ item.title }}</span>
+              </span>
+              <RouterLink v-if="item.to" class="ov-note" :to="item.to">{{ item.action }} ↗</RouterLink>
+              <p v-if="item.detail" class="ov-sub">{{ item.detail }}</p>
+            </div>
+          </div>
+          <p v-else class="ov-empty-line">没有需要处理的事项。</p>
+        </section>
+      </div>
     </div>
   </div>
 </template>

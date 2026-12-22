@@ -16,8 +16,19 @@ export function nativeAPIPrompt(data: ConnectionsResponse | null): NativeAPIProm
   return data.nativeApi.supported ? 'offer' : 'none'
 }
 
+export interface NativeAPIOptions {
+  /** 需要把失败原因放到页面自己的提示位时用；不给时沿用原来的弹出消息。 */
+  onError?: (message: string) => void
+  /** 不弹成功/失败消息，由调用页面自己展示状态。 */
+  quiet?: boolean
+}
+
 /** 连接活动页、概览页和节点页共用同一套说明和确认流程。 */
-export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () => Promise<void>) {
+export function useNativeAPI(
+  data: Ref<ConnectionsResponse | null>,
+  reload: () => Promise<void>,
+  options: NativeAPIOptions = {},
+) {
   const confirm = useConfirm()
   const message = useMessage()
   const enabling = ref(false)
@@ -28,12 +39,18 @@ export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () =
     enabling.value = true
     try {
       const result = await postJSON<NativeAPIResult>('/api/v1/connections/native-api')
-      if (result.reachable || result.deferred) message.success(result.message)
-      else message.warning(result.message)
+      if (!options.quiet) {
+        if (result.reachable || result.deferred) message.success(result.message)
+        else message.warning(result.message)
+      }
       await reload()
     } catch (error) {
-      // 失败信息里有是否已恢复原配置，停留久一点，也允许手动关掉。
-      message.error(error instanceof Error ? error.message : '开启 dae API 失败', { duration: 15_000, closable: true })
+      const text = error instanceof Error ? error.message : '开启 dae API 失败'
+      options.onError?.(text)
+      if (!options.quiet) {
+        // 失败信息里有是否已恢复原配置，停留久一点，也允许手动关掉。
+        message.error(text, { duration: 15_000, closable: true })
+      }
       await reload()
     } finally {
       enabling.value = false
