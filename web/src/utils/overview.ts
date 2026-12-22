@@ -1,92 +1,33 @@
-import type { ConnectionBucket, TrafficBucket, TrafficOutbound } from '../types/api'
-
-export interface TrafficBar {
-  /** 柱子相对图高的百分比；null 表示这个桶的 seconds 是 0，画不出来。 */
-  height: number | null
-  live: boolean
-}
-
-export interface TrafficTick {
-  value: number
-  label: string
-  /** 距图底边的百分比。 */
-  bottom: number
-}
+import type { ConnectionBucket, ConnectionsResponse, ServiceStatus, TrafficBucket, TrafficOutbound } from '../types/api'
+import { formatMetric } from './format'
 
 export interface TrafficChart {
-  bars: TrafficBar[]
-  ticks: TrafficTick[]
-  /** 图的顶对应多少字节/秒。 */
-  max: number
+  bars: Array<{ at: number; height: number | null; live: boolean }>
+  ticks: Array<{ label: string; bottom: number }>
   maxRate: number | null
   hasKnown: boolean
-}
-
-export interface TrafficShareRow {
-  name: string
-  bytes: number
-  /** 0–100，分母是全部出站的累计字节。 */
-  percent: number
-}
-
-export interface TrafficTimeLabel {
-  index: number
-  text: string
-  wide: boolean
 }
 
 export interface ConnectionCurve {
   line: string
   area: string
-  coveredCount: number
   width: number
   height: number
+}
+
+export interface TrafficTimeLabel {
+  index: number
+  text: string
+  left: number
+  wide: boolean
 }
 
 export const CONNECTION_CURVE_WIDTH = 1000
 export const CONNECTION_CURVE_HEIGHT = 132
 
-function isFiniteNonNegative(value: number): boolean {
-  return Number.isFinite(value) && value >= 0
-}
-
-function trailingZero(text: string): string {
-  return text.replace(/\.0$/, '')
-}
-
-/** 字节/秒，按 1000 进位；给图上的刻度和右上角速度共用。 */
-export function formatRate(value: number): string {
-  if (!isFiniteNonNegative(value)) return '—'
-  if (value < 1000) return `${Math.round(value)} B/s`
-  const units = ['KB/s', 'MB/s', 'GB/s', 'TB/s']
-  let current = value
-  let index = -1
-  do {
-    current /= 1000
-    index += 1
-  } while (current >= 1000 && index < units.length - 1)
-  const text = current >= 100 ? current.toFixed(0) : trailingZero(current.toFixed(1))
-  return `${text} ${units[index]}`
-}
-
-/** 流量分布的累计字节，按 1000 进位，保留一位小数（24.0 GB 这种也保留）。 */
-export function formatTrafficBytes(value: number): string {
-  if (!isFiniteNonNegative(value)) return '—'
-  if (value < 1000) return `${Math.round(value)} B`
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let current = value
-  let index = -1
-  do {
-    current /= 1000
-    index += 1
-  } while (current >= 1000 && index < units.length - 1)
-  const text = current >= 100 ? current.toFixed(0) : current.toFixed(1)
-  return `${text} ${units[index]}`
-}
-
 /** 向上取到 1、2、5 乘十的幂。0 返回 1。 */
 export function niceCeiling(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 1
+  if (value <= 0) return 1
   const exponent = Math.floor(Math.log10(value))
   const base = 10 ** exponent
   const normalized = value / base
@@ -98,99 +39,111 @@ export function niceCeiling(value: number): number {
 
 /**
  * 柱高 = (上传 + 下载) ÷ seconds；seconds 为 0 的位置留空。
- * 两条网格线的刻度都取 1、2、5 乘十的幂；图的顶留出足够空间，
- * 所以最高的柱子不会顶到卡边。
+ * 两条等距网格线画在步长的 1 倍和 2 倍处，图顶是 3 倍。
  */
 export function trafficChart(buckets: readonly TrafficBucket[]): TrafficChart {
-  const rates = buckets.map((bucket) => {
-    if (!Number.isFinite(bucket.seconds) || bucket.seconds <= 0) return null
-    if (!isFiniteNonNegative(bucket.upload) || !isFiniteNonNegative(bucket.download)) return null
-    return (bucket.upload + bucket.download) / bucket.seconds
-  })
+  const rates = buckets.map((bucket) => bucket.seconds > 0
+    ? (bucket.upload + bucket.download) / bucket.seconds
+    : null)
   const known = rates.filter((rate): rate is number => rate !== null)
   const hasKnown = known.length > 0
   const maxRate = hasKnown ? Math.max(...known) : null
-  const step = niceCeiling((maxRate ?? 0) / 3)
-  const base = 10 ** Math.floor(Math.log10(step))
-  const mantissa = Math.round(step / base)
-  // 2×10ⁿ 的下一条 1/2/5 序列是 5×10ⁿ；用 6×10ⁿ 做顶，5×10ⁿ 仍在图内。
-  const [lower, upper, max] = mantissa === 2
-    ? [2 * base, 5 * base, 6 * base]
-    : mantissa === 5
-      ? [5 * base, 10 * base, 15 * base]
-      : [base, 2 * base, 3 * base]
-  const ticks: TrafficTick[] = [lower, upper].map((value) => ({
-    value,
-    label: formatRate(value),
-    bottom: (value / max) * 100,
+  // 没有流量时也不要出现 1 B/s、2 B/s 的刻度。
+  const step = Math.max(1000, niceCeiling((maxRate ?? 0) / 3))
+  const top = step * 3
+  const ticks = [step, step * 2].map((value) => ({
+    label: formatMetric(value, '/s'),
+    bottom: (value / top) * 100,
   }))
   const last = buckets.length - 1
   return {
     bars: rates.map((rate, index) => ({
-      height: rate === null ? null : (rate / max) * 100,
+      at: buckets[index].at,
+      height: rate === null ? null : (rate / top) * 100,
       live: index === last,
     })),
     ticks,
-    max,
     maxRate,
     hasKnown,
   }
 }
 
-/** 流量分布只列有流量的前 5 个出站，百分比分母是全部出站。 */
-export function trafficShare(outbounds: readonly TrafficOutbound[]): { rows: TrafficShareRow[]; total: number } {
-  const all = outbounds.map((outbound) => ({
-    name: outbound.name,
-    bytes: outbound.upload + outbound.download,
-  }))
-  const total = all.reduce((sum, outbound) => sum + (isFiniteNonNegative(outbound.bytes) ? outbound.bytes : 0), 0)
-  if (total <= 0) return { rows: [], total: 0 }
-  const rows = all
-    .filter((outbound) => isFiniteNonNegative(outbound.bytes) && outbound.bytes > 0)
-    .sort((left, right) => right.bytes - left.bytes || left.name.localeCompare(right.name))
+/** 流量分布只列有流量的前 5 个出站，百分比分母是全部出站；后端已经排好序。 */
+export function trafficShare(outbounds: readonly TrafficOutbound[]) {
+  const total = outbounds.reduce((sum, outbound) => sum + outbound.upload + outbound.download, 0)
+  if (total === 0) return []
+  return outbounds
+    .filter((outbound) => outbound.upload + outbound.download > 0)
     .slice(0, 5)
-    .map((outbound) => ({ ...outbound, percent: (outbound.bytes / total) * 100 }))
-  return { rows, total }
+    .map((outbound) => {
+      const bytes = outbound.upload + outbound.download
+      return { name: outbound.name, bytes, percent: (bytes / total) * 100 }
+    })
 }
 
 function clockText(at: number): string {
   const date = new Date(at * 1000)
-  if (Number.isNaN(date.getTime())) return '—'
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** 时间标在第 1、7、13、19 根（这里按 0 开始就是 0、6、12、18）和最后。 */
+/** 时间标在第 1、7、13、19 根（这里按 0 开始就是 0、6、12、18）和最后；最后只写「现在」。 */
 export function trafficTimeLabels(buckets: readonly Pick<TrafficBucket, 'at'>[]): TrafficTimeLabel[] {
   if (buckets.length === 0) return []
   const indexes = [0, 6, 12, 18, buckets.length - 1]
     .filter((index, position, all) => index >= 0 && index < buckets.length && all.indexOf(index) === position)
+  const last = buckets.length - 1
   return indexes.map((index) => ({
     index,
-    text: index === buckets.length - 1 ? `现在 ${clockText(buckets[index].at)}` : clockText(buckets[index].at),
+    text: index === last ? '现在' : clockText(buckets[index].at),
+    left: buckets.length > 1 ? (index / (buckets.length - 1)) * 100 : 0,
     wide: index === 18,
   }))
 }
 
 /**
  * 曲线只画 seriesSince 之后的桶；之前的 x 位置保有空隙，不把不知道的时间画成 0。
- * 返回的 line/area 是给 viewBox 1000×132 的 SVG path。
+ * 相邻点用水平切线的三次贝塞尔曲线连接，和样稿一致。
  */
 export function connectionCurve(series: readonly ConnectionBucket[], seriesSince?: string): ConnectionCurve {
   const width = CONNECTION_CURVE_WIDTH
   const height = CONNECTION_CURVE_HEIGHT
-  if (series.length === 0) return { line: '', area: '', coveredCount: 0, width, height }
+  if (series.length === 0) return { line: '', area: '', width, height }
   const since = seriesSince ? Date.parse(seriesSince) : Number.NaN
   const peak = Math.max(1, ...series.map((bucket) => bucket.count))
   const step = series.length > 1 ? width / (series.length - 1) : width
-  const points = series.map((bucket, index) => ({
-    x: index * step,
-    y: height - (bucket.count / peak) * (height - 12) - 6,
-    covered: Number.isNaN(since) || Date.parse(bucket.at) >= since,
-  }))
-  const covered = points.filter((point) => point.covered)
-  const line = covered.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
+  const covered = series
+    .map((bucket, index) => ({
+      x: index * step,
+      y: height - (bucket.count / peak) * (height - 12) - 6,
+      covered: Number.isNaN(since) || Date.parse(bucket.at) >= since,
+    }))
+    .filter((point) => point.covered)
+  const line = covered.map((point, index) => {
+    if (index === 0) return `M${point.x.toFixed(1)} ${point.y.toFixed(1)}`
+    const previous = covered[index - 1]
+    const middle = ((previous.x + point.x) / 2).toFixed(1)
+    return `C${middle} ${previous.y.toFixed(1)} ${middle} ${point.y.toFixed(1)} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`
+  }).join(' ')
   const area = covered.length > 1
     ? `${line} L${covered[covered.length - 1].x.toFixed(1)} ${height} L${covered[0].x.toFixed(1)} ${height} Z`
     : ''
-  return { line, area, coveredCount: covered.length, width, height }
+  return { line, area, width, height }
+}
+
+/** 内核版本只显示 rNNNN；正式版本号保持原样。 */
+export function kernelVersion(version?: string): string {
+  const text = (version ?? '').replace(/^dae\s+version\s+/i, '').trim()
+  const match = text.match(/(?:^|[.-])(r\d+)(?=[.-]|$)/)
+  return match ? match[1] : text
+}
+
+/** 操作后等待的条件：服务跑起来了，且 API 没开或连接来源已经是 API；failed 也立刻停。 */
+export function settledForAction(
+  service: ServiceStatus | undefined,
+  connections: ConnectionsResponse | undefined,
+): boolean {
+  if (!service) return false
+  if (service.activeState === 'failed') return true
+  if (service.activeState !== 'active' || !connections) return false
+  return !connections.nativeApi.enabled || connections.source === 'api'
 }

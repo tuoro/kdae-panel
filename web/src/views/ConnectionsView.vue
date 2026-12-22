@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
         <span v-else>
           这个版本的 dae 可以直接提供连接记录，能看到哪些连接还在进行、传了多少流量<template v-if="debugHistoryRequired">，也不再依赖 debug 日志</template>。
         </span>
-        <NButton size="small" secondary :loading="apiEnabling" @click="confirmEnableAPI">{{ apiActionLabel }}</NButton>
+        <NButton size="small" secondary :loading="apiEnabling" @click="() => confirmEnableAPI()">{{ apiActionLabel }}</NButton>
       </div>
     </NAlert>
     <NAlert v-else-if="historySuppressed" type="warning">

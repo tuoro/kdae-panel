@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatElapsedSince } from './format'
+import { formatBytes, formatElapsedSince, formatMetric } from './format'
 
 describe('formatBytes', () => {
   it('允许运行指标保留固定精度', () => {
     expect(formatBytes(150.74 * 1024 * 1024)).toBe('151 MiB')
     expect(formatBytes(150.74 * 1024 * 1024, 1)).toBe('150.7 MiB')
+  })
+})
+
+describe('formatMetric', () => {
+  it('内存、速度、累计流量统一按 1000 进位', () => {
+    expect(formatMetric(86 * 1000 * 1000)).toBe('86.0 MB')
+    expect(formatMetric(5_900_000, '/s')).toBe('5.9 MB/s')
+    expect(formatMetric(10_000_000, '/s')).toBe('10 MB/s')
+    expect(formatMetric(68_100_000_000)).toBe('68.1 GB')
+    expect(formatMetric(24_000_000_000)).toBe('24.0 GB')
+    expect(formatMetric(999)).toBe('999 B')
+  })
+
+  it('内存缺失时保留破折号', () => {
+    expect(formatMetric(undefined)).toBe('—')
   })
 })
 

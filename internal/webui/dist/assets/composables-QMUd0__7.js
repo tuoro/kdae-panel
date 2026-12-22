@@ -1,0 +1,1 @@
+import{O as e,Vr as t,kn as n}from"./index-BkCXY-nH.js";function r(){let r=t(e,null);return r===null&&n(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};
