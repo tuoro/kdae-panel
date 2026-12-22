@@ -634,7 +634,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '恢复运行' }).click()
     await expect(page.locator('.ui-notice').filter({ hasText: '代理流量已停止处理，dae 进程还在运行。' })).toHaveCount(0)
     await expect(header).toContainText('运行中')
-    await expect(page.getByRole('button', { name: '已重载' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '重载完成' })).toBeVisible()
     await page.getByRole('button', { name: '无损重载' }).waitFor()
     await capture(page, 'dashboard.png', 1600, 900)
     await page.setViewportSize({ width: 390, height: 844 })

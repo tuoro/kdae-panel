@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
           <Check v-else-if="reloaded" :size="16" aria-hidden="true" />
           <RefreshCw v-else-if="running" :size="16" aria-hidden="true" />
           <Play v-else :size="16" aria-hidden="true" />
-          {{ reloaded ? '已重载' : suspended ? '恢复运行' : running ? '无损重载' : '启动 dae' }}
+          {{ reloaded ? '重载完成' : suspended ? '恢复运行' : running ? '无损重载' : '启动 dae' }}
         </button>
         <UiMenu
           v-if="running" :items="menuItems" label="更多操作" size="md" @select="onMenuSelect"
