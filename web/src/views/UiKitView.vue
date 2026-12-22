@@ -51,6 +51,10 @@ const visible = ref(false)
         <button class="ui-btn ui-btn--critical" type="button">确认危险操作</button>
         <button class="ui-btn ui-btn--primary" type="button" disabled>禁用</button>
         <button class="ui-btn ui-btn--primary" type="button" aria-busy="true"><span class="ui-spin" aria-hidden="true"></span><span>加载中</span></button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">小号次按钮</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button">行内按钮</button>
+        <button class="ui-btn ui-btn--danger ui-btn--sm ui-btn--inline" type="button">行内危险</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" aria-busy="true">重载中</button>
         <span class="ui-spin" aria-hidden="true"></span>
       </div>
     </section>

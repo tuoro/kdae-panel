@@ -7,6 +7,7 @@
 .ui-btn--secondary { color: var(--l-ink); background: var(--l-surface); border-color: var(--l-line-strong); box-shadow: var(--shadow-xs); }
 .ui-btn--text { padding-inline: var(--s-2); color: var(--accent); background: transparent; font-weight: var(--w-medium); }
 .ui-btn--danger { color: var(--err-l); background: var(--l-surface); border-color: var(--err-line-l); }
+.ui-btn--sm { min-height: var(--h-sm); padding-inline: var(--s-3); font-size: var(--t-2); }
 .ui-input { min-height: var(--h-md); display: flex; align-items: center; gap: var(--s-2); min-width: 0; padding: 0 var(--s-3); border: 1px solid var(--l-line-strong); border-radius: var(--r-2); background: var(--l-surface); color: var(--l-ink-3); transition: border-color var(--m-quick) var(--ease-spring), box-shadow var(--m-quick) var(--ease-spring); }
 .ui-input:focus-within { border-color: var(--accent); box-shadow: var(--ring-field); }
 .ui-input input { min-width: 0; flex: 1; padding: 0; border: 0; outline: 0; background: transparent; color: var(--l-ink); font-size: var(--t-3); }
@@ -41,8 +42,10 @@
 .ui-btn--danger:disabled { opacity: 1; color: color-mix(in srgb, var(--l-ink-3) 70%, var(--l-surface)); background: var(--l-canvas); border-color: var(--l-hair); box-shadow: none; }
 @media (max-width: 640px) {
   .ui-tabs__tab:focus-visible { outline-offset: -3px; border-radius: var(--r-2); }
-  .ui-btn { position: relative; min-height: var(--h-md); }
+  .ui-btn, .ui-btn--sm { position: relative; min-height: var(--h-md); }
   .ui-btn::before { position: absolute; inset: calc(min(0px, (100% - var(--h-touch)) / 2)) 0; content: ''; }
+  .ui-btn--sm { font-size: var(--t-3); }
+  .ui-btn--inline { min-height: var(--h-sm); font-size: var(--t-2); }
   .ui-tabs { gap: 0; }
   .ui-tabs__tab { flex: 1 1 auto; min-height: var(--h-md); padding-bottom: 0; text-align: center; }
   .ui-seg { display: flex; }

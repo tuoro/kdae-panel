@@ -3848,7 +3848,11 @@ pre,
   flex: 0 0 auto;
   flex-wrap: nowrap;
   max-width: 100%;
-  gap: 8px;
+  gap: var(--s-2);
+}
+
+.dash-service-actions .ui-btn {
+  min-width: 0;
 }
 
 .dash-dot {
@@ -4279,26 +4283,6 @@ pre,
     gap: 12px;
   }
 
-  .dash-service-actions {
-    width: 100%;
-  }
-
-  .dash-service-actions .n-button {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 4px;
-  }
-
-  .dash-service-actions .n-button .n-button__icon {
-    margin-right: 2px;
-  }
-
-  .dash-service-actions .n-button .n-button__content {
-    white-space: nowrap;
-  }
-
   .dash-traffic-value strong {
     font-size: 36px;
   }
@@ -4326,8 +4310,3 @@ pre,
   }
 }
 
-@media (max-width: 341px) {
-  .dash-service-actions {
-    gap: 4px;
-  }
-}

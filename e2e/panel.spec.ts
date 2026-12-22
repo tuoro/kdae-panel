@@ -622,6 +622,26 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.service-suspended-alert')).toHaveCount(0)
     await expect(page.locator('.dash-service')).toContainText('dae 运行中')
     await capture(page, 'dashboard.png', 1600, 900)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const actionButtons = page.locator('.dash-service-actions .ui-btn')
+    await expect(actionButtons).toHaveCount(4)
+    await expect(page.locator('.dash-service-actions .n-button')).toHaveCount(0)
+    await expect(actionButtons.locator('svg')).toHaveCount(0)
+    for (const button of await actionButtons.all()) {
+      await expect(button).toHaveClass(/ui-btn--sm/)
+      await expect(button).toHaveClass(/ui-btn--inline/)
+    }
+    await expect(actionButtons.filter({ hasText: '无损重载' })).toHaveClass(/ui-btn--secondary/)
+    await expect(actionButtons.filter({ hasText: '停止' })).toHaveClass(/ui-btn--danger/)
+    const actionBoxes = await actionButtons.evaluateAll((buttons) => buttons.map((button) => {
+      const rect = button.getBoundingClientRect()
+      return { top: rect.top, height: rect.height }
+    }))
+    expect(new Set(actionBoxes.map((box) => Math.round(box.top))).size).toBe(1)
+    expect(actionBoxes.every((box) => Math.abs(box.height - 30) <= 0.5)).toBe(true)
+    const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(horizontalOverflow).toBeLessThanOrEqual(1)
+    await page.setViewportSize({ width: 1600, height: 900 })
     if (UPDATE_SCREENSHOTS) {
       await page.unroute(capabilityPattern, maskCapabilityPath)
     }
