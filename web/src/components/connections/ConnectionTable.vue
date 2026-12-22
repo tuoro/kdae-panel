@@ -1,50 +1,59 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import UiNewItemsBanner from '../ui/UiNewItemsBanner.vue'
 import type { ConnectionEntry } from '../../types/api'
+import { formatMetric } from '../../utils/format'
+import { formatLogTime } from '../../utils/logs'
 import {
+  connectionDurationText,
   connectionMobileFast,
+  connectionRate,
+  connectionTargetHost,
   connectionTargetText,
-  connectionTimeText,
-  formatConnectionBytes,
-  formatConnectionRate,
   type ConnectionState,
 } from '../../utils/connections'
-import ConnectionDuration from './ConnectionDuration.vue'
 
 const props = defineProps<{
   rows: ConnectionEntry[]
   source: 'api' | 'log'
   state: ConnectionState
-  selectedId: string | null
-  matched: number
-  limit: number
+  selectedId?: string
+  now: number
+  hasNew: boolean
 }>()
 const emit = defineEmits<{
   select: [row: ConnectionEntry]
-  scroll: [state: { atTop: boolean; nearBottom: boolean }]
   'load-more': []
+  'show-latest': []
 }>()
-
+const atTop = defineModel<boolean>('atTop', { default: true })
 const list = ref<HTMLDivElement | null>(null)
 const isApi = computed(() => props.source === 'api')
 const isLive = computed(() => isApi.value && props.state === 'active')
 const isDone = computed(() => isApi.value && props.state === 'closed')
 const mode = computed(() => !isApi.value ? 'log' : isLive.value ? 'live' : 'done')
 
-function metrics(): { atTop: boolean; nearBottom: boolean } {
+function onScroll(): void {
   const el = list.value
-  if (!el) return { atTop: true, nearBottom: false }
-  return {
-    atTop: el.scrollTop <= 4,
-    nearBottom: el.scrollHeight - el.scrollTop - el.clientHeight <= 400,
-  }
+  if (!el) return
+  atTop.value = el.scrollTop <= 4
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 400) emit('load-more')
 }
 
-function onScroll(): void {
-  const next = metrics()
-  emit('scroll', next)
-  if (next.nearBottom) emit('load-more')
-}
+watch(atTop, (top) => {
+  if (top && list.value) list.value.scrollTop = 0
+})
+
+let lastSelectedId = props.selectedId
+watch(() => props.selectedId, (id) => {
+  const previous = lastSelectedId
+  lastSelectedId = id
+  if (id || !previous) return
+  void nextTick(() => {
+    const buttons = list.value?.querySelectorAll<HTMLButtonElement>('.cn-row')
+    for (const button of buttons ?? []) if (button.dataset.id === previous) button.focus()
+  })
+})
 
 function select(row: ConnectionEntry): void {
   emit('select', row)
@@ -59,20 +68,6 @@ function move(index: number, delta: number): void {
     buttons?.[index + delta]?.focus()
   })
 }
-
-function scrollToTop(): void {
-  if (list.value) list.value.scrollTop = 0
-  emit('scroll', { atTop: true, nearBottom: false })
-}
-
-onMounted(() => emit('scroll', metrics()))
-watch(() => [props.rows.length, props.matched, props.limit], async () => {
-  await nextTick()
-  const next = metrics()
-  emit('scroll', next)
-  if (next.nearBottom) emit('load-more')
-})
-defineExpose({ scrollToTop })
 </script>
 
 <template>
@@ -96,33 +91,29 @@ defineExpose({ scrollToTop })
       </template>
     </div>
 
-    <slot name="empty" />
+    <UiNewItemsBanner v-if="hasNew" label="列表有更新" @show="emit('show-latest')" />
 
     <button
-      v-for="(row, index) in rows" :key="row.id" type="button" class="cn-row" :class="[`cn--${mode}`, { on: selectedId === row.id, 'is-has-down': row.download !== undefined }]"
-      :aria-current="selectedId === row.id ? 'true' : undefined" :title="connectionTargetText(row)"
-      v-memo="[mode, row.id, row.at, row.endedAt, row.network, row.client, row.host, row.port, row.group, row.node, row.upload, row.download, row.uploadRate, row.downloadRate, selectedId === row.id]"
+      v-for="(row, index) in rows" :key="row.id" type="button" class="cn-row" :class="[`cn--${mode}`, { on: selectedId === row.id }]"
+      :data-id="row.id" :aria-current="selectedId === row.id ? 'true' : undefined" :title="connectionTargetText(row)"
       @click="select(row)" @keydown.down.prevent="move(index, 1)" @keydown.up.prevent="move(index, -1)"
     >
-      <span v-if="!isApi" class="cn-time">{{ connectionTimeText(row.at) }}</span>
-      <span class="cn-t" :class="{ 'cn-0': !row.host }">{{ row.host || '多个目标' }}<span v-if="row.host && row.port !== undefined && row.port !== 443" class="cn-port">:{{ row.port }}</span></span>
-      <span class="cn-meta">
-        <span class="cn-client">{{ row.client || '—' }}</span>
-        <span v-if="row.group || row.node" class="cn-dot">·</span>
-        <span class="cn-route" :class="{ 'cn-0': !row.group && !row.node }"><template v-if="row.group">{{ row.group }}<template v-if="row.node"> · </template></template><span v-if="row.node" class="cn-node">{{ row.node }}</span><template v-if="!row.group && !row.node">—</template></span>
-      </span>
+      <span v-if="!isApi" class="cn-time">{{ formatLogTime(row.at, new Date(now)) }}</span>
+      <span class="cn-t" :class="{ 'cn-0': !row.host }">{{ row.host ? connectionTargetHost(row) : '多个目标' }}<span v-if="row.host && row.port !== undefined && row.port !== 443" class="cn-port">:{{ row.port }}</span></span>
+      <span class="cn-client">{{ row.client || '—' }}</span>
       <span class="cn-proto cn-p">{{ row.network.toUpperCase() }}</span>
+      <span class="cn-route" :class="{ 'cn-0': !row.group && !row.node }"><template v-if="row.group">{{ row.group }}<template v-if="row.node"> · </template></template><span v-if="row.node" class="cn-node">{{ row.node }}</span><template v-if="!row.group && !row.node">—</template></span>
       <template v-if="isLive">
-        <span class="cn-rate cn-rate-d cn-r" :class="{ 'cn-0': row.downloadRate === undefined || row.downloadRate === 0 }">{{ formatConnectionRate(row.downloadRate) }}</span>
-        <span class="cn-rate cn-rate-u cn-r cn-u" :class="{ 'cn-0': row.uploadRate === undefined || row.uploadRate === 0 }">{{ formatConnectionRate(row.uploadRate) }}</span>
-        <span class="cn-down cn-r" :class="{ 'cn-0': row.download === undefined }">{{ formatConnectionBytes(row.download) }}</span>
-        <span class="cn-up cn-r cn-u" :class="{ 'cn-0': row.upload === undefined }">{{ formatConnectionBytes(row.upload) }}</span>
-        <span class="cn-duration cn-r"><ConnectionDuration :at="row.at" :ended-at="row.endedAt" /></span>
+        <span class="cn-rate cn-rate-d cn-r" :class="{ 'cn-0': row.downloadRate === undefined || row.downloadRate === 0 }">{{ connectionRate(row.downloadRate) }}</span>
+        <span class="cn-rate cn-rate-u cn-r cn-u" :class="{ 'cn-0': row.uploadRate === undefined || row.uploadRate === 0 }">{{ connectionRate(row.uploadRate) }}</span>
+        <span class="cn-down cn-r" :class="{ 'cn-0': row.download === undefined }">{{ formatMetric(row.download) }}</span>
+        <span class="cn-up cn-r cn-u" :class="{ 'cn-0': row.upload === undefined }">{{ formatMetric(row.upload) }}</span>
+        <span class="cn-duration cn-r">{{ connectionDurationText(row.at, row.endedAt, now) }}</span>
         <span class="cn-fast" :class="{ 'cn-0': connectionMobileFast(row).muted }">{{ connectionMobileFast(row).text }}</span>
       </template>
       <template v-if="isDone">
-        <span class="cn-duration cn-r"><ConnectionDuration :at="row.at" :ended-at="row.endedAt || row.at" /></span>
-        <span class="cn-ended cn-r">{{ connectionTimeText(row.endedAt || row.at) }}</span>
+        <span class="cn-duration cn-r">{{ connectionDurationText(row.at, row.endedAt || row.at, now) }}</span>
+        <span class="cn-ended cn-r">{{ formatLogTime(row.endedAt || row.at, new Date(now)) }}</span>
       </template>
     </button>
   </div>

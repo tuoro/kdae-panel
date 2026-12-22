@@ -216,8 +216,8 @@ async function openConfirm() {
           <span class="ui-kit__hint">从底部升起；Esc、点背景或关闭按钮都能退出。</span>
         </div>
       </div>
-      <UiSheet v-model:open="sheetOpen" title="示例底部面板">
-        <p class="ui-kit__hint">面板内容放在这里；连接详情使用无标题、无内边距的同一面板。</p>
+      <UiSheet v-model:open="sheetOpen" label="示例底部面板">
+        <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
       </UiSheet>
     </section>
   </main>
@@ -235,6 +235,7 @@ async function openConfirm() {
 .ui-kit__field > label { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-medium); }
 .ui-kit__stack { display: grid; gap: var(--s-4); }
 .ui-kit__hint { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); }
+.ui-kit__sheet { padding: var(--s-4); }
 @media (max-width: 640px) {
   .ui-kit { padding: var(--s-4); }
   .ui-kit__section { padding: var(--s-4); }

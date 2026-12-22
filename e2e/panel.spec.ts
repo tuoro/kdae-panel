@@ -1280,7 +1280,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByLabel('排序', { exact: true }).selectOption('speed')
     await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('sort')).toBe('speed')
     await expect(page.locator('.cn-row').first()).toContainText('github.com')
-    await page.getByLabel('排序', { exact: true }).selectOption('recent')
+    await page.getByLabel('排序', { exact: true }).selectOption('')
 
     await page.getByLabel('去向', { exact: true }).selectOption('代理')
     await expect(page.locator('.cn-row')).toHaveCount(2)
@@ -1290,9 +1290,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.cn-row')).toContainText('time.apple.com:123')
     await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('q')).toBe('APPLE')
     await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
-    await expect(page.locator('.cn-row')).toHaveCount(1)
     await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('state')).toBe('closed')
-    await expect(page.locator('.ui-ph').getByRole('button', { name: '断开这 1 条', exact: true })).toBeDisabled()
+    await expect(page.getByText('没有符合条件的连接')).toBeVisible()
+    await expect(page.locator('.ui-ph').getByRole('button', { name: '断开这 0 条', exact: true })).toBeDisabled()
     await expect(page.getByLabel('排序', { exact: true })).toHaveCount(0)
     await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(1)
@@ -1308,24 +1308,25 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('id')).toBe('c_f_1')
     await page.keyboard.press('Escape')
     await expect(page.locator('.cn-pane')).toHaveCount(0)
+    await expect(page.locator('.cn-row[data-id="c_f_1"]')).toBeFocused()
 
     await page.locator('.cn-row', { hasText: 'github.com' }).click()
     await page.locator('.cn-detail').getByRole('button', { name: '只看这个客户端', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(2)
-    await expect(page.locator('.cn-chips .ui-chip')).toContainText('客户端 192.168.31.10')
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
     await expect(page.locator('.cn-chips')).toContainText('2 条')
-    await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
-    await expect(page.locator('.cn-chips .ui-chip')).toContainText('客户端 192.168.31.10')
-    await expect(page.getByText('没有符合条件的连接')).toBeVisible()
-    await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
-    await page.locator('.cn-chips .ui-chip__remove').click()
-    await expect(page.locator('.cn-row')).toHaveCount(3)
-
-    await page.locator('.cn-row', { hasText: 'github.com' }).click()
+    await expect(page.locator('.cn-detail')).toBeVisible()
     await page.locator('.cn-detail').getByRole('button', { name: '只看这个目标', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(1)
-    await expect(page.locator('.cn-chips .ui-chip')).toContainText('目标 github.com')
-    await page.locator('.cn-chips .ui-chip__remove').click()
+    await expect(page.locator('.cn-chips .ui-chip')).toHaveCount(2)
+    await expect(page.locator('.cn-detail')).toBeVisible()
+    await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
+    await expect(page.getByText('没有符合条件的连接')).toBeVisible()
+    await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await page.getByRole('button', { name: '去掉目标筛选：目标 github.com', exact: true }).click()
+    await page.getByRole('button', { name: '去掉客户端筛选：客户端 192.168.31.10', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(3)
 
     await page.locator('.cn-row', { hasText: 'github.com' }).click()
@@ -1338,7 +1339,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
 
     await page.getByLabel('去向', { exact: true }).selectOption('代理')
     await expect(page.locator('.cn-row')).toHaveCount(1)
-    await page.locator('.ui-ph').getByRole('button', { name: '断开这 1 条', exact: true }).click()
+    const batchButton = page.locator('.ui-ph').getByRole('button', { name: '断开这 1 条', exact: true })
+    const batchWidth = (await batchButton.boundingBox())!.width
+    await batchButton.click()
     const confirmDialog = page.getByRole('alertdialog')
     await expect(confirmDialog).toContainText('断开 1 条连接？')
     await expect(confirmDialog).toContainText('正在下载或通话的会中断，大多数应用会自动重新连接。')
@@ -1348,7 +1351,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(batchUrl.searchParams.get('state')).toBe('active')
     expect(batchUrl.searchParams.get('group')).toBe('代理')
     expect(batchUrl.searchParams.has('all')).toBe(false)
-    await expect(page.locator('.ui-ph').getByRole('button', { name: '已断开', exact: true })).toBeVisible()
+    const doneButton = page.locator('.ui-ph').getByRole('button', { name: '已断开', exact: true })
+    await expect(doneButton).toBeVisible()
+    expect(Math.abs((await doneButton.boundingBox())!.width - batchWidth)).toBeLessThanOrEqual(0.5)
     await expect(page.getByText('没有符合条件的连接')).toBeVisible()
     await page.getByRole('button', { name: '清除筛选', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(1)
@@ -1429,21 +1434,34 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/connections/native-api')
   })
 
-  await test.step('连接页在日志级别不足或无 API 时给出对应空状态', async () => {
-    let mode: 'low' | 'low-supported' | 'restart' | 'stopped' = 'low'
+  await test.step('连接页在日志不足、未重启、API 失联和截断时给出正确说明', async () => {
+    const reference = Date.now()
+    const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
+    const row = { id: 'log_1', at: at(20), network: 'tcp', client: '192.168.31.10', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' }
+    let mode: 'low' | 'low-supported' | 'restart-visible' | 'restart-hidden' | 'stopped' | 'api-unreachable' | 'truncated' = 'low'
     await page.route('**/api/v1/connections?*', (route) => {
       const low = mode === 'low' || mode === 'low-supported'
+      const restart = mode === 'restart-visible' || mode === 'restart-hidden'
+      const api = mode === 'api-unreachable' || mode === 'truncated'
+      const visible = mode === 'restart-visible' || mode === 'api-unreachable' || mode === 'truncated'
       const nativeApi = mode === 'low'
         ? { supported: false, enabled: false, reachable: false }
         : mode === 'low-supported'
           ? { supported: true, enabled: false, reachable: false }
-          : { supported: true, enabled: true, reachable: false }
+          : restart
+            ? { supported: true, enabled: true, reachable: false }
+            : { supported: true, enabled: true, reachable: true }
       return route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          serviceRunning: mode !== 'stopped', source: 'log', nativeApi,
-          logsOk: true, logLevel: low ? 'info' : 'debug', requiredLogLevel: 'debug', interfaceBound: true,
-          summary: { windowEvents: 0, windowClients: 0, windowTargets: 0 }, facets: { clients: [], targets: [] }, groups: [], matched: 0,
+          serviceRunning: mode !== 'stopped', source: api ? 'api' : 'log', nativeApi,
+          logsOk: !(mode === 'restart-hidden' || mode === 'api-unreachable'),
+          logLevel: low ? 'info' : 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+          ...(api ? { rate: { download: 2000, upload: 1000 } } : {}),
+          summary: { windowEvents: visible ? 1 : 0, windowClients: visible ? 1 : 0, windowTargets: visible ? 1 : 0, ...(api ? { activeConnections: 1 } : {}) },
+          facets: { clients: [], targets: [] }, groups: ['代理'],
+          entries: visible ? [row] : [], matched: visible ? 1 : 0,
+          ...(mode === 'truncated' ? { truncated: true, dropped: 2 } : {}),
         }),
       })
     })
@@ -1456,16 +1474,139 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByText('连接还看不到', { exact: true })).toBeVisible()
     await expect(page.getByText('开启 dae 的 API 后就能看到进行中的连接和流量。', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '开启 API', exact: true })).toBeVisible()
-    mode = 'restart'
+    mode = 'restart-visible'
+    await page.reload()
+    const notice = page.locator('.cn > .ui-notice')
+    await expect(notice).toContainText('配置里已经开启 API，重启 dae 后生效。')
+    await expect(notice.getByRole('button', { name: '重启 dae', exact: true })).toBeVisible()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-row')).toContainText('example.com')
+    mode = 'restart-hidden'
     await page.reload()
     await expect(page.getByText('连接还看不到', { exact: true })).toBeVisible()
     await expect(page.getByText('配置里已经开启 API，重启 dae 后生效。', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '重启 dae', exact: true })).toBeVisible()
+    mode = 'api-unreachable'
+    await page.reload()
+    await expect(page.locator('.cn > .ui-notice')).toContainText('暂时连不上 dae 的 API，显示的是之前的记录。')
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-row')).toContainText('example.com')
+    mode = 'truncated'
+    await page.reload()
+    await expect(page.locator('.cn-foot')).toContainText('连接太多，只列出一部分。')
+    await expect(page.locator('.cn-foot')).toContainText('有 2 条连接日志未能解析。')
     mode = 'stopped'
     await page.reload()
     await expect(page.getByText('dae 没有运行', { exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: '去概览启动', exact: true })).toHaveAttribute('href', '/')
     await page.unroute('**/api/v1/connections?*')
+  })
+
+  await test.step('连接页刷新不推动已读行，批量断开头看起、单条留在原处且失败也重读', async () => {
+    const reference = Date.now()
+    const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
+    type Row = { id: string; state: 'active'; at: string; network: 'tcp'; client: string; host: string; port: number; address: string; group: string; node: string; upload: number; download: number; uploadRate: number; downloadRate: number }
+    const make = (index: number): Row => ({
+      id: `c_f_b${index}`, state: 'active', at: at(index + 1), network: 'tcp', client: '192.168.31.10',
+      host: `row-${index}.example.com`, port: 443, address: `203.0.113.${index + 1}:443`, group: index % 2 ? '代理' : '自动',
+      node: '日本 03 IEPL', upload: 1000 + index, download: 2000 + index, uploadRate: 100, downloadRate: 200 + index,
+    })
+    let entries: Row[] = Array.from({ length: 40 }, (_, index) => make(index))
+    let failBatch = false
+    let removeSingle = false
+    let batchRemoves = false
+    const requests: string[] = []
+    await page.route('**/api/v1/connections?*', (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      requests.push(`${request.method()} ${url.pathname}${url.search}`)
+      if (request.method() === 'DELETE') {
+        if (failBatch) {
+          entries = entries.slice(1)
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'partial_failed', message: '部分断开失败' } }) })
+        }
+        if (batchRemoves) entries = []
+        return route.fulfill({ status: 204 })
+      }
+      const limit = Number(url.searchParams.get('limit') || 0)
+      const id = url.searchParams.get('id')
+      const selected = id ? entries.find((row) => row.id === id) : undefined
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          serviceRunning: true, source: 'api', nativeApi: { supported: true, enabled: true, reachable: true },
+          logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true, rate: { download: 5000000, upload: 1500000 },
+          summary: { windowEvents: entries.length, windowClients: 1, windowTargets: entries.length, activeConnections: entries.length },
+          facets: { clients: [], targets: [] }, groups: ['代理', '自动'], entries: entries.slice(0, limit), matched: entries.length,
+          ...(selected ? { selected } : {}),
+        }),
+      })
+    })
+    await page.route('**/api/v1/connections/c_f_*', (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      requests.push(`${request.method()} ${url.pathname}`)
+      const id = url.pathname.split('/').pop()
+      if (removeSingle) entries = entries.filter((row) => row.id !== id)
+      return route.fulfill({ status: 204 })
+    })
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await page.goto('/connections')
+    await expect(page.locator('.cn-row')).toHaveCount(40)
+    const list = page.locator('.cn-list')
+    await list.evaluate((el) => { el.scrollTop = 300 })
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(300)
+    await page.waitForTimeout(100)
+    const yBefore = (await page.locator('.cn-row[data-id="c_f_b15"]').boundingBox())!.y
+    const scrollBefore = await list.evaluate((el) => el.scrollTop)
+    entries = [{ ...make(99), id: 'c_f_new', host: 'new-top.example.com', at: at(0) }, ...entries]
+    await expect(page.locator('.cn-list > .ui-banner')).toBeVisible({ timeout: 6000 })
+    const yAfter = (await page.locator('.cn-row[data-id="c_f_b15"]').boundingBox())!.y
+    expect(Math.abs(yAfter - yBefore)).toBeLessThanOrEqual(0.5)
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(scrollBefore)
+    await expect(page.locator('.cn-row[data-id="c_f_new"]')).toHaveCount(0)
+    await page.locator('.cn-list > .ui-banner').click()
+    await expect(page.locator('.cn-row[data-id="c_f_new"]')).toBeVisible()
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0)
+
+    const batch = page.locator('.ui-ph').getByRole('button', { name: '全部断开', exact: true })
+    await list.evaluate((el) => { el.scrollTop = 300 })
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(300)
+    await batch.click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '断开', exact: true }).click()
+    await expect(page.locator('.ui-ph').getByRole('button', { name: '已断开', exact: true })).toBeVisible()
+    await expect(page.locator('.cn-row')).toHaveCount(41)
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0)
+    const deleteIndex = requests.findLastIndex((item) => item.startsWith('DELETE '))
+    expect(deleteIndex).toBeGreaterThanOrEqual(0)
+    expect(requests[deleteIndex + 1]).toMatch(/^GET \/api\/v1\/connections\?/)
+    await expect(batch).toBeEnabled({ timeout: 3000 })
+
+    await list.evaluate((el) => { el.scrollTop = 300 })
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(300)
+    await page.locator('.cn-row[data-id="c_f_b10"]').click()
+    await expect(page.locator('.cn-pane')).toBeVisible()
+    const singleScroll = await list.evaluate((el) => el.scrollTop)
+    removeSingle = true
+    await page.locator('.cn-detail').getByRole('button', { name: '断开连接', exact: true }).click()
+    await expect(page.locator('.cn-detail')).toContainText('已结束')
+    await expect(page.locator('.cn-row[data-id="c_f_b10"]')).toHaveCount(1)
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(singleScroll)
+    await page.locator('.cn-detail').getByRole('button', { name: '关闭详情', exact: true }).click()
+    await expect(page.locator('.cn-row[data-id="c_f_b10"]')).toBeFocused()
+
+    failBatch = true
+    await list.evaluate((el) => { el.scrollTop = 300 })
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(300)
+    await batch.click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '断开', exact: true }).click()
+    await expect(page.locator('.cn > .ui-notice')).toContainText('部分断开失败')
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0)
+    const failedDelete = requests.findLastIndex((item) => item.startsWith('DELETE '))
+    expect(requests[failedDelete + 1]).toMatch(/^GET \/api\/v1\/connections\?/)
+    await expect(page.locator('.cn-row')).toHaveCount(entries.length)
+    await page.unroute('**/api/v1/connections?*')
+    await page.unroute('**/api/v1/connections/c_f_*')
   })
 
   await test.step('连接页手机端用底部面板显示详情', async () => {
@@ -1497,6 +1638,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(box).not.toBeNull()
     expect(box!.y + box!.height).toBeGreaterThan(843)
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await sheet.getByRole('button', { name: '只看这个客户端', exact: true }).click()
+    await expect(page.locator('dialog.ui-sheet[open]')).toHaveCount(0)
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
+    await page.locator('.cn-row').click()
+    await expect(page.locator('dialog.ui-sheet[open]')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.locator('dialog.ui-sheet[open]')).toHaveCount(0)
     await page.setViewportSize({ width: 1600, height: 900 })

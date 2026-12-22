@@ -1,0 +1,1 @@
+import{Ar as e,Lr as t,Zr as n}from"./index-YDnLTFal.js";import{t as r}from"./AuthForm-C8i66nW-.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(n(),e(r,{mode:`setup`}))}});export{i as default};
