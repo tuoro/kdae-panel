@@ -374,7 +374,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const dnsSelectMenu = page.locator('.n-base-select-menu:visible')
     await expect(dnsSelectMenu).toBeVisible()
     await expect.poll(() => dnsSelectMenu.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .toBe('rgb(23, 26, 29)')
+      .toBe('rgb(23, 26, 34)')
     await clickVisibleOption(page, '跟随请求（默认）')
     const simpleUpstream = dnsModal.getByTestId('dns-upstreams-editor').getByLabel('上游地址').first().locator('input')
     await simpleUpstream.fill('udp://1.1.1.1:53')

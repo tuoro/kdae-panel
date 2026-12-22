@@ -27,6 +27,7 @@ import PanelUpdateAction from './PanelUpdateAction.vue'
 
 type NavItem = { to: string; label: string; icon: Component }
 type NavGroup = { label: string; items: NavItem[] }
+type SectionGroup = NavGroup & { icon: Component }
 type PopoverKind = 'update' | 'account'
 
 const route = useRoute()
@@ -38,9 +39,10 @@ const mainItems: NavItem[] = [
   { to: '/', label: '概览', icon: LayoutGrid },
   { to: '/connections', label: '连接', icon: ArrowRightLeft },
 ]
-const sectionGroups: NavGroup[] = [
+const sectionGroups: SectionGroup[] = [
   {
     label: '配置',
+    icon: SlidersHorizontal,
     items: [
       { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
       { to: '/config', label: '配置文件', icon: FileText },
@@ -50,6 +52,7 @@ const sectionGroups: NavGroup[] = [
   },
   {
     label: '观察',
+    icon: ScrollText,
     items: [
       { to: '/logs', label: '日志', icon: ScrollText },
       { to: '/diagnostics', label: '诊断', icon: Stethoscope },
@@ -57,6 +60,7 @@ const sectionGroups: NavGroup[] = [
   },
   {
     label: '系统',
+    icon: Settings,
     items: [
       { to: '/versions', label: 'dae 版本', icon: Cpu },
       { to: '/geo', label: 'Geo 数据', icon: Globe },
@@ -67,7 +71,7 @@ const sectionGroups: NavGroup[] = [
 const navGroups: NavGroup[] = [{ label: '', items: mainItems }, ...sectionGroups]
 const mobileNav: Array<{ to: string; label: string; icon: Component; section: string }> = [
   ...mainItems.map((item) => ({ ...item, section: '' })),
-  ...sectionGroups.map((group) => ({ to: group.items[0].to, label: group.label, icon: group.items[0].icon, section: group.label })),
+  ...sectionGroups.map((group) => ({ to: group.items[0].to, label: group.label, icon: group.icon, section: group.label })),
 ]
 
 const allItems = navGroups.flatMap((group) => group.items)
@@ -142,10 +146,12 @@ async function logout(): Promise<void> {
   }
 }
 
-function handleExpired(): void {
+async function handleExpired(): Promise<void> {
   if (!auth.authenticated) return
   auth.clearSession()
-  void router.replace({ name: 'login' })
+  await router.replace({ name: 'login' })
+  await nextTick()
+  message.destroyAll()
   message.warning('登录会话已过期，请重新登录')
 }
 
