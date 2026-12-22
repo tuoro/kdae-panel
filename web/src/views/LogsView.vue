@@ -82,12 +82,12 @@ function showWaiting(): void {
 }
 
 async function loadOutputLevel(): Promise<void> {
-  outputLevelLoaded.value = false
   try {
     outputLevel.value = await loadDaeLogLevel()
     outputLevelLoaded.value = true
   } catch (error) {
     outputLevel.value = null
+    outputLevelLoaded.value = false
     message.error(error instanceof Error ? error.message : '读取 dae 输出级别失败')
   }
 }
