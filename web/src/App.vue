@@ -4,7 +4,6 @@ import {
   NDialogProvider,
   NGlobalStyle,
   NMessageProvider,
-  NNotificationProvider,
   darkTheme,
   zhCN,
   dateZhCN,
@@ -12,9 +11,8 @@ import {
 } from 'naive-ui'
 import { RouterView } from 'vue-router'
 
-// 主题色从 style.css 的 :root 令牌读取，两边永远是同一份定义。
-// 不写死字面值：否则品牌青与组件库主色（naive-ui 默认薄荷绿）会各说各话，
-// 页面上同时出现两种强调色。
+// 主题色从 styles/tokens.css 与 style.css 的别名读取，两边永远是同一份定义。
+// 不写死字面值：否则品牌色与组件库主色会各说各话，页面上同时出现两种强调色。
 const rootTokens = getComputedStyle(document.documentElement)
 const token = (name: string) => rootTokens.getPropertyValue(name).trim()
 
@@ -31,18 +29,8 @@ const themeOverrides: GlobalThemeOverrides = {
     popoverColor: token('--bg-raised'),
     fontFamily: token('--font-sans'),
     fontFamilyMono: token('--font-mono'),
-    // 自绘元素（outline 卡片、brand-mark）用的是 6-8px 圆角，
-    // 组件库默认 3px 与之并存会显得两套体系，统一到 6px
-    borderRadius: '6px',
-  },
-  Menu: {
-    itemColorActive: 'rgba(148, 163, 184, 0.14)',
-    itemColorActiveHover: 'rgba(148, 163, 184, 0.18)',
-    itemColorActiveCollapsed: 'rgba(148, 163, 184, 0.14)',
-    itemTextColorActive: token('--text-bright'),
-    itemTextColorActiveHover: token('--text-bright'),
-    itemIconColorActive: token('--text-bright'),
-    itemIconColorActiveHover: token('--text-bright'),
+    // 圆角来自新令牌（--r-2 = 8px），避免组件库默认小圆角与自绘元素并存。
+    borderRadius: token('--r-2'),
   },
 }
 </script>
@@ -52,9 +40,7 @@ const themeOverrides: GlobalThemeOverrides = {
     <NGlobalStyle />
     <NMessageProvider>
       <NDialogProvider>
-        <NNotificationProvider>
-          <RouterView />
-        </NNotificationProvider>
+        <RouterView />
       </NDialogProvider>
     </NMessageProvider>
   </NConfigProvider>

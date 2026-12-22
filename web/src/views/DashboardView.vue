@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NIcon, NSkeleton, NTag, NText, useDialog, useMessage } from 'naive-ui'
-import { PauseOutline, PlayOutline, RefreshOutline, ReloadOutline, StopOutline } from '@vicons/ionicons5'
+import { NAlert, NButton, NSkeleton, NTag, NText, useDialog, useMessage } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 import { APIError, getJSON, POLL_TIMEOUT_MS, postJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type {
@@ -39,7 +38,6 @@ const message = useMessage()
 const dialog = useDialog()
 
 const loading = ref(true)
-const refreshing = ref(false)
 const actionLoading = ref('')
 const levelSwitching = ref(false)
 
@@ -306,7 +304,7 @@ async function refreshTraffic(signal?: AbortSignal) {
   }
 }
 
-// 这三项都不随流量变化，只在进页面和手动刷新时取一次：诊断会真的去跑一遍
+// 这三项都不随流量变化，只在进入页面或服务动作后取一次：诊断会真的去跑一遍
 // 系统检查，面板更新检查会走网络，都不适合跟着 15 秒轮询。
 async function refreshAttention() {
   const [geoResult, diagResult, updateResult] = await Promise.allSettled([
@@ -352,12 +350,10 @@ function cancelPoll() {
 
 async function refreshAll(silent = false) {
   cancelPoll()
-  if (silent) refreshing.value = true
-  else loading.value = true
+  if (!silent) loading.value = true
   await Promise.all([refreshCore(silent), refreshTraffic()])
   await refreshAttention()
   loading.value = false
-  refreshing.value = false
   void probeLatency()
 }
 
@@ -366,14 +362,12 @@ async function poll() {
   pollInFlight = true
   const controller = new AbortController()
   pollController = controller
-  refreshing.value = true
   try {
     await Promise.all([refreshCore(true, controller.signal), refreshTraffic(controller.signal)])
   } finally {
     if (pollController === controller) {
       pollController = undefined
       pollInFlight = false
-      refreshing.value = false
     }
   }
   // 命中节点变了就重新探：缓存按 host:port 做键，新节点自然没有条目。
@@ -489,33 +483,28 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
       <div class="dash-service-actions">
         <!-- 启动与无损重载是同一个位置的互斥两态：没跑就启动，跑着就重载。
              重启/暂停/停止则常驻，不可用时禁用。 -->
-        <NButton v-if="!running" type="primary" size="small" :loading="actionLoading === 'start'"
-                 :disabled="actionLoading !== ''" @click="runAction('start')">
-          <template #icon><NIcon><PlayOutline /></NIcon></template>启动 dae
-        </NButton>
-        <NButton v-else type="primary" size="small" :loading="actionLoading === 'reload'"
-                 :disabled="actionLoading !== ''" @click="runAction('reload')">
-          <template #icon><NIcon><ReloadOutline /></NIcon></template>无损重载
-        </NButton>
-        <!-- 服务控制是这一页的核心动作，不该被折进溢出菜单：每次重启或暂停
-             都多一次点击，而它们本来就是用户到这一页来做的事。破坏性的
-             "停止"用危险色区分，不靠藏起来防误触——确认对话框才是防线。 -->
-        <NButton size="small" secondary :disabled="actionLoading !== '' || !running"
-                 :loading="actionLoading === 'restart'" @click="onMoreAction('restart')">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>重启
-        </NButton>
-        <NButton size="small" secondary :disabled="actionLoading !== '' || !running || suspended"
-                 :loading="actionLoading === 'suspend'" @click="onMoreAction('suspend')">
-          <template #icon><NIcon><PauseOutline /></NIcon></template>暂停
-        </NButton>
-        <NButton size="small" quaternary type="error" :disabled="actionLoading !== '' || !running"
-                 :loading="actionLoading === 'stop'" @click="onMoreAction('stop')">
-          <template #icon><NIcon><StopOutline /></NIcon></template>停止
-        </NButton>
-        <NButton quaternary circle size="small" :loading="refreshing" title="刷新" aria-label="刷新"
-                 @click="refreshAll(true)">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>
-        </NButton>
+        <button
+          v-if="!running" class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
+          :disabled="actionLoading !== ''" :aria-busy="actionLoading === 'start' || undefined" @click="runAction('start')"
+        >{{ actionLoading === 'start' ? '启动中' : '启动 dae' }}</button>
+        <button
+          v-else class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
+          :disabled="actionLoading !== ''" :aria-busy="actionLoading === 'reload' || undefined" @click="runAction('reload')"
+        >{{ actionLoading === 'reload' ? '重载中' : '无损重载' }}</button>
+        <!-- 重启/暂停/停止常驻，不可用时禁用；破坏性的“停止”用危险色区分，
+             防误触靠确认对话框而不是藏起来。 -->
+        <button
+          class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
+          :disabled="actionLoading !== '' || !running" :aria-busy="actionLoading === 'restart' || undefined" @click="onMoreAction('restart')"
+        >{{ actionLoading === 'restart' ? '重启中' : '重启' }}</button>
+        <button
+          class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button"
+          :disabled="actionLoading !== '' || !running || suspended" :aria-busy="actionLoading === 'suspend' || undefined" @click="onMoreAction('suspend')"
+        >{{ actionLoading === 'suspend' ? '暂停中' : '暂停' }}</button>
+        <button
+          class="ui-btn ui-btn--danger ui-btn--sm ui-btn--inline" type="button"
+          :disabled="actionLoading !== '' || !running" :aria-busy="actionLoading === 'stop' || undefined" @click="onMoreAction('stop')"
+        >{{ actionLoading === 'stop' ? '停止中' : '停止' }}</button>
       </div>
     </section>
 

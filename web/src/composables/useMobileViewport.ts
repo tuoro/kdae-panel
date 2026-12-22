@@ -1,6 +1,6 @@
 import { onBeforeUnmount, onMounted, readonly, ref, type Ref } from 'vue'
 
-const mobileMedia = '(max-width: 767px)'
+const mobileMedia = '(max-width: 860px)'
 
 /** 与 style.css 使用同一个断点，只挂载当前设备真正需要的视图。 */
 export function useMobileViewport(): Readonly<Ref<boolean>> {

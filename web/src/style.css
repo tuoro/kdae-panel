@@ -1,66 +1,37 @@
-/* ============================================================
-   设计令牌：颜色与字体只在这里定义一次。
-   App.vue 的 themeOverrides 会读取同一份令牌交给 naive-ui，
-   因此改这里就是改全站——不要在下方规则或组件里再写字面色值。
-   ============================================================ */
+/* 旧页面过渡期别名：值全部来自 styles/tokens.css；重名的 --accent、--accent-soft 直接使用新令牌。 */
 :root {
-  /* 表面：页面底、抬升面（卡片/介绍面）、下沉面（日志流） */
-  --bg-page: #101214;
-  --bg-raised: #171a1d;
-  --bg-deep: #0d0f11;
-  --bg-header: rgba(20, 22, 24, 0.9);
-
-  /* 文字：亮（正文强调）、弱（次要说明）、微（行号等装饰） */
-  --text-bright: #cbd5df;
-  --text-muted: #8d98a6;
-  --text-faint: #5d6a7d;
-
-  /* 品牌青（Tailwind cyan-300 系）。曾试过调深到 cyan-400，实际观感反而不如
-     浅青通透，故定在 300。hover/pressed 供 themeOverrides 使用 */
-  --accent: #67e8f9;
-  --accent-hover: #a5f3fc;
-  --accent-pressed: #22d3ee;
-  --accent-contrast: #062027;
-  --accent-soft: rgba(103, 232, 249, 0.22);
-  --accent-wash: rgba(103, 232, 249, 0.04);
-
-  /* 语义色：与 naive-ui 的 success/warning 呼应，用于自绘元素 */
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --danger: #f87171;
-
-  /* 分隔线：两档足够，更多档位肉眼无法区分 */
-  --border: rgba(148, 163, 184, 0.12);
-  --border-soft: rgba(148, 163, 184, 0.09);
-  --border-strong: rgba(148, 163, 184, 0.5);
-
-  /* 字号只有这五档。此前正文区间挤了 10/11/12/13/14/15 六档，相邻差 1px
-     肉眼分不出层级，只会觉得密——层级要靠拉开对比，不是靠多分几档。
-     用语义名而不是字面数字：review 时能看出"这里是正文所以 13"，
-     而不是猜 12 和 13 的区别是有意还是手滑。 */
-  --text-display: 40px;
-  --text-title: 20px;
-  --text-heading: 15px;
-  --text-body: 13px;
-  --text-meta: 11px;
-
-  /* 间距只用这六档。现有的 7/9/11/13 等奇数值是逐个手调出来的，归到最近档。 */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-
-  /* 圆角统一 6px；只有 brand-mark 那类大色块用 8px。 */
-  --radius: 6px;
-  --radius-lg: 8px;
-
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  --page-padding: 28px;
-
-  font-family: var(--font-sans);
+  --bg-page: var(--l-canvas);
+  --bg-raised: var(--l-surface);
+  --bg-deep: var(--l-sunk);
+  --text-bright: var(--l-ink);
+  --text-muted: var(--l-ink-2);
+  --text-faint: var(--l-ink-3);
+  --accent-hover: var(--accent-deep);
+  --accent-pressed: var(--accent-deep);
+  --accent-contrast: var(--accent-ink);
+  --accent-wash: color-mix(in srgb, var(--accent) 10%, transparent);
+  --ok: var(--ok-l);
+  --warn: var(--warn-l);
+  --danger: var(--err-l);
+  --border: var(--l-hair);
+  --border-soft: var(--l-hair);
+  --border-strong: var(--l-line-strong);
+  --text-display: var(--t-7);
+  --text-title: var(--t-5);
+  --text-heading: var(--t-4);
+  --text-body: var(--t-3);
+  --text-meta: var(--t-1);
+  --space-1: var(--s-1);
+  --space-2: var(--s-2);
+  --space-3: var(--s-3);
+  --space-4: var(--s-4);
+  --space-5: var(--s-5);
+  --space-6: var(--s-6);
+  --radius: var(--r-2);
+  --font-sans: var(--f-body);
+  --font-mono: var(--f-mono);
+  font-family: var(--f-body);
+  font-kerning: none;
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -98,243 +69,6 @@ button,
 input,
 textarea {
   font: inherit;
-}
-
-.app-shell {
-  height: 100vh;
-  height: 100dvh;
-  min-height: 0;
-  overflow: hidden;
-  background: transparent;
-}
-
-.app-sidebar,
-.app-main {
-  height: 100%;
-  min-height: 0;
-}
-
-/* 路由切换时旧菜单项应立即取消底色，避免组件库的淡出动画留下灰色残影。 */
-.app-sidebar .n-menu-item-content::before,
-.mobile-nav-drawer .n-menu-item-content::before {
-  transition: none;
-}
-
-.app-main {
-  min-width: 0;
-}
-
-.brand {
-  height: 82px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 18px;
-}
-
-.brand.compact {
-  justify-content: center;
-  padding: 0;
-}
-
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-lg);
-  color: var(--accent-contrast);
-  font-size: var(--text-title);
-  font-weight: 900;
-  background: var(--accent);
-}
-
-.brand-mark.large {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-lg);
-  font-size: 24px;
-}
-
-.brand-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.brand-copy strong {
-  font-size: var(--text-heading);
-  letter-spacing: 0.01em;
-}
-
-.brand-copy span,
-.account-copy span {
-  color: var(--text-muted);
-  font-size: var(--text-meta);
-}
-
-.app-header {
-  height: 82px;
-  padding: 0 28px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: var(--bg-header);
-  backdrop-filter: blur(18px);
-}
-
-.app-header.section-header {
-  height: 98px;
-  padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: 50px 48px;
-  align-items: center;
-}
-
-.section-header-scope {
-  min-width: 0;
-  padding: 0 28px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--text-bright);
-}
-
-.section-header-scope strong {
-  overflow: hidden;
-  font-size: var(--text-heading);
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.section-header > .account {
-  height: 50px;
-  margin-right: 28px;
-}
-
-.section-tabs {
-  min-width: 0;
-  height: 48px;
-  padding: 0 20px;
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  border-top: 1px solid var(--border-soft);
-  scrollbar-width: none;
-}
-
-.section-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.section-tab {
-  padding: var(--space-2) var(--space-3);
-  flex: 0 0 auto;
-  color: var(--text-muted);
-  font-size: var(--text-body);
-  font-weight: 550;
-  line-height: 1;
-  text-decoration: none;
-  border-radius: var(--radius);
-}
-
-/* 所有自绘控件的悬停反馈都要问一句设备有没有指针。触摸屏点一下会套用 :hover
-   并一直保留到你点别处，于是"悬停高亮"在手机上变成"点完卡住的灰块"——它既
-   不表示选中，也不会自己消失，只会让人以为界面坏了。
-   :focus-visible 不受影响，键盘焦点在任何设备上都该看得见。 */
-@media (hover: hover) {
-  .section-tab:hover {
-    color: var(--text-bright);
-    background: var(--border-soft);
-  }
-}
-
-.section-tab.active {
-  color: var(--text-bright);
-  background: rgba(148, 163, 184, 0.14);
-}
-
-.section-tab:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.app-header-leading,
-.app-title {
-  min-width: 0;
-}
-
-.app-header-leading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.app-header h1 {
-  margin: 2px 0 0;
-  font-size: var(--text-title);
-}
-
-/* 每页标题上方的这行小字是装饰，不该每页消耗一次品牌色——侧栏已经写了
-   产品名。登录与初始化是品牌时刻，页面上几乎没有别的元素，那里保留青色。 */
-.eyebrow {
-  margin: 0;
-  color: var(--text-faint) !important;
-  font-size: var(--text-meta);
-  font-weight: 800;
-  letter-spacing: 0.18em;
-}
-
-.auth-intro .eyebrow {
-  color: var(--accent) !important;
-}
-
-.account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.account-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 76px;
-}
-
-.account-copy strong {
-  font-size: var(--text-body);
-}
-
-.app-content {
-  height: calc(100vh - 82px);
-  height: calc(100dvh - 82px);
-  min-height: 0;
-  background: var(--bg-page);
-}
-
-.app-content.section-content {
-  height: calc(100vh - 98px);
-  height: calc(100dvh - 98px);
-}
-
-.mobile-nav-drawer .n-drawer-content__footer {
-  padding: 12px 14px;
-}
-
-.mobile-drawer-account {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.mobile-drawer-brand {
-  border-bottom: 1px solid var(--border);
 }
 
 .mobile-record-list {
@@ -435,58 +169,6 @@ textarea {
 
 .mobile-save-bar {
   display: none;
-}
-
-.auth-page {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
-}
-
-.auth-intro {
-  padding: clamp(48px, 9vw, 132px);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  background: var(--bg-raised);
-}
-
-/* 登录与初始化是品牌时刻，标题尺度不属于后台那套阶梯，刻意留字面值 */
-.auth-intro h1 {
-  max-width: 680px;
-  margin: 22px 0 18px;
-  font-size: 56px;
-  line-height: 1.05;
-  letter-spacing: 0;
-}
-
-.auth-intro > p:not(.eyebrow) {
-  max-width: 620px;
-  color: var(--text-muted);
-  font-size: var(--text-heading);
-  line-height: 1.8;
-}
-
-.auth-card {
-  padding: clamp(32px, 7vw, 92px);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  border-left: 1px solid var(--border);
-  background: var(--bg-page);
-}
-
-.auth-form-heading {
-  margin-bottom: 28px;
-}
-
-.auth-form-heading h2 {
-  margin: 0 0 6px;
-  font-size: var(--text-title);
-}
-
-.setup-warning {
-  margin-bottom: 22px;
 }
 
 .page-stack {
@@ -3265,28 +2947,7 @@ pre,
   white-space: pre-wrap;
 }
 
-.update-banner {
-  width: min(1440px, 100%);
-  margin: 0 auto 16px;
-}
-
-.update-banner a {
-  color: var(--accent);
-}
-
-.update-banner-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-@media (max-width: 767px) {
-  .update-banner-body {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-  }
+@media (max-width: 860px) {
 
   .settings-update-actions {
     align-items: stretch;
@@ -3347,79 +3008,11 @@ pre,
   }
 }
 
-@media (max-width: 767px) {
-  :root {
-    --page-padding: 12px;
-  }
-
+@media (max-width: 860px) {
   html,
   body,
   #app {
     overflow-x: clip;
-  }
-
-  .app-shell {
-    height: 100dvh;
-  }
-
-  .app-header {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    height: 58px;
-    padding: 0 10px;
-  }
-
-  .app-header.section-header {
-    height: 98px;
-    padding: 0;
-  }
-
-  .section-header-scope {
-    padding: 0 10px;
-    gap: 7px;
-  }
-
-  .section-header > .account {
-    margin-right: 10px;
-  }
-
-  .section-tabs {
-    padding: 0 8px;
-  }
-
-  .section-tab {
-    padding-inline: 12px;
-  }
-
-  .app-header .eyebrow {
-    display: none;
-  }
-
-  .app-header h1 {
-    max-width: calc(100vw - 150px);
-    margin: 0;
-    overflow: hidden;
-    font-size: var(--text-heading);
-    line-height: 1.25;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mobile-nav-trigger {
-    flex: 0 0 auto;
-  }
-
-  .app-header .account {
-    gap: 4px;
-  }
-
-  .app-content {
-    height: calc(100dvh - 58px);
-  }
-
-  .app-content.section-content {
-    height: calc(100dvh - 98px);
   }
 
   .page-stack {
@@ -3570,7 +3163,7 @@ pre,
   }
 
   .orchestrate-add .n-input-group > * {
-    border-radius: 6px !important;
+    border-radius: var(--radius) !important;
   }
 
   .orchestrate-add-hint {
@@ -3795,17 +3388,17 @@ pre,
 
   .mobile-save-bar {
     position: fixed;
-    z-index: 15;
-    bottom: 0;
+    z-index: 35;
+    bottom: var(--mobile-nav-height);
     left: 0;
     right: 0;
     margin: 0;
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 10px 12px;
     display: grid;
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
     gap: 8px;
     border-top: 1px solid var(--border);
-    background: rgba(16, 18, 20, 0.96);
+    background: color-mix(in srgb, var(--l-surface) 96%, transparent);
     backdrop-filter: blur(18px);
   }
 
@@ -3903,33 +3496,6 @@ pre,
   .backup-diff-modal > .n-card-content {
     max-height: calc(100dvh - 170px);
     overflow-y: auto;
-  }
-
-  .auth-page {
-    grid-template-columns: 1fr;
-  }
-
-  .auth-intro {
-    min-height: 34vh;
-    padding: 42px 28px;
-  }
-
-  .auth-intro h1 {
-    font-size: 40px;
-  }
-
-  .auth-card {
-    padding: 38px 28px 56px;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
-
-  .account-copy {
-    display: none;
-  }
-
-  .mobile-drawer-account .account-copy {
-    display: flex;
   }
 
   .page-toolbar,
@@ -4246,6 +3812,7 @@ pre,
   min-height: 46px;
   padding: 8px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
@@ -4279,7 +3846,13 @@ pre,
 
 .dash-service-actions {
   flex: 0 0 auto;
-  gap: 8px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  gap: var(--s-2);
+}
+
+.dash-service-actions .ui-btn {
+  min-width: 0;
 }
 
 .dash-dot {
@@ -4736,3 +4309,4 @@ pre,
     display: none;
   }
 }
+

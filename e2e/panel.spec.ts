@@ -18,14 +18,10 @@ const UPDATE_SCREENSHOTS = process.env.UPDATE_README_SCREENSHOTS === 'true'
 async function capture(page: import('@playwright/test').Page, name: string, width: number, height: number) {
   if (!UPDATE_SCREENSHOTS) return
   await page.setViewportSize({ width, height })
-  await page.evaluate(() => window.scrollTo(0, 0))
-  const content = page.locator('.app-content > .n-layout-scroll-container')
-  if (await content.count()) {
-    await content.evaluate((element) => {
-      element.scrollTop = 0
-      element.scrollLeft = 0
-    })
-  }
+  await page.evaluate(() => {
+    window.scrollTo(0, 0)
+    document.scrollingElement?.scrollTo(0, 0)
+  })
   await expect(page.locator('.n-message:visible')).toHaveCount(0, { timeout: 6_000 })
   await page.screenshot({
     path: join(here, '..', 'docs', 'screenshots', name),
@@ -118,14 +114,22 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.goto('/setup#bootstrap=e2e-bootstrap')
     await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg')
     expect((await page.request.get('/favicon.svg')).status()).toBe(200)
-    await expect(page.getByRole('heading', { name: '创建管理员' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '创建管理员', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '完成初始化' })).toBeVisible()
     await capture(page, 'setup.png', 1600, 900)
-    await page.getByPlaceholder('至少 12 个字符').fill(PASSWORD)
-    await page.locator('.n-form-item', { hasText: '确认密码' }).locator('input').fill(PASSWORD)
+    const password = page.getByPlaceholder('至少 12 个字符')
+    await password.focus()
+    await page.getByRole('button', { name: '显示密码', exact: true }).click()
+    await expect(password).toBeFocused()
+    await expect(page.locator('.ui-field-error')).toHaveCount(0)
+    await page.getByRole('button', { name: '隐藏密码', exact: true }).click()
+    await expect(password).toBeFocused()
+    await expect(page.locator('.ui-field-error')).toHaveCount(0)
+    await password.fill(PASSWORD)
+    await page.getByLabel('确认密码', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: '完成初始化' }).click()
-    // 初始化成功即已登录，落在运行概览
-    await expect(page.getByRole('heading', { name: '运行概览' })).toBeVisible()
+    // 初始化成功即已登录，落在概览
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
   })
 
   await test.step('概览呈现 systemd 桩给出的健康状态', async () => {
@@ -148,23 +152,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByText('还没有分组')).toBeVisible()
   })
 
-  await test.step('Geo 数据可从资源管理进入并持久化自定义来源', async () => {
-    const dashboardLink = page.locator('.app-sidebar a[href="/"]')
-    const resourceLink = page.locator('.app-sidebar a[href="/versions"]')
-    await resourceLink.click()
-    const geoLink = page.locator('.section-tabs a[href="/geo"]')
+  await test.step('Geo 数据可从侧栏进入并持久化自定义来源', async () => {
+    const mainNav = page.getByRole('navigation', { name: '主导航', exact: true })
+    const dashboardLink = mainNav.getByRole('link', { name: '概览', exact: true })
+    const geoLink = mainNav.getByRole('link', { name: 'Geo 数据', exact: true })
     await geoLink.click()
     await expect(page).toHaveURL(/\/geo$/)
     await expect(page.getByRole('heading', { name: 'Geo 数据', level: 2 })).toBeVisible()
-    await expect(page.locator('.app-sidebar .n-menu-item-content', { hasText: '资源管理' })).toHaveClass(/n-menu-item-content--selected/)
+    await expect(geoLink).toHaveAttribute('aria-current', 'page')
     await expect(dashboardLink).not.toHaveAttribute('aria-current', 'page')
-    await expect(dashboardLink).not.toHaveClass(/router-link-active/)
-    expect(await dashboardLink.evaluate((link) => !link.closest('.n-menu-item-content')?.matches(':focus-within'))).toBe(true)
-    expect(await geoLink.evaluate((link) => document.activeElement === link)).toBe(true)
-    expect(await dashboardLink.evaluate((link) => {
-      const item = link.closest('.n-menu-item-content')
-      return item ? getComputedStyle(item, '::before').transitionDuration : null
-    })).toBe('0s')
+    await expect(geoLink).toBeFocused()
     await expect(page.getByText('geoip.dat', { exact: true })).toBeVisible()
     await expect(page.getByText('geosite.dat', { exact: true })).toBeVisible()
 
@@ -385,7 +382,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const dnsSelectMenu = page.locator('.n-base-select-menu:visible')
     await expect(dnsSelectMenu).toBeVisible()
     await expect.poll(() => dnsSelectMenu.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .toBe('rgb(23, 26, 29)')
+      .toBe('rgb(23, 26, 34)')
     await clickVisibleOption(page, '跟随请求（默认）')
     const simpleUpstream = dnsModal.getByTestId('dns-upstreams-editor').getByLabel('上游地址').first().locator('input')
     await simpleUpstream.fill('udp://1.1.1.1:53')
@@ -609,7 +606,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       await page.route(capabilityPattern, maskCapabilityPath)
     }
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '运行概览' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
     await expect(page.locator('.dash-service')).toContainText('dae 运行中')
     await expect(page.locator('.dash-service')).toContainText('v1.0.6')
     await expect(page.locator('.dash-card .n-skeleton')).toHaveCount(0)
@@ -625,6 +622,26 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.service-suspended-alert')).toHaveCount(0)
     await expect(page.locator('.dash-service')).toContainText('dae 运行中')
     await capture(page, 'dashboard.png', 1600, 900)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const actionButtons = page.locator('.dash-service-actions .ui-btn')
+    await expect(actionButtons).toHaveCount(4)
+    await expect(page.locator('.dash-service-actions .n-button')).toHaveCount(0)
+    await expect(actionButtons.locator('svg')).toHaveCount(0)
+    for (const button of await actionButtons.all()) {
+      await expect(button).toHaveClass(/ui-btn--sm/)
+      await expect(button).toHaveClass(/ui-btn--inline/)
+    }
+    await expect(actionButtons.filter({ hasText: '无损重载' })).toHaveClass(/ui-btn--secondary/)
+    await expect(actionButtons.filter({ hasText: '停止' })).toHaveClass(/ui-btn--danger/)
+    const actionBoxes = await actionButtons.evaluateAll((buttons) => buttons.map((button) => {
+      const rect = button.getBoundingClientRect()
+      return { top: rect.top, height: rect.height }
+    }))
+    expect(new Set(actionBoxes.map((box) => Math.round(box.top))).size).toBe(1)
+    expect(actionBoxes.every((box) => Math.abs(box.height - 30) <= 0.5)).toBe(true)
+    const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(horizontalOverflow).toBeLessThanOrEqual(1)
+    await page.setViewportSize({ width: 1600, height: 900 })
     if (UPDATE_SCREENSHOTS) {
       await page.unroute(capabilityPattern, maskCapabilityPath)
     }
@@ -855,7 +872,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await capture(page, 'settings.png', 1600, 1250)
 
     await page.setViewportSize({ width: 390, height: 844 })
-    await expect.poll(() => page.locator('.app-content').evaluate((content) =>
+    await expect.poll(() => page.locator('#main-content').evaluate((content) =>
       content.getBoundingClientRect().left)).toBeLessThanOrEqual(64)
     const buttonBoxes = await page.locator('.settings-update-buttons .n-button').evaluateAll((buttons) =>
       buttons.map((button) => button.getBoundingClientRect().toJSON()))
@@ -1231,7 +1248,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       }),
     }))
     await page.goto('/connections')
-    await expect(page.getByRole('heading', { name: '连接活动', level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '连接活动', level: 2, exact: true })).toBeVisible()
     // 头条是日志流水而不是 socket 点采样：后者在 dae 的架构下几乎总是 0
     await expect(page.locator('.connection-pulse-primary')).toContainText('205')
     await expect(page.locator('.connection-pulse-primary')).toContainText('最近 15 分钟新建连接')
@@ -1260,18 +1277,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByText('存活', { exact: true })).toHaveCount(0)
 
     await page.setViewportSize({ width: 1600, height: 600 })
-    const scrollState = await page.locator('.app-content > .n-layout-scroll-container').evaluate((element) => {
-      element.scrollTop = 320
+    const scrollState = await page.evaluate(() => {
+      window.scrollTo(0, 320)
       return {
-        contentScrollTop: element.scrollTop,
-        contentOverflows: element.scrollHeight > element.clientHeight,
         pageScrollTop: window.scrollY,
+        pageOverflows: document.documentElement.scrollHeight > window.innerHeight,
       }
     })
-    expect(scrollState.contentOverflows).toBe(true)
-    expect(scrollState.contentScrollTop).toBeGreaterThan(0)
-    expect(scrollState.pageScrollTop).toBe(0)
-    await expect.poll(async () => (await page.locator('.app-sidebar').boundingBox())?.y).toBe(0)
+    expect(scrollState.pageOverflows).toBe(true)
+    expect(scrollState.pageScrollTop).toBeGreaterThan(0)
+    await expect.poll(async () => (await page.locator('.app-header').boundingBox())?.y).toBe(0)
 
     await page.setViewportSize({ width: 1600, height: 1000 })
     await capture(page, 'connections.png', 1600, 1000)
@@ -1499,28 +1514,31 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/proxy')
     await expect(page.getByRole('heading', { name: '代理配置', level: 2 })).toBeVisible()
-    await expect(page.locator('.n-layout-sider')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '打开导航' })).toBeVisible()
-    await page.getByRole('button', { name: '打开导航' }).click()
-    const drawer = page.locator('.n-drawer')
-    await expect(drawer.getByText('kdae-panel')).toBeVisible()
-    const drawerDashboard = drawer.locator('.n-menu-item-content', { hasText: '运行概览' })
-    const drawerOrchestration = drawer.locator('.n-menu-item-content', { hasText: '配置中心' })
-    await expect(drawerOrchestration).toHaveClass(/n-menu-item-content--selected/)
-    await expect.poll(() => drawerOrchestration.locator('a').evaluate((link) => document.activeElement === link)).toBe(true)
-    await expect(drawerDashboard).not.toHaveClass(/n-menu-item-content--selected/)
-    expect(await drawerDashboard.evaluate((item) => item.matches(':focus-within'))).toBe(false)
-    await drawer.getByText('资源管理', { exact: true }).click()
-    await expect(drawer).not.toBeVisible()
-    await page.locator('.section-tabs a[href="/geo"]').click()
+    await expect(page.getByRole('navigation', { name: '主导航', exact: true })).toBeHidden()
+    const mobileNav = page.getByRole('navigation', { name: '移动端导航', exact: true })
+    await expect(mobileNav).toBeVisible()
+    await expect(mobileNav.getByRole('link')).toHaveCount(5)
+    const mobileOverview = mobileNav.getByRole('link', { name: '概览', exact: true })
+    const mobileConfig = mobileNav.getByRole('link', { name: '配置', exact: true })
+    const mobileSystem = mobileNav.getByRole('link', { name: '系统', exact: true })
+    await expect(mobileConfig).toHaveAttribute('aria-current', 'page')
+    const configTabs = page.getByRole('tablist', { name: '配置子页面', exact: true })
+    await expect(configTabs).toBeVisible()
+    await expect(configTabs.getByRole('tab', { name: '代理配置', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await mobileSystem.click()
+    await expect(page).toHaveURL(/\/versions$/)
+    const systemTabs = page.getByRole('tablist', { name: '系统子页面', exact: true })
+    await expect(systemTabs).toBeVisible()
+    await systemTabs.getByRole('tab', { name: 'Geo 数据', exact: true }).click()
     await expect(page).toHaveURL(/\/geo$/)
-    await page.getByRole('button', { name: '打开导航' }).click()
-    const drawerGeo = drawer.locator('.n-menu-item-content', { hasText: '资源管理' })
-    await expect(drawerGeo).toHaveClass(/n-menu-item-content--selected/)
-    await expect.poll(() => drawerGeo.locator('a').evaluate((link) => document.activeElement === link)).toBe(true)
-    expect(await drawerDashboard.evaluate((item) => item.matches(':focus-within'))).toBe(false)
-    await drawer.getByText('配置中心', { exact: true }).click()
-    await expect(drawer).not.toBeVisible()
+    await expect(systemTabs.getByRole('tab', { name: 'Geo 数据', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(mobileSystem).toHaveAttribute('aria-current', 'page')
+    await mobileOverview.click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+    await expect(mobileOverview).toHaveAttribute('aria-current', 'page')
+    await expect(mobileConfig).not.toHaveAttribute('aria-current', 'page')
+    await mobileConfig.click()
     await expect(page).toHaveURL(/\/proxy$/)
 
     let overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
@@ -1735,7 +1753,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '运行概览' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
     const suspendedAlert = page.locator('.service-suspended-alert')
     await expect(suspendedAlert).toBeVisible()
     await expect(suspendedAlert.getByText('代理流量处理已停止，但 dae 进程仍在运行；点击“无损重载”即可恢复。')).toBeVisible()
@@ -1750,13 +1768,62 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/service')
   })
 
-  await test.step('退出后凭密码重新登录', async () => {
+  await test.step('更新弹层里的升级动作先收起弹层再打开确认框', async () => {
+    const targetPanelVersion = 'v1.0.0'
+    await page.route('**/api/v1/panel/update', (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          check: { current: 'v0.9.6', latest: targetPanelVersion, updateAvailable: true, checkedAt: '2026-07-30T00:00:00Z' },
+          status: {
+            current: 'v0.9.6',
+            binaryPath: '/usr/bin/kdae-panel',
+            platform: 'linux/amd64',
+            enabled: true,
+            updatable: true,
+            channel: 'stable',
+          },
+        }),
+      })
+    })
+    for (const viewport of [{ width: 1600, height: 1120 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      await page.goto('/')
+      const bell = page.getByRole('button', { name: '面板有新版本', exact: true })
+      await expect(bell).toBeVisible()
+      await bell.click()
+      const popover = page.locator('#update-popover')
+      await expect(popover).toBeVisible()
+      await popover.getByRole('button', { name: '立即升级', exact: true }).click()
+      await expect(popover).not.toBeVisible()
+      await expect(page.locator('[popover]:popover-open')).toHaveCount(0)
+      const dialog = page.locator('.n-dialog').filter({ hasText: '升级面板到' })
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(dialog).not.toBeVisible()
+      await expect(popover).not.toBeVisible()
+    }
+    await page.unroute('**/api/v1/panel/update')
+    await page.setViewportSize({ width: 1600, height: 1120 })
+  })
+
+  await test.step('退出后凭密码重新登录并回到站内 redirect', async () => {
+    await page.getByRole('button', { name: /^账户：/ }).click()
     await page.getByRole('button', { name: '退出登录' }).click()
-    await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '登录面板', exact: true })).toBeVisible()
+    await page.goto('/login?redirect=/connections')
     await capture(page, 'login.png', 1600, 900)
-    await page.getByPlaceholder('admin').fill('admin')
-    await page.getByPlaceholder('输入管理员密码').fill(PASSWORD)
+    await page.getByLabel('用户名', { exact: true }).fill('admin')
+    await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '运行概览' })).toBeVisible()
+    await expect(page).toHaveURL(/\/connections$/)
+    await expect(page.getByRole('heading', { name: '连接活动', level: 2, exact: true })).toBeVisible()
+  })
+
+  await test.step('会话过期返回登录页并提示', async () => {
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired')))
+    await expect(page.getByRole('heading', { name: '登录面板', exact: true })).toBeVisible()
+    await expect(page.getByText('登录会话已过期，请重新登录', { exact: true })).toBeVisible()
   })
 })

@@ -1,0 +1,129 @@
+<script setup lang="ts">
+/* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
+   只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
+import { Eye, EyeOff, TriangleAlert } from '@lucide/vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
+
+type Theme = 'dark' | 'light'
+const theme = ref<Theme>('dark')
+const themes: UiTabItem[] = [
+  { value: 'dark', label: '深色' },
+  { value: 'light', label: '浅色' },
+]
+watch(theme, (value) => { document.documentElement.dataset.theme = value }, { immediate: true })
+onBeforeUnmount(() => { document.documentElement.dataset.theme = 'dark' })
+
+const tabs: UiTabItem[] = [
+  { value: 'overview', label: '运行情况' },
+  { value: 'ranking', label: '查询排行' },
+  { value: 'rules', label: '规则命中' },
+]
+const tab = ref('overview')
+const segments: UiTabItem[] = [
+  { value: 'all', label: '全部' },
+  { value: 'error', label: '错误' },
+  { value: 'warning', label: '警告' },
+]
+const segment = ref('all')
+const text = ref('')
+const errorText = ref('admin@')
+const visible = ref(false)
+</script>
+
+<template>
+  <main class="ui-kit">
+    <header class="ui-kit__head">
+      <div>
+        <h1>UI 组件清单</h1>
+        <p>仅 DEV 可用。用来核对已搬零件的两套主题与各种状态；生产构建不包含本页。</p>
+      </div>
+      <UiTabs v-model="theme" :items="themes" label="预览主题" variant="segment" />
+    </header>
+
+    <section class="ui-kit__section">
+      <h2>按钮 / 加载</h2>
+      <div class="ui-kit__row">
+        <button class="ui-btn ui-btn--primary" type="button">主按钮</button>
+        <button class="ui-btn ui-btn--secondary" type="button">次按钮</button>
+        <button class="ui-btn ui-btn--text" type="button">文字按钮</button>
+        <button class="ui-btn ui-btn--danger" type="button">危险按钮</button>
+        <button class="ui-btn ui-btn--critical" type="button">确认危险操作</button>
+        <button class="ui-btn ui-btn--primary" type="button" disabled>禁用</button>
+        <button class="ui-btn ui-btn--primary" type="button" aria-busy="true"><span class="ui-spin" aria-hidden="true"></span><span>加载中</span></button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">小号次按钮</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button">行内按钮</button>
+        <button class="ui-btn ui-btn--danger ui-btn--sm ui-btn--inline" type="button">行内危险</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" aria-busy="true">重载中</button>
+        <span class="ui-spin" aria-hidden="true"></span>
+      </div>
+    </section>
+
+    <section class="ui-kit__section">
+      <h2>输入框与字段错误</h2>
+      <div class="ui-kit__grid">
+        <div class="ui-kit__field">
+          <label for="ui-kit-text">默认</label>
+          <div class="ui-input"><input id="ui-kit-text" v-model="text" placeholder="输入内容" /></div>
+        </div>
+        <div class="ui-kit__field">
+          <label for="ui-kit-password">带后缀按钮</label>
+          <div class="ui-input">
+            <input id="ui-kit-password" :type="visible ? 'text' : 'password'" value="demo-password" />
+            <button class="ui-input__affix" type="button" :aria-label="visible ? '隐藏密码' : '显示密码'" :aria-pressed="visible" @click="visible = !visible">
+              <EyeOff v-if="visible" :size="16" aria-hidden="true" /><Eye v-else :size="16" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div class="ui-kit__field">
+          <label for="ui-kit-error">错误（提交或离开字段后显示）</label>
+          <div class="ui-input"><input id="ui-kit-error" v-model="errorText" aria-invalid="true" aria-describedby="ui-kit-error-message" /></div>
+          <p id="ui-kit-error-message" class="ui-field-error">请输入有效的用户名</p>
+        </div>
+        <div class="ui-kit__field">
+          <label for="ui-kit-disabled">禁用</label>
+          <div class="ui-input"><input id="ui-kit-disabled" value="不可编辑" disabled /></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ui-kit__section">
+      <h2>提示条</h2>
+      <div class="ui-kit__stack">
+        <p class="ui-notice" role="note"><TriangleAlert :size="16" aria-hidden="true" /><span>默认提示：注意公开到网络前先配置 HTTPS 与安全 Cookie。</span></p>
+        <p class="ui-notice ui-notice--off" role="status"><TriangleAlert :size="16" aria-hidden="true" /><span>中性信息：正在验证一次性初始化链接…</span></p>
+        <p class="ui-notice ui-notice--err" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><span>错误：用户名或密码不正确。</span></p>
+      </div>
+    </section>
+
+    <section class="ui-kit__section">
+      <h2>页签与分段</h2>
+      <div class="ui-kit__stack">
+        <UiTabs v-model="tab" :items="tabs" label="示例页签" />
+        <p class="ui-kit__hint">当前页签：{{ tabs.find((item) => item.value === tab)?.label }}</p>
+        <UiTabs v-model="segment" :items="segments" label="示例分段" variant="segment" />
+        <p class="ui-kit__hint">当前分段：{{ segments.find((item) => item.value === segment)?.label }}</p>
+      </div>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.ui-kit { min-height: 100dvh; padding: var(--s-6); color: var(--l-ink); background: var(--l-canvas); font-family: var(--f-body); font-size: var(--t-3); line-height: var(--lh-base); }
+.ui-kit__head { max-width: 960px; margin: 0 auto var(--s-6); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-4); }
+.ui-kit__head h1 { margin: 0 0 var(--s-2); font-family: var(--f-display); font-size: var(--t-5); font-weight: var(--w-heavy); line-height: var(--lh-tight); }
+.ui-kit__head p { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }
+.ui-kit__section { max-width: 960px; margin: 0 auto var(--s-5); padding: var(--s-5); background: var(--l-surface); border: 1px solid var(--l-hair); border-radius: var(--r-3); }
+.ui-kit__section h2 { margin: 0 0 var(--s-4); font-family: var(--f-display); font-size: var(--t-4); font-weight: var(--w-bold); }
+.ui-kit__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.ui-kit__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); align-items: start; }
+.ui-kit__field { display: grid; gap: var(--s-1); }
+.ui-kit__field > label { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-medium); }
+.ui-kit__stack { display: grid; gap: var(--s-4); }
+.ui-kit__hint { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); }
+@media (max-width: 640px) {
+  .ui-kit { padding: var(--s-4); }
+  .ui-kit__section { padding: var(--s-4); }
+  .ui-kit__grid { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

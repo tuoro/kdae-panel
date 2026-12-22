@@ -1,0 +1,352 @@
+/* 来源仓库：tuoro/kixdns-panel（web/src/styles/tokens.css），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。 */
+/* ============================================================
+   KixDNS Panel · 设计 token
+   唯一事实来源。组件里不允许出现字面量色值、字号、圆角、间距。
+   The single source of truth. No literal colours, sizes, radii or
+   spacing in components.
+
+   2026-09 起颜色取已发布界面实际渲染的值：旧的短名字（--ink、--line、
+   --canvas…）在 styles.css 里改成指向这里的别名，页面改版时逐个换成这里
+   的名字，棘轮只许旧名字的引用变少。
+   From 2026-09 the colours are the values the released interface actually
+   renders. The old short names (--ink, --line, --canvas…) became aliases in
+   styles.css that point here; pages move to these names as they are
+   redesigned, and the ratchet only lets references to the old names shrink.
+   ============================================================ */
+
+
+/* 这一层只定义变量，不作用到任何元素。
+   配套的工具类（等宽数字、大数字不断行）与 prefers-reduced-motion
+   随各页改版时一并引入，避免在纯 token 落地这一步改变现有视觉。
+   This layer only declares variables and styles nothing. The matching
+   utility classes and the reduced-motion rule land with each page's
+   redesign, so introducing tokens changes no pixels. */
+:root {
+  /* ---------- 字号：七档，基准 14px ----------
+     数据密集界面用 14 做正文，16 会让表格过于松散。
+     A data-dense interface sets body at 14; 16 makes tables loose. */
+  /* 商业版（标杆 Surge）：桌面正文 13、次要 12、小标签 11，和 macOS 控件一个密度；手机在文件末尾放大一档 / Commercial scale (benchmark Surge):
+     desktop body 13, secondary 12, small labels 11, the density of macOS controls; phones step up one size at the end of this file */
+  --t-0: 10px;    /* 10 · 角标里的数字，全站仅此一处 / the digit in a badge, nowhere else */
+  --t-1: 11px;    /* 11 · 小标签（大写字距）、注释 */
+  --t-2: 12px;    /* 12 · 副文本、表格次要 */
+  --t-3: 13px;    /* 13 · 正文基准 */
+  --t-4: 15px;    /* 15 · 卡片标题、事实值 */
+  --t-5: 24px;    /* 24 · 页标题 */
+  --t-6: 32px;    /* 32 · 区块主数值 */
+  --t-7: 40px;    /* 40 · 概览主数值，全站仅此一处 */
+
+  /* 行高只有三档：紧凑用于数值，标准用于正文，宽松用于长段落 */
+  --lh-tight: 1.15;
+  --lh-base: 1.55;
+  --lh-loose: 1.75;
+
+  /* 字重只有三档 */
+  --w-normal: 400;
+  --w-medium: 500;
+  --w-bold: 600;
+  --w-heavy: 700;  /* 页标题、大数字 / page titles and large figures */
+
+  /* 中文相对西文的字面补偿：同一行里让汉字与数字视觉等高 */
+  --cjk-scale: 1.04;
+
+  /* ---------- 间距：4px 基准 ---------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  /* ---------- 圆角：三档加一个全圆 ---------- */
+  --r-1: 4px;    /* 标记、代码片段 */
+  --r-2: 8px;    /* 控件、列表行 */
+  --r-3: 14px;   /* 面板、卡片 */
+  --r-full: 999px;
+
+  /* ---------- 中性色：浅色面 ---------- */
+  --l-canvas:  #f3f4f8;  /* 工作区底：浅灰偏蓝，卡片靠影子浮在上面 / the ground, cool grey; cards float on it by shadow */
+  --l-surface: #ffffff;  /* 面板 */
+  --l-sunk:    #eef0f4;  /* 下沉块、悬停底 */
+  --l-hair:    #e6e8ee;  /* 分隔线 */
+  --l-line-strong: #d7dae2;  /* 控件边框：次要按钮、聚焦的输入框 */
+  --l-edge-hover: #c4c8d2;  /* 能输入、能按的白底控件悬停时的边 / the edge of a white field or button on hover */
+  /* 开关关着时的轨道和圆钮：轨道比控件边框深一档，圆钮一直是浅色，关着的开关在白卡和深色卡上都看得出形状
+     An off switch's track and knob: the track a step darker than control borders, the knob always light, so an off switch keeps its shape on white and dark cards */
+  --switch-off: #8c92a1;  /* 关着的开关轨道和白底至少 3:1 / an off track keeps 3:1 against white */
+  --switch-knob-off: #ffffff;
+  /* 底纹网点。比分隔线深一档：分隔线是一条连续的线，看得见；
+     网点是离散的小点，同样的明度铺开之后几乎消失，需要再压一档才成立。
+     Texture dots, a step darker than the hairline: a hairline is a continuous
+     stroke and reads at that value, while discrete dots at the same value all
+     but vanish once spread out, so they need one more step of contrast. */
+  --l-texture: #ccd5d0;
+
+  /* ---------- 认证页的柔光底 ----------
+     只有登录和初始化两页用。四团大小不一、位置错开的光池互相叠加，
+     明暗差要拉得开才成立——差得太小就退回成一块平底，那正是原来单调的原因。
+     Only the login and setup pages use these. Four pools of light at different
+     sizes and offsets overlap, and the range between them has to be wide enough
+     to register: too narrow and it collapses back into a flat slab, which is
+     what made the page plain in the first place. */
+  --auth-ground:  #eceef5;  /* 基色：和工作区同一个冷灰 / the ground, the workspace's cool grey */
+  --auth-glow:    #ffffff;  /* 亮池 */
+  --auth-shade:   #c6cae0;  /* 暗池：偏靛的灰 / the shade, an indigo-leaning grey */
+  --auth-shade-2: #b3b9d8;  /* 最深的那一团 */
+  --auth-curve:   #ffffff;  /* 曲线：浅色是白线，暗色压到边线亮度 / the curves: white on light, pressed to edge-line brightness on dark */
+  --l-ink:     #15171d;  /* 主文字 */
+  --l-ink-2:   #4b5160;  /* 次要文字 */
+  --l-ink-3:   #676d82;  /* 注释文字、次要说明。在三种底色上都过 4.5:1（白 5.14、画布 4.68、下沉 4.50），原来的 #80869a 只有 3.2–3.6 / Notes and secondary captions; at least 4.5:1 on all three grounds (white 5.14, canvas 4.68, sunk 4.50) where the old #80869a managed only 3.2–3.6 */
+
+  /* ---------- 品牌色 ----------
+     一种靛色（Surge 的数据色），只用在：主按钮、选中态、链接、开关开态、聚焦环、图表主色、手机页签下划线。
+     绿 / 黄 / 红仍然只表状态。--data-2 是图表里的第二条线。
+     One indigo (Surge's data colour), used only for: the primary button, selected states, links, an on switch,
+     the focus ring, the chart's main series, phone tab underlines. Green / amber / red still mean status only.
+     --data-2 is a chart's second series. */
+  --accent:      #5b5bd6;
+  --accent-deep: #4a4ac6;  /* 主按钮悬停 / primary hover */
+  --accent-tint: #ededfb;  /* 选中行、文字按钮悬停底 / selected rows, text-button hover */
+  --accent-soft: #c9c9f4;  /* 链接下划线、浅条 / link underlines, light bars */
+  --accent-ink:  #ffffff;  /* 品牌色上的字 / text on the accent */
+  --data-2:      #5ac8fa;
+
+  /* ---------- 中性色：深色面 ----------
+     深色壳用于顶栏、信号带、认证页。 */
+  --d-shell:   #111615;  /* 壳底 */
+  --d-raise:   #171d1c;  /* 壳上抬一层：输入框、头像 */
+  --d-raise-2: #1f2726;  /* 再抬一层 */
+  --d-hair:    #2a3331;  /* 深色面分隔线 */
+  --d-ink:     #ffffff;  /* 深底主文字，也是深底上的主操作填充 */
+  --d-ink-2:   #9aa5a1;  /* 深底次要文字 */
+  --d-ink-3:   #6d7a76;  /* 深底注释文字 */
+
+  /* ---------- 语义色 ----------
+     同一语义在深浅两种底上取值不同，因此分开命名。
+     用同一个名字装两个值是陷阱，不要那样做。
+     The same meaning needs different values on light and dark
+     grounds, so they get different names. One name holding two
+     values is the trap. */
+  --ok-l:      #17663e;  /* 浅底：健康、成功的文字与填充 */
+  --ok-l-deep: #104a2c;  /* 浅底：绿色文字的悬停态 */
+  --ok-mark-l: #2f7d5c;  /* 浅底：健康状态点、进度条 */
+  --ok-tint-l: #e8f3ed;  /* 浅底：成功区块底色 */
+  --ok-line-l: #cbe4d7;  /* 浅底：状态标签的边框 */
+  --ok-d:      #4fae86;  /* 深底：健康 */
+
+  --warn-l:      #9d5e0b;  /* 警告文字：三种底色和警告底上都过 4.5:1 / Warning text: at least 4.5:1 on all three grounds and on the warning tint */
+  --warn-tint-l: #fbf0de;
+  --warn-line-l: #edd8b0;
+  --warn-d:      #d5a253;
+
+  --err-l:      #b43a3a;
+  --err-l-deep: #a03333;  /* 浅底：红色主按钮的悬停态 */
+  --err-tint-l: #faeaea;
+  --err-line-l:  #ebcaca;  /* 浅底：危险按钮与状态标签的边框 */
+  --err-d:      #d97a6b;
+
+  /* ---------- 字体 ---------- */
+  /* 拉丁字母和数字一律用打包的 Archivo（见 fonts.css），中文往后落到各平台的中文字体：苹方、冬青黑、雅黑、思源。
+     正文和标题是同一串，靠字号、字重、字距分角色；--f-display 单独留名，标出哪些地方是标题和大数字。
+     机器值（地址、哈希、日志）用打包的 IBM Plex Mono，里面的中文同样落到这几款中文字体。
+     Every Latin letter and digit uses the bundled Archivo (see fonts.css); Chinese
+     falls through to each platform's CJK face: PingFang, Hiragino, YaHei, Noto/Source Han.
+     Body and display share one stack and differ by size, weight and tracking;
+     --f-display keeps its own name to mark headings and large figures. Machine
+     values (addresses, hashes, logs) use the bundled IBM Plex Mono, and Chinese
+     inside them falls through to the same CJK faces. */
+  --f-cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC";
+  --f-body: "Inter", var(--f-cjk), sans-serif;
+  --f-display: var(--f-body);                              /* 标题与大数字 / headings and large figures */
+  /* 等宽只给代码、日志、JSON、差异、命令和哈希；域名、地址、名字这类字面量用正文字 / Mono only for code, logs, JSON, diffs, commands and hashes; literals such as domains, addresses and names use the body face */
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", var(--f-cjk), monospace;
+
+  /* ---------- 控件高度 ----------
+     看得见的框（输入框、下拉框、按钮、分段）手机和桌面一样：常规 36，行内紧凑 30。
+     44 是手机上的点按区域：按钮看起来 36，点按区域上下补到 44；没有外框的图标按钮本身就是 44 的格子。
+     Visible frames (fields, selects, buttons, segments) match on phone and desktop: 36 regular, 30 inline.
+     44 is the phone tap area: a button looks 36 with its tap area grown to 44; a frameless icon button is a 44 cell. */
+  --h-sm: 26px;   /* 桌面行内紧凑 / inline compact on desktop */
+  --h-md: 30px;   /* 桌面常规（macOS 控件的高度）；手机在文件末尾回到 36 / 30 / regular on desktop (macOS control height); phones return to 36 / 30 at the end of this file */
+  --h-touch: 44px;
+  --h-tag: 20px;     /* 标签 / tag */
+  --switch-w: 28px;  /* 开关：宽屏 28×16，手机 36×22 / switch: 28×16 on wide screens, 36×22 on phones */
+  --switch-h: 16px;
+  --switch-inset: 2px;
+  --size-dot: 7px;   /* 状态点 / status dot */
+  --size-icon: 16px;     /* 常规控件、行首、提示里的图标 / icons in regular controls, row leads, notices */
+  --size-icon-sm: 14px;  /* 紧凑控件和 12–13 号字旁边的图标 / icons in compact controls and beside 12–13px text */
+  --size-check: 16px;    /* 复选框 / checkbox */
+  --size-avatar: 28px;   /* 侧栏和页头的头像 / the avatar in the sidebar and header */
+  --size-brand: 22px;    /* 标志：侧栏、手机顶栏、登录页 / the mark in the sidebar, the phone header and the sign-in page */
+  --size-badge: 18px;    /* 铃铛上的角标 / the bell's badge */
+
+  /* ---------- 子项行的列宽 ----------
+     条件、动作这类能重复的子项：类型一列、枚举参数一列、数字参数一列、自定义组合时的运算一列。
+     Column widths for repeated sub-items (conditions, actions): the type, an enum
+     parameter, a numeric parameter, and the operator in a custom combination. */
+  --w-field: 8rem;
+  --w-num: 6rem;
+  --w-op: 7rem;
+
+  /* ---------- 焦点环和遮罩 ----------
+     焦点环全站一种绿。开关和复选框的原生 input 是透明的，环画在它后面画出来的那个形状上。
+     遮罩是对话框、抽屉和手机底部弹层后面那层暗底，全站一种深浅。
+     One focus-ring green everywhere; switches and checkboxes draw it on their painted shape
+     because the native input is transparent. The scrim is the dimmed layer behind dialogs,
+     drawers and phone sheets, one depth everywhere. */
+  --focus: var(--accent);
+  --scrim: rgba(15, 20, 19, .32);
+
+  /* ---------- 阴影：三档 ----------
+     凸起：分段控件里选中的那一块。弹出：菜单，贴着按钮，影子要短。浮起：对话框和抽屉。
+     Raise: the selected cell of a segmented control. Pop: menus, which sit against their
+     button and need a short shadow. Float: dialogs and drawers. */
+  --shadow-raise: 0 1px 2px rgba(15, 20, 19, .12), 0 0 0 .5px rgba(15, 20, 19, .06);
+  --shadow-pop: 0 6px 18px rgba(16, 24, 40, .12), 0 1px 3px rgba(16, 24, 40, .08);
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, .04), 0 6px 20px rgba(16, 24, 40, .05);  /* 卡片浮在底色上，不描边 / cards float on the ground, no outline */
+  --shadow-float: 0 24px 70px rgba(13, 20, 17, .24);
+  --shadow-ring: inset 0 0 0 1px var(--l-hair);     /* 进行中的图标位 / icon slot while running */
+  --ring-field: 0 0 0 3px rgba(91, 91, 214, .18);     /* 聚焦的输入框外面那圈淡光 / the faint halo round a focused field */
+  --shadow-bar-tint: rgba(16, 24, 40, .06);          /* 吸底栏往上投的影子的颜色 / the colour of the shadow a sticky bar casts upward */
+  --shadow-xs: 0 1px 2px rgba(15, 20, 19, .05);       /* 次要按钮：白底细边下面一层极淡的影子，看得出能按 / secondary buttons: a faint lift under the white face, so it reads as pressable */
+
+  /* ---------- 动效刻度 ----------
+     三档时长、一条弹簧曲线、两档位移，全站只用这些。弹簧量自一段高水准的交互示范：阻尼比 0.9，起步先加速约 50 毫秒，
+     再长长地收住，不回弹（过冲 0.15%，看不出）；时长取它停稳的那一刻。关闭比打开快；感觉慢就缩短时长，不加延迟。
+     回弹只留给松手甩出去和完成的那一下，眼下没有这种地方，所以没有回弹曲线。系统开了「减少动态效果」时只留颜色和透明度。
+     Three durations, one spring curve, two distances, and nothing else. The spring is measured from a reel of
+     well-made interactions: damping ratio 0.9, speeding up for about 50 ms, then a long settle with no visible
+     overshoot (0.15%); a duration is the moment it comes to rest. Closing is faster than opening; if it feels slow,
+     shorten it rather than delay it. Overshoot is kept for a release with momentum and for the moment something
+     completes; nothing needs it yet, so there is no overshoot curve. Under reduced motion only colour and opacity change. */
+  --m-quick: 150ms;   /* 关闭、悬停与按下 / close, hover and press */
+  --m-base: 250ms;    /* 打开、页签指示块、数字滚动、完成对勾 / open, tab indicator, rolling digits, completion check */
+  --m-slow: 350ms;    /* 展开一行、骨架换内容 / expanding a row, skeleton to content */
+  --m-stagger: 25ms;  /* 依次动的间隔：数字从左到右逐位 / the step between things that move in turn: digits left to right */
+  --m-spin: 800ms;    /* 加载圈转一圈，不是界面过渡 / one spinner turn, not a transition */
+  --ease-spring: linear(0, .054, .175, .318, .459, .585, .69, .775, .841, .89, .926, .952, .97, .983, .991, .996, 1);  /* 位移、开合、换色 / moving, opening, closing, colour */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);  /* 来回扫的加载条 / the to-and-fro loading bar */
+  --move-1: 4px;   /* 换上来的内容、出错抖动 / swapped-in content, error shake */
+  --move-2: 8px;   /* 提示条、保存栏、底边升起的面板 / banners, the save bar, sheets rising from the bottom */
+}
+
+/* 手机：字号放大一档、控件回到 36 / 30（用户定的手机尺寸），列表和表单在手指下仍然够大
+   Phones: one size up and controls back to 36 / 30 (the phone sizes the user chose), so lists and forms stay finger-sized */
+@media (max-width: 640px) {
+  :root { --t-1: 12px; --t-2: 13px; --t-3: 14px; --t-4: 16px; --t-5: 22px; --h-sm: 30px; --h-md: 36px; }
+}
+
+/* ============================================================
+   深色模式 / Dark mode
+   同一套名字换一套值：页面和组件只认名字，不用改。两种进入方式：
+   系统偏好深色且用户没有选浅色（跟随系统，默认），或用户在账户菜单里选了深色（<html data-theme="dark">）。
+   The same names take a second set of values: pages and components know only the names. Two ways in: the system prefers dark
+   and the user has not chosen light (follow system, the default), or the user picked dark in the account menu (<html data-theme="dark">).
+   ============================================================ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    /* 中性色：浅色面的名字换成深色值；名字不变，页面不用改 / The light-surface names take dark values; nothing in the pages changes */
+    --l-canvas: #0f1117;
+    --l-surface: #171a22;
+    --l-sunk: #1f232d;
+    --l-hair: #262b36;
+    --l-line-strong: #353b48;
+    --l-edge-hover: #48505f;
+    --switch-off: #626a7a;
+    --switch-knob-off: #c9ced8;
+    --l-texture: #2a303b;
+    --l-ink: #e8eaf0;
+    --l-ink-2: #aab1c0;
+    --l-ink-3: #8e96a8;
+    /* 品牌色提亮两档、品牌色上的字改成墨色：深底上靛色既要当文字（链接、文字按钮）又要当主按钮的底，白字放不下 4.5:1，墨字放得下
+     The accent lifts two steps and the text on it turns ink: on dark ground the indigo is both text (links, text buttons) and the primary button's fill; white text cannot reach 4.5:1 there, ink text can */
+    --accent: #8c8cf0;
+    --accent-deep: #a3a3f5;
+    --accent-tint: #26274d;
+    --accent-soft: #46488a;
+    --accent-ink: #0f1117;
+    /* 语义色：深底上文字提亮、底色压深 / Semantic colours: text lifts, tints sink on dark ground */
+    --ok-l: #5fc493;
+    --ok-l-deep: #85d5ad;
+    --ok-mark-l: #4fae86;
+    --ok-tint-l: #14281f;
+    --ok-line-l: #1f4a36;
+    --warn-l: #e3aa58;
+    --warn-tint-l: #211e18;
+    --warn-line-l: #3a3224;
+    --err-l: #f08080;
+    --err-l-deep: #f5a0a0;
+    --err-tint-l: #301b1b;
+    --err-line-l: #4f2727;
+    /* 认证页的光池：深底上是暗池加一点抬亮 / The auth page's light pools: on dark ground, shade plus a slight lift */
+    --auth-ground: #0f1117;
+    --auth-glow: #232737;
+    --auth-shade: #0a0b10;
+    --auth-shade-2: #06070b;
+    --auth-curve: #48505f;
+    /* 阴影和遮罩：深底上影子要重才看得见 / Shadows and the scrim: heavier, or they vanish on dark ground */
+    --scrim: rgba(0, 0, 0, .6);
+    --shadow-raise: 0 1px 2px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .06);
+    --shadow-pop: 0 6px 18px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4), 0 0 0 1px var(--l-hair);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .35), 0 0 0 1px var(--l-hair);
+    --shadow-float: 0 24px 70px rgba(0, 0, 0, .6), 0 0 0 1px var(--l-hair);
+    --ring-field: 0 0 0 3px rgba(140, 140, 240, .3);
+    --shadow-bar-tint: rgba(0, 0, 0, .45);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, .35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  /* 中性色：浅色面的名字换成深色值；名字不变，页面不用改 / The light-surface names take dark values; nothing in the pages changes */
+  --l-canvas: #0f1117;
+  --l-surface: #171a22;
+  --l-sunk: #1f232d;
+  --l-hair: #262b36;
+  --l-line-strong: #353b48;
+  --l-edge-hover: #48505f;
+  --switch-off: #626a7a;
+  --switch-knob-off: #c9ced8;
+  --l-texture: #2a303b;
+  --l-ink: #e8eaf0;
+  --l-ink-2: #aab1c0;
+  --l-ink-3: #8e96a8;
+  /* 品牌色提亮两档、品牌色上的字改成墨色：深底上靛色既要当文字（链接、文字按钮）又要当主按钮的底，白字放不下 4.5:1，墨字放得下
+     The accent lifts two steps and the text on it turns ink: on dark ground the indigo is both text (links, text buttons) and the primary button's fill; white text cannot reach 4.5:1 there, ink text can */
+  --accent: #8c8cf0;
+  --accent-deep: #a3a3f5;
+  --accent-tint: #26274d;
+  --accent-soft: #46488a;
+  --accent-ink: #0f1117;
+  /* 语义色：深底上文字提亮、底色压深 / Semantic colours: text lifts, tints sink on dark ground */
+  --ok-l: #5fc493;
+  --ok-l-deep: #85d5ad;
+  --ok-mark-l: #4fae86;
+  --ok-tint-l: #14281f;
+  --ok-line-l: #1f4a36;
+  --warn-l: #e3aa58;
+  --warn-tint-l: #211e18;
+  --warn-line-l: #3a3224;
+  --err-l: #f08080;
+  --err-l-deep: #f5a0a0;
+  --err-tint-l: #301b1b;
+  --err-line-l: #4f2727;
+  /* 认证页的光池：深底上是暗池加一点抬亮 / The auth page's light pools: on dark ground, shade plus a slight lift */
+  --auth-ground: #0f1117;
+  --auth-glow: #232737;
+  --auth-shade: #0a0b10;
+  --auth-shade-2: #06070b;
+    --auth-curve: #48505f;
+  /* 阴影和遮罩：深底上影子要重才看得见 / Shadows and the scrim: heavier, or they vanish on dark ground */
+  --scrim: rgba(0, 0, 0, .6);
+  --shadow-raise: 0 1px 2px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .06);
+  --shadow-pop: 0 6px 18px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4), 0 0 0 1px var(--l-hair);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .35), 0 0 0 1px var(--l-hair);
+  --shadow-float: 0 24px 70px rgba(0, 0, 0, .6), 0 0 0 1px var(--l-hair);
+  --ring-field: 0 0 0 3px rgba(140, 140, 240, .3);
+  --shadow-bar-tint: rgba(0, 0, 0, .45);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
