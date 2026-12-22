@@ -143,7 +143,7 @@ type connectionDaeVersionReader interface {
 	Version(context.Context) (string, error)
 }
 
-type connectionConfigReader interface {
+type configReader interface {
 	Read(context.Context) (configstore.Document, error)
 }
 
@@ -162,7 +162,7 @@ type connectionLogLevelCache struct {
 type connectionTracker struct {
 	dae           connectionDaeVersionReader
 	host          connectionHostReader
-	configuration connectionConfigReader
+	configuration configReader
 	installation  ConnectionInstallStateService
 	snapshotter   daeconn.Snapshotter
 	store         *daeconn.Store
@@ -209,7 +209,7 @@ func registerConnectionRoutes(
 	router *http.ServeMux,
 	daeService connectionDaeVersionReader,
 	hostService connectionHostReader,
-	configuration connectionConfigReader,
+	configuration configReader,
 	installation ConnectionInstallStateService,
 	snapshotter daeconn.Snapshotter,
 	native connectionNativeClient,

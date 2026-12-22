@@ -369,8 +369,8 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 		writeJSON(writer, http.StatusOK, outline)
 	})
 	registerConfigurationRoutes(router, dependencies.Configuration, dependencies.ManagedSubscriptions, operations)
-	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, operations)
 	nativeClient := daeapi.New()
+	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, dependencies.Configuration, nativeClient, operations)
 	application.connections = registerConnectionRoutes(router, dependencies.Dae, dependencies.Host,
 		dependencies.Configuration, dependencies.ConnectionInstall, dependencies.Connections,
 		nativeClient, dependencies.Dae)

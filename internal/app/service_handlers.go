@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -8,9 +9,18 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
+	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daediag"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
+
+// 首页每 15 秒轮询一次服务状态；本地 dae API 正常毫秒级返回，卡住时最多等 1 秒就回退。
+const serviceRuntimeTimeout = time.Second
+
+type serviceRuntimeClient interface {
+	RuntimeState(context.Context, daeconfig.APISettings) (string, error)
+}
 
 type serviceActionRequest struct {
 	Abort bool `json:"abort"`
@@ -56,7 +66,7 @@ type serviceStatusResponse struct {
 	Suspended bool `json:"suspended"`
 }
 
-func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostService HostService, operations *sync.Mutex) {
+func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostService HostService, configuration configReader, runtime serviceRuntimeClient, operations *sync.Mutex) {
 	controlState := &serviceControlState{}
 	router.HandleFunc("GET /api/v1/host/interfaces", func(writer http.ResponseWriter, request *http.Request) {
 		if hostService == nil {
@@ -81,9 +91,13 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 			writeAPIError(writer, http.StatusServiceUnavailable, "service_status_unavailable", err.Error())
 			return
 		}
+		suspended := controlState.isSuspended(status)
+		if runtimeSuspended, known := runtimeSuspended(request.Context(), runtime, configuration, status); known {
+			suspended = runtimeSuspended
+		}
 		writeJSON(writer, http.StatusOK, serviceStatusResponse{
 			Status:    status,
-			Suspended: controlState.isSuspended(status),
+			Suspended: suspended,
 		})
 	})
 
@@ -206,4 +220,35 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 // decodeOptionalJSONBody 解码可以整个省略的小请求体。
 func decodeOptionalJSONBody(writer http.ResponseWriter, request *http.Request, destination any) bool {
 	return decodeBody(writer, request, destination, 64<<10, true)
+}
+
+// runtimeSuspended 询问正在运行的 dae 是否已暂停，known 为假时调用方退回面板记录：
+// API 未开启、连不上、kdae 处于 reloading 等过渡态，或官方 dae 的接口行为不一致。
+func runtimeSuspended(ctx context.Context, client serviceRuntimeClient, configuration configReader, status host.Status) (suspended, known bool) {
+	if client == nil || configuration == nil || status.MainPID <= 0 || status.ActiveState != "active" {
+		return false, false
+	}
+	document, err := configuration.Read(ctx)
+	if err != nil {
+		return false, false
+	}
+	settings := daeapi.Locate(document.Path, document.Content).Settings
+	if !settings.Enabled {
+		return false, false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, serviceRuntimeTimeout)
+	defer cancel()
+	state, err := client.RuntimeState(probeCtx, settings)
+	if err != nil {
+		return false, false
+	}
+	switch state {
+	case "suspended":
+		return true, true
+	case "running":
+		return false, true
+	default:
+		// reloading 等过渡态还不能确定暂停与否，交给面板记录。
+		return false, false
+	}
 }

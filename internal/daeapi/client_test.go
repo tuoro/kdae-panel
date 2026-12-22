@@ -25,6 +25,7 @@ type fakeDae struct {
 	flows       []string // 最新在前
 	nodes       string
 	settings    string
+	runtime     string
 	// gone 大于零时，带游标的请求先返回这么多次 410。
 	gone     int
 	requests []string
@@ -40,6 +41,12 @@ func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
 	case "/api/v1/version":
 		_, _ = writer.Write([]byte(`{"api":{"name":"daeuniverse/native","major":1,"status":"draft"},"engine":{"name":"kdae","version":"unstable-20261218.r1635.dd083f"}}`))
+	case "/api/v1/runtime":
+		if f.runtime == "" {
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(f.runtime))
 	case "/api/v1/connections":
 		_, _ = writer.Write([]byte(f.connections))
 	case "/api/v1/nodes":
@@ -92,6 +99,18 @@ func start(t *testing.T, handler http.Handler) daeconfig.APISettings {
 const emptyConnections = `{"truncated":false,"tcp":[],"udp":[]}`
 
 func none(string) bool { return false }
+
+func TestRuntimeStateReadsLifecycle(t *testing.T) {
+	settings := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"suspended"}}`})
+	state, err := New().RuntimeState(context.Background(), settings)
+	if err != nil || state != "suspended" {
+		t.Fatalf("运行状态 = %q，err=%v", state, err)
+	}
+	// 端点不可用时返回错误，由调用方退回面板记录，不能当成已暂停。
+	if _, err := New().RuntimeState(context.Background(), start(t, &fakeDae{})); err == nil {
+		t.Fatal("缺少运行状态端点时应报错")
+	}
+}
 
 func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
