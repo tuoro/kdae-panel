@@ -88,23 +88,20 @@ function clearReloaded(): void {
 }
 
 async function readAll(signal?: AbortSignal): Promise<ReadResult> {
-  const request = <T,>(path: string, timeoutMs: number) =>
-    getJSON<T>(path, signal ? { signal, timeoutMs } : { timeoutMs })
-  const [service, connections, traffic, groups] = await Promise.allSettled([
-    request<ServiceStatus>('/api/v1/service', POLL_TIMEOUT_MS),
-    request<ConnectionsResponse>('/api/v1/connections?window=15&buckets=24&limit=1', SLOW_POLL_TIMEOUT_MS),
-    request<TrafficResponse>('/api/v1/dae/traffic', POLL_TIMEOUT_MS),
-    request<DaeGroupsResponse>('/api/v1/dae/groups', SLOW_POLL_TIMEOUT_MS),
-  ] as const)
   const result: ReadResult = { data: {}, errors: {} }
-  if (service.status === 'fulfilled') result.data.service = service.value
-  else result.errors.service = messageOf(service.reason)
-  if (connections.status === 'fulfilled') result.data.connections = connections.value
-  else result.errors.connections = messageOf(connections.reason)
-  if (traffic.status === 'fulfilled') result.data.traffic = traffic.value
-  else result.errors.traffic = messageOf(traffic.reason)
-  if (groups.status === 'fulfilled') result.data.groups = groups.value
-  else result.errors.groups = messageOf(groups.reason)
+  const read = async <K extends SourceKey>(key: K, path: string, timeoutMs: number) => {
+    try {
+      result.data[key] = await getJSON<Sources[K]>(path, { signal, timeoutMs })
+    } catch (error) {
+      result.errors[key] = messageOf(error)
+    }
+  }
+  await Promise.all([
+    read('service', '/api/v1/service', POLL_TIMEOUT_MS),
+    read('connections', '/api/v1/connections?window=15&buckets=24&limit=1', SLOW_POLL_TIMEOUT_MS),
+    read('traffic', '/api/v1/dae/traffic', POLL_TIMEOUT_MS),
+    read('groups', '/api/v1/dae/groups', SLOW_POLL_TIMEOUT_MS),
+  ])
   return result
 }
 
@@ -157,15 +154,16 @@ function retry(): void {
   void polling.poll()
 }
 
-async function settle(): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1000))
-    const result = await readAll()
-    if (settledForAction(result.data.service, result.data.connections) || attempt === 4) {
-      apply(result)
-      break
-    }
-  }
+/** 每半秒读一次，等操作真正生效再更新页面，中间状态不显示；最多等 5 秒。 */
+async function settle(stopping: boolean): Promise<void> {
+  let result: ReadResult
+  let attempts = 10
+  do {
+    await new Promise((resolve) => window.setTimeout(resolve, 500))
+    result = await readAll()
+    attempts -= 1
+  } while (attempts > 0 && !settledForAction(stopping, result.data.service, result.data.connections))
+  apply(result)
   await refreshMeta()
 }
 
@@ -180,21 +178,20 @@ async function act(name: string, run: () => Promise<void>): Promise<void> {
   } catch (error) {
     actionError.value = messageOf(error)
   }
-  await settle()
+  await settle(name === 'stop')
   busy.value = ''
-  polling.cancel()
-  await polling.poll()
 }
 
 const loaded = computed(() => Boolean(data.service && data.connections))
 const pageError = computed(() => loaded.value ? '' : errors.value.service || errors.value.connections || '')
 const loading = computed(() => !loaded.value && !pageError.value)
 const staleNotice = computed(() => {
-  const keys: SourceKey[] = ['service', 'connections', 'traffic', 'groups']
+  // dae 没运行时，流量和分组本来就读不到，页面上也没有它们。
+  const keys: SourceKey[] = running.value ? ['service', 'connections', 'traffic', 'groups'] : ['service', 'connections']
   const reasons = keys
     .filter((key) => data[key] !== undefined && errors.value[key])
     .map((key) => errors.value[key])
-  return reasons.length ? `读取失败，当前显示上次数据：${reasons.join('；')}` : ''
+  return reasons.length ? `读取失败，当前显示上次数据：${[...new Set(reasons)].join('；')}` : ''
 })
 
 const running = computed(() => data.service?.activeState === 'active' || data.service?.activeState === 'reloading')
@@ -260,7 +257,6 @@ const {
 
 function offAction(): void {
   if (offKind.value === 'native') {
-    actionError.value = ''
     confirmEnable(() => act('native-api', enableNativeAPI))
   } else if (offKind.value === 'debug') {
     void switchLogLevel()
@@ -380,13 +376,13 @@ const attention = computed<AttentionItem[]>(() => {
     items.push({
       id: 'diag-error', dot: 'err', title: `诊断发现 ${report.counts.error} 项故障`,
       detail: report.items.find((item) => item.level === 'error')?.summary ?? '',
-      to: '/diagnostics', action: '故障诊断',
+      to: '/diagnostics', action: '诊断',
     })
   } else if (report && report.counts.warning > 0) {
     items.push({
       id: 'diag-warn', dot: 'warn', title: `诊断有 ${report.counts.warning} 项需要确认`,
       detail: report.items.find((item) => item.level === 'warning')?.summary ?? '',
-      to: '/diagnostics', action: '故障诊断',
+      to: '/diagnostics', action: '诊断',
     })
   }
   if (panelUpdate.value?.check.updateAvailable) {
@@ -398,7 +394,7 @@ const attention = computed<AttentionItem[]>(() => {
   if (data.service && data.service.unitFileState !== 'enabled' && running.value) {
     items.push({
       id: 'not-enabled', dot: 'off', title: 'dae 未设为开机自启',
-      detail: '系统重启后不会自动恢复代理', to: '/diagnostics', action: '故障诊断',
+      detail: '系统重启后不会自动恢复代理', to: '/diagnostics', action: '诊断',
     })
   }
   return items
@@ -537,7 +533,7 @@ onBeforeUnmount(() => {
               </dl>
               <p v-if="connectionNotice" class="ov-text">
                 {{ connectionNotice.text }}
-                <RouterLink v-if="connectionNotice.to" :to="connectionNotice.to">{{ connectionNotice.action }} ↗</RouterLink>
+                <RouterLink v-if="connectionNotice.to" :to="connectionNotice.to">{{ connectionNotice.action }}</RouterLink>
               </p>
               <svg
                 v-if="curve.line" class="ov-spark" :viewBox="`0 0 ${curve.width} ${curve.height}`"

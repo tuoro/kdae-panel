@@ -25,16 +25,10 @@ export interface TrafficTimeLabel {
 export const CONNECTION_CURVE_WIDTH = 1000
 export const CONNECTION_CURVE_HEIGHT = 132
 
-/** 向上取到 1、2、5 乘十的幂。0 返回 1。 */
+/** 正数向上取到 1、2、5 乘十的幂。 */
 export function niceCeiling(value: number): number {
-  if (value <= 0) return 1
-  const exponent = Math.floor(Math.log10(value))
-  const base = 10 ** exponent
-  const normalized = value / base
-  if (normalized <= 1 + 1e-12) return base
-  if (normalized <= 2 + 1e-12) return 2 * base
-  if (normalized <= 5 + 1e-12) return 5 * base
-  return 10 * base
+  const base = 10 ** Math.floor(Math.log10(value))
+  return base * ([1, 2, 5].find((step) => value <= step * base) ?? 10)
 }
 
 /**
@@ -49,7 +43,7 @@ export function trafficChart(buckets: readonly TrafficBucket[]): TrafficChart {
   const hasKnown = known.length > 0
   const maxRate = hasKnown ? Math.max(...known) : null
   // 没有流量时也不要出现 1 B/s、2 B/s 的刻度。
-  const step = Math.max(1000, niceCeiling((maxRate ?? 0) / 3))
+  const step = niceCeiling(Math.max(1000, (maxRate ?? 0) / 3))
   const top = step * 3
   const ticks = [step, step * 2].map((value) => ({
     label: formatMetric(value, '/s'),
@@ -86,16 +80,13 @@ function clockText(at: number): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** 时间标在第 1、7、13、19 根（这里按 0 开始就是 0、6、12、18）和最后；最后只写「现在」。 */
+/** 后端固定给 24 根柱子：每 6 根标一次时间，最后一根写「现在」。 */
 export function trafficTimeLabels(buckets: readonly Pick<TrafficBucket, 'at'>[]): TrafficTimeLabel[] {
-  if (buckets.length === 0) return []
-  const indexes = [0, 6, 12, 18, buckets.length - 1]
-    .filter((index, position, all) => index >= 0 && index < buckets.length && all.indexOf(index) === position)
   const last = buckets.length - 1
-  return indexes.map((index) => ({
+  return [0, 6, 12, 18, last].map((index) => ({
     index,
     text: index === last ? '现在' : clockText(buckets[index].at),
-    left: buckets.length > 1 ? (index / (buckets.length - 1)) * 100 : 0,
+    left: (index / last) * 100,
     wide: index === 18,
   }))
 }
@@ -137,13 +128,15 @@ export function kernelVersion(version?: string): string {
   return match ? match[1] : text
 }
 
-/** 操作后等待的条件：服务跑起来了，且 API 没开或连接来源已经是 API；failed 也立刻停。 */
+/** 操作是否已经生效：停止要等到 inactive；其余要等服务跑起来，且 API 没开或连接来源已经是 API。failed 不用再等。 */
 export function settledForAction(
+  stopping: boolean,
   service: ServiceStatus | undefined,
   connections: ConnectionsResponse | undefined,
 ): boolean {
   if (!service) return false
   if (service.activeState === 'failed') return true
+  if (stopping) return service.activeState === 'inactive'
   if (service.activeState !== 'active' || !connections) return false
   return !connections.nativeApi.enabled || connections.source === 'api'
 }

@@ -202,6 +202,10 @@
 .ui-icon-btn { width: var(--h-md); height: var(--h-md); flex: 0 0 auto; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-2); background: transparent; color: var(--l-ink-2); cursor: pointer; transition: background-color var(--m-quick) var(--ease-spring), color var(--m-quick) var(--ease-spring); }
 .ui-icon-btn:disabled { cursor: not-allowed; opacity: .42; }
 .ui-icon-btn--sm { width: var(--h-sm); height: var(--h-sm); }
+@media (max-width: 640px) {
+  .ui-icon-btn, .ui-icon-btn--sm { position: relative; width: var(--h-md); height: var(--h-md); }
+  .ui-icon-btn::before { position: absolute; inset: calc(min(0px, (100% - var(--h-touch)) / 2)); content: ''; }
+}
 .ui-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ui-num[data-roll="down"] { --roll: -1; }
 .ui-num__digit { display: inline-grid; }

@@ -20,7 +20,6 @@ function outbound(overrides: Partial<TrafficOutbound> = {}): TrafficOutbound {
 
 describe('流量图刻度与柱高', () => {
   it('刻度向上取 1、2、5 乘十的幂', () => {
-    expect(niceCeiling(0)).toBe(1)
     expect(niceCeiling(0.9)).toBe(1)
     expect(niceCeiling(1.1)).toBe(2)
     expect(niceCeiling(2.1)).toBe(5)
@@ -167,23 +166,29 @@ describe('操作后的就绪判断', () => {
   }
 
   it('supported 为 false、enabled 为 true 且还读着日志时算未就绪', () => {
-    expect(settledForAction(service(), connections())).toBe(false)
+    expect(settledForAction(false, service(), connections())).toBe(false)
   })
 
   it('API 没开或来源已经是 api 时算就绪', () => {
-    expect(settledForAction(service(), connections({ nativeApi: { supported: true, enabled: false, reachable: false } }))).toBe(true)
-    expect(settledForAction(service(), connections({ source: 'api' }))).toBe(true)
+    expect(settledForAction(false, service(), connections({ nativeApi: { supported: true, enabled: false, reachable: false } }))).toBe(true)
+    expect(settledForAction(false, service(), connections({ source: 'api' }))).toBe(true)
   })
 
   it('过渡态 reloading、activating、deactivating 都继续等', () => {
     for (const state of ['reloading', 'activating', 'deactivating']) {
-      expect(settledForAction(service(state), connections({ source: 'api' }))).toBe(false)
+      expect(settledForAction(false, service(state), connections({ source: 'api' }))).toBe(false)
     }
   })
 
+  it('停止要等到 inactive，不能把还没停下来当成已生效', () => {
+    expect(settledForAction(true, service('active'), connections({ source: 'api' }))).toBe(false)
+    expect(settledForAction(true, service('deactivating'), connections())).toBe(false)
+    expect(settledForAction(true, service('inactive'), undefined)).toBe(true)
+  })
+
   it('服务 failed 时立刻停，未运行或没有服务时不算就绪', () => {
-    expect(settledForAction(service('failed'), undefined)).toBe(true)
-    expect(settledForAction(service('inactive'), connections())).toBe(false)
-    expect(settledForAction(undefined, connections())).toBe(false)
+    expect(settledForAction(false, service('failed'), undefined)).toBe(true)
+    expect(settledForAction(false, service('inactive'), connections())).toBe(false)
+    expect(settledForAction(false, undefined, connections())).toBe(false)
   })
 })

@@ -66,6 +66,8 @@ a.ov-note { color: var(--accent); text-align: right; text-decoration: none; }
   .ov-card--vol { padding-bottom: 0; }
   .ov-cols { gap: calc(var(--s-1) - 1px); padding: 0; }
   .ov-wide { display: none !important; }
+  .ov a:not(.ui-btn) { position: relative; }
+  .ov a:not(.ui-btn)::before { position: absolute; inset: calc((100% - var(--h-touch)) / 2) 0; content: ''; }
   .ov-facts .ui-fact:nth-child(n + 4) { display: none; }
   .ov-grid, .ov-trio { display: contents; }
   .ov-attn--active { order: -1; }
