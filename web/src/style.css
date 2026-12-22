@@ -4278,6 +4278,28 @@ pre,
     gap: 12px;
   }
 
+  .dash-service-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .dash-service-actions .n-button {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 4px;
+  }
+
+  .dash-service-actions .n-button .n-button__icon {
+    margin-right: 2px;
+  }
+
+  .dash-service-actions .n-button .n-button__content {
+    white-space: nowrap;
+  }
+
   .dash-traffic-value strong {
     font-size: 36px;
   }

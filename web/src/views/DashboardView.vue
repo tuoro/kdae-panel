@@ -39,7 +39,6 @@ const message = useMessage()
 const dialog = useDialog()
 
 const loading = ref(true)
-const refreshing = ref(false)
 const actionLoading = ref('')
 const levelSwitching = ref(false)
 
@@ -306,7 +305,7 @@ async function refreshTraffic(signal?: AbortSignal) {
   }
 }
 
-// 这三项都不随流量变化，只在进页面和手动刷新时取一次：诊断会真的去跑一遍
+// 这三项都不随流量变化，只在进入页面或服务动作后取一次：诊断会真的去跑一遍
 // 系统检查，面板更新检查会走网络，都不适合跟着 15 秒轮询。
 async function refreshAttention() {
   const [geoResult, diagResult, updateResult] = await Promise.allSettled([
@@ -352,12 +351,10 @@ function cancelPoll() {
 
 async function refreshAll(silent = false) {
   cancelPoll()
-  if (silent) refreshing.value = true
-  else loading.value = true
+  if (!silent) loading.value = true
   await Promise.all([refreshCore(silent), refreshTraffic()])
   await refreshAttention()
   loading.value = false
-  refreshing.value = false
   void probeLatency()
 }
 
@@ -366,14 +363,12 @@ async function poll() {
   pollInFlight = true
   const controller = new AbortController()
   pollController = controller
-  refreshing.value = true
   try {
     await Promise.all([refreshCore(true, controller.signal), refreshTraffic(controller.signal)])
   } finally {
     if (pollController === controller) {
       pollController = undefined
       pollInFlight = false
-      refreshing.value = false
     }
   }
   // 命中节点变了就重新探：缓存按 host:port 做键，新节点自然没有条目。
@@ -511,10 +506,6 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
         <NButton size="small" quaternary type="error" :disabled="actionLoading !== '' || !running"
                  :loading="actionLoading === 'stop'" @click="onMoreAction('stop')">
           <template #icon><NIcon><StopOutline /></NIcon></template>停止
-        </NButton>
-        <NButton quaternary circle size="small" :loading="refreshing" title="刷新" aria-label="刷新"
-                 @click="refreshAll(true)">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>
         </NButton>
       </div>
     </section>

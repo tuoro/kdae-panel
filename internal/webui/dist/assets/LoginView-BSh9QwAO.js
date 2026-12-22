@@ -1,1 +1,0 @@
-import{Ar as e,Ir as t,Yr as n}from"./index-CJVBoRHA.js";import{t as r}from"./AuthForm-UhJmMInu.js";var i=t({__name:`LoginView`,setup(t){return(t,i)=>(n(),e(r,{mode:`login`}))}});export{i as default};
