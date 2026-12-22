@@ -197,11 +197,11 @@ const staleNotice = computed(() => {
   return reasons.length ? `读取失败，当前显示上次数据：${reasons.join('；')}` : ''
 })
 
-const running = computed(() => data.service?.activeState === 'active')
+const running = computed(() => data.service?.activeState === 'active' || data.service?.activeState === 'reloading')
 const suspended = computed(() => data.service?.suspended === true)
 const facts = computed<UiFact[]>(() => {
   if (!data.service) return []
-  const active = data.service.activeState === 'active'
+  const active = running.value
   const status = suspended.value ? '已暂停' : active ? '运行中' : data.service.activeState === 'failed' ? '运行失败' : '未运行'
   const dot: UiFact['dot'] = suspended.value ? 'warn' : active ? 'ok' : data.service.activeState === 'failed' ? 'err' : 'off'
   const list: UiFact[] = [{ label: '状态', value: status, dot }]

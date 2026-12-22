@@ -175,6 +175,12 @@ describe('操作后的就绪判断', () => {
     expect(settledForAction(service(), connections({ source: 'api' }))).toBe(true)
   })
 
+  it('过渡态 reloading、activating、deactivating 都继续等', () => {
+    for (const state of ['reloading', 'activating', 'deactivating']) {
+      expect(settledForAction(service(state), connections({ source: 'api' }))).toBe(false)
+    }
+  })
+
   it('服务 failed 时立刻停，未运行或没有服务时不算就绪', () => {
     expect(settledForAction(service('failed'), undefined)).toBe(true)
     expect(settledForAction(service('inactive'), connections())).toBe(false)
