@@ -46,7 +46,7 @@ type Batch struct {
 	// ActiveTotal 是 kdae 在截断前报告的进行中连接总数（total_tcp + total_udp）。
 	// 官方 dae 行为不同时这些字段按缺省 0 处理，其余字段照常解析，不报错。
 	ActiveTotal int
-	// ActiveTruncated 为真表示 kdae 的进行中连接超过单页上限，缺席的不能当成已结束。
+	// ActiveTruncated 为真表示进行中的连接超过单页上限，缺席的不能当成已结束。
 	ActiveTruncated bool
 	// Closed 只含上次之后新结束的连接。
 	Closed []daeconn.Event
@@ -179,8 +179,8 @@ func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error
 	return nil
 }
 
-// RuntimeState 读取 kdae 报告的运行状态（lifecycle.state）。官方 dae 行为不一致或
-// 端点不可用时返回错误，调用方退回面板自己的记录，不影响服务状态接口。
+// RuntimeState 读取 kdae 报告的运行状态（lifecycle.state）。请求失败或端点不可用时
+// 返回错误，调用方退回面板自己的记录，不影响服务状态接口。
 func (c *Client) RuntimeState(ctx context.Context, settings daeconfig.APISettings) (string, error) {
 	var runtime struct {
 		Lifecycle struct {
@@ -242,7 +242,7 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 	}
 	batch := Batch{
 		ActiveTotal:     connections.TotalTCP + connections.TotalUDP,
-		ActiveTruncated: connections.Truncated || connections.TotalTCP > len(connections.TCP) || connections.TotalUDP > len(connections.UDP),
+		ActiveTruncated: connections.Truncated,
 	}
 	if !reachedKnown {
 		batch.CoveredSince = c.coveredSince(ctx, settings, closed)

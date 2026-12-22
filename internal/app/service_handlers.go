@@ -92,8 +92,8 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 			return
 		}
 		suspended := controlState.isSuspended(status)
-		if runtimeSuspended, known := runtimeSuspended(request.Context(), runtime, configuration, status); known {
-			suspended = runtimeSuspended
+		if suspendedByDae, known := runtimeSuspended(request.Context(), runtime, configuration, status); known {
+			suspended = suspendedByDae
 		}
 		writeJSON(writer, http.StatusOK, serviceStatusResponse{
 			Status:    status,
@@ -223,7 +223,7 @@ func decodeOptionalJSONBody(writer http.ResponseWriter, request *http.Request, d
 }
 
 // runtimeSuspended 询问正在运行的 dae 是否已暂停，known 为假时调用方退回面板记录：
-// API 未开启、连不上、kdae 处于 reloading 等过渡态，或官方 dae 的接口行为不一致。
+// API 未开启、连不上、kdae 处于 reloading 等过渡态，或运行状态端点不可用。
 func runtimeSuspended(ctx context.Context, client serviceRuntimeClient, configuration configReader, status host.Status) (suspended, known bool) {
 	if client == nil || configuration == nil || status.MainPID <= 0 || status.ActiveState != "active" {
 		return false, false

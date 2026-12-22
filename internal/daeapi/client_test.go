@@ -112,10 +112,11 @@ func TestRuntimeStateReadsLifecycle(t *testing.T) {
 	}
 }
 
+// 总数取 kdae 报告的 total_tcp + total_udp；截断标记沿用 kdae 的 truncated 定义。
 func TestCollectReportsActiveTotals(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{
-		connections: fmt.Sprintf(`{"truncated":false,"total_tcp":1000,"total_udp":25,
+		connections: fmt.Sprintf(`{"truncated":true,"total_tcp":1001,"total_udp":25,
 			"tcp":[{"id":"c_f_a","flow_id":"f_a","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
 				"outbound":"proxy","chain":["g_1","n_1"],"started_at":%q}],
 			"udp":[]}`, now.Format(time.RFC3339)),
@@ -125,7 +126,7 @@ func TestCollectReportsActiveTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.ActiveTotal != 1025 || !batch.ActiveTruncated || len(batch.Active) != 1 {
+	if batch.ActiveTotal != 1026 || !batch.ActiveTruncated || len(batch.Active) != 1 {
 		t.Fatalf("进行中连接总数或截断标记不对: %+v", batch)
 	}
 }
@@ -133,7 +134,7 @@ func TestCollectReportsActiveTotals(t *testing.T) {
 func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{
-		connections: fmt.Sprintf(`{"truncated":true,"total_tcp":1,
+		connections: fmt.Sprintf(`{"truncated":false,"total_tcp":1,"total_udp":1,
 			"tcp":[{"id":"c_f_a","flow_id":"f_a","pname":"curl","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
 				"domain":"github.com","outbound":"proxy","chain":["g_1","n_1"],"started_at":%q,"upload_bytes":"111","download_bytes":"0"}],
 			"udp":[{"id":"c_f_b","flow_id":"f_b","pname":null,"state":"active","src":"[2001:db8::2]:5000","dst":"[2001:db8::1]:443",
@@ -151,7 +152,7 @@ func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !batch.ActiveTruncated || len(batch.Active) != 2 || len(batch.Closed) != 1 {
+	if batch.ActiveTruncated || len(batch.Active) != 2 || len(batch.Closed) != 1 {
 		t.Fatalf("批次异常: %+v", batch)
 	}
 	byID := map[string]daeconn.Event{}
