@@ -3,7 +3,7 @@
    外壳：桌面侧栏与限宽内容列，手机顶栏/底栏与 UiTabs 子页签；头部弹层使用原生 popover，只保留面板更新一种通知。 */
 import {
   Archive, ArrowRightLeft, Bell, BookOpen, Cpu, FileText, Globe,
-  LayoutGrid, LogOut, ScrollText, Settings, SlidersHorizontal, Stethoscope,
+  LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
@@ -26,43 +26,45 @@ const message = useMessage()
 
 const mainItems: NavItem[] = [
   { to: '/', label: '概览', icon: LayoutGrid },
+  { to: '/nodes', label: '节点', icon: Server },
   { to: '/connections', label: '连接', icon: ArrowRightLeft },
 ]
+const configItems: NavItem[] = [
+  { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
+  { to: '/config', label: '配置文件', icon: FileText },
+  { to: '/backups', label: '配置备份', icon: Archive },
+  { to: '/schema', label: '配置参考', icon: BookOpen },
+]
+const observeItems: NavItem[] = [
+  { to: '/logs', label: '日志', icon: ScrollText },
+  { to: '/diagnostics', label: '诊断', icon: Stethoscope },
+]
+const systemItems: NavItem[] = [
+  { to: '/versions', label: 'dae 版本', icon: Cpu },
+  { to: '/geo', label: 'Geo 数据', icon: Globe },
+  { to: '/settings', label: '面板设置', icon: Settings },
+]
 const sectionGroups: SectionGroup[] = [
-  {
-    label: '配置', icon: SlidersHorizontal,
-    items: [
-      { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
-      { to: '/config', label: '配置文件', icon: FileText },
-      { to: '/backups', label: '配置备份', icon: Archive },
-      { to: '/schema', label: '配置参考', icon: BookOpen },
-    ],
-  },
-  {
-    label: '观察', icon: ScrollText,
-    items: [
-      { to: '/logs', label: '日志', icon: ScrollText },
-      { to: '/diagnostics', label: '诊断', icon: Stethoscope },
-    ],
-  },
-  {
-    label: '系统', icon: Settings,
-    items: [
-      { to: '/versions', label: 'dae 版本', icon: Cpu },
-      { to: '/geo', label: 'Geo 数据', icon: Globe },
-      { to: '/settings', label: '面板设置', icon: Settings },
-    ],
-  },
+  { label: '配置', icon: SlidersHorizontal, items: configItems },
+  { label: '观察', icon: ScrollText, items: observeItems },
+  { label: '系统', icon: Settings, items: systemItems },
 ]
 const navGroups: NavGroup[] = [{ label: '', items: mainItems }, ...sectionGroups]
 const mobileNav: Array<{ to: string; label: string; icon: Component; section: string }> = [
-  ...mainItems.map((item) => ({ ...item, section: '' })),
-  ...sectionGroups.map((group) => ({ to: group.items[0].to, label: group.label, icon: group.icon, section: group.label })),
+  { to: '/', label: '概览', icon: LayoutGrid, section: '' },
+  { to: '/nodes', label: '节点', icon: Server, section: '' },
+  { to: '/connections', label: '连接', icon: ArrowRightLeft, section: '' },
+  { to: '/proxy', label: '配置', icon: SlidersHorizontal, section: '配置' },
+  { to: '/versions', label: '系统', icon: Settings, section: '系统' },
 ]
-
+// 手机上「观察」并入「系统」子页签；桌面侧栏仍保留原来的分组。
+const mobileSectionGroups: SectionGroup[] = [
+  { label: '配置', icon: SlidersHorizontal, items: configItems },
+  { label: '系统', icon: Settings, items: [...systemItems, ...observeItems] },
+]
 const allItems = navGroups.flatMap((group) => group.items)
 const currentNavItem = computed(() => allItems.find((item) => item.to === route.path) ?? null)
-const activeSection = computed(() => navGroups.find((group) => group.label && group.items.some((item) => item.to === route.path)) ?? null)
+const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => item.to === route.path)) ?? null)
 const sectionTabItems = computed<UiTabItem[]>(() => activeSection.value?.items.map((item) => ({ value: item.to, label: item.label })) ?? [])
 const shellHeading = computed(() => route.name === 'dashboard' ? currentNavItem.value?.label ?? '' : '')
 const username = computed(() => auth.user?.username || '')

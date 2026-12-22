@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
-import { Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
+import { Check, Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
@@ -135,6 +135,36 @@ async function openConfirm() {
         <UiEmpty :icon="ScrollText" title="没有符合条件的日志" desc="试试换个搜索词或级别。" />
         <div class="ui-kit__stack">
           <UiSkeleton :lines="3" label="骨架示例" />
+        </div>
+      </div>
+    </section>
+    <section class="ui-kit__section">
+      <h2>标签 / 节点格</h2>
+      <div class="ui-kit__stack">
+        <div class="ui-kit__row">
+          <span class="ui-tag ui-tag--unknown nd-tag">手动选择</span>
+          <span class="ui-tag ui-tag--warning nd-tag">已固定</span>
+          <span class="ui-tag ui-tag--error">故障</span>
+          <span class="ui-tag ui-tag--warning">注意</span>
+          <span class="ui-tag ui-tag--unknown">未知</span>
+        </div>
+        <div class="ui-kit__grid">
+          <button class="ui-node" type="button" aria-pressed="true">
+            <span class="ui-node__name">日本 03 IEPL <Check :size="14" aria-hidden="true" /></span>
+            <span class="ui-node__ms">49 ms</span>
+          </button>
+          <button class="ui-node" type="button" aria-pressed="false">
+            <span class="ui-node__name">香港 05</span>
+            <span class="ui-node__ms ui-node__ms--bad">不可用</span>
+          </button>
+          <button class="ui-node" type="button" aria-pressed="false">
+            <span class="ui-node__name">加拿大 01</span>
+            <span class="ui-node__ms ui-node__ms--off">未检测</span>
+          </button>
+          <button class="ui-node" type="button" aria-pressed="false">
+            <span class="ui-node__name">香港 01 <span class="ui-tag ui-tag--unknown nd-tag">无 UDP</span></span>
+            <span class="ui-node__ms">38 ms</span>
+          </button>
         </div>
       </div>
     </section>

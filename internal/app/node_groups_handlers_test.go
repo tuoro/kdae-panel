@@ -222,10 +222,10 @@ func groupsFixture(fake *fakeNodeGroupsDae) {
 	fake.pageNext["page-2"] = nil
 	fake.nodesPages[""] = []map[string]any{
 		{"id": "n1", "name": "香港 01", "protocol": "shadowsocks", "subscription_tag": "sub-a", "group_ids": []string{"g_selector", "g_urltest"}, "health": []map[string]any{
-			{"transport": "tcp", "purpose": "data", "ip_version": "ipv4", "warmth": "unknown", "measurement": "http_headers", "sample_source": "probe", "state": "healthy", "latency_ms": 5.0, "moving_avg_ms": 4.0, "avg10_ms": 4.5, "observed_at": "2026-12-22T09:18:16Z", "error": nil},
+			{"transport": "tcp", "purpose": "data", "ip_version": "ipv4", "warmth": "unknown", "measurement": "http_headers", "sample_source": "probe", "state": "healthy", "latency_ms": 5.0, "moving_avg_ms": 4.0, "avg10_ms": 4.5, "observed_at": "2026-12-22T09:18:10Z", "error": nil},
 			{"transport": "tcp", "purpose": "data", "ip_version": "ipv6", "warmth": "unknown", "measurement": "http_headers", "sample_source": "probe", "state": "healthy", "latency_ms": 2.65979, "moving_avg_ms": 2.131057, "avg10_ms": 2.9322205, "observed_at": "2026-12-22T09:18:16Z", "error": nil},
-			{"transport": "udp", "purpose": "data", "ip_version": "ipv6", "warmth": "unknown", "state": "healthy", "latency_ms": 30.0, "observed_at": "2026-12-22T09:18:16Z", "error": nil},
-			{"transport": "tcp", "purpose": "dns", "ip_version": "ipv4", "state": "healthy", "latency_ms": 1.0, "error": nil},
+			{"transport": "udp", "purpose": "data", "ip_version": "ipv6", "warmth": "unknown", "state": "healthy", "latency_ms": 30.0, "observed_at": "2026-12-22T09:18:12Z", "error": nil},
+			{"transport": "tcp", "purpose": "dns", "ip_version": "ipv4", "state": "healthy", "latency_ms": 1.0, "observed_at": "2026-12-22T09:18:30Z", "error": nil},
 		}},
 		{"id": "n2", "name": "日本 02", "protocol": "vless", "subscription_tag": "sub-a", "group_ids": []string{"g_selector", "g_urltest"}, "health": []map[string]any{}},
 	}
@@ -269,11 +269,13 @@ func TestNodeGroupsMergesNodesAndHealth(t *testing.T) {
 		t.Fatalf("members 顺序应跟 /nodes: %+v %+v", selector.Members, fixed.Members)
 	}
 	n1 := response.Nodes[0]
-	if n1.TCP == nil || n1.TCP.State != "healthy" || n1.TCP.LatencyMS == nil || *n1.TCP.LatencyMS != 2.65979 {
-		t.Fatalf("TCP 健康合并/最小延迟错误: %+v", n1.TCP)
+	if n1.TCP == nil || n1.TCP.State != "healthy" || n1.TCP.LatencyMS == nil || *n1.TCP.LatencyMS != 2.65979 ||
+		n1.TCP.At == nil || *n1.TCP.At != time.Date(2026, 12, 22, 9, 18, 16, 0, time.UTC).Unix() {
+		t.Fatalf("TCP 健康合并/最小延迟/最新时间错误: %+v", n1.TCP)
 	}
-	if n1.UDP == nil || n1.UDP.State != "healthy" || n1.UDP.LatencyMS == nil || *n1.UDP.LatencyMS != 30 {
-		t.Fatalf("UDP IPv6-only 健康合并错误: %+v", n1.UDP)
+	if n1.UDP == nil || n1.UDP.State != "healthy" || n1.UDP.LatencyMS == nil || *n1.UDP.LatencyMS != 30 ||
+		n1.UDP.At == nil || *n1.UDP.At != time.Date(2026, 12, 22, 9, 18, 12, 0, time.UTC).Unix() {
+		t.Fatalf("UDP IPv6-only 健康合并/时间错误: %+v", n1.UDP)
 	}
 	if response.Nodes[1].TCP != nil || response.Nodes[1].UDP != nil {
 		t.Fatalf("从未探测应为 null: %+v", response.Nodes[1])
@@ -352,8 +354,8 @@ func TestNodeGroupsProbeResults(t *testing.T) {
 		`{"status":"running","result":{"results":[]}}`,
 		`{"status":"succeeded","result":{"results":[` +
 			`{"member_id":"n1","resolved_leaf_node_id":null,"kind":"http","purpose":"data","transport":"tcp","ip_version":"ipv4","warmth":"unknown","state":"healthy","latency_ms":2.65979,"health_updated":false,"error":null,"observed_at":"2026-12-22T09:18:16Z"},` +
-			`{"member_id":"n2","resolved_leaf_node_id":null,"kind":"http","purpose":"data","transport":"tcp","ip_version":"ipv4","warmth":"unknown","state":"unavailable","latency_ms":null,"health_updated":false,"error":"Head \"http://192.0.2.1/\": dial tcp 192.0.2.9:1080: connect: no route to host","observed_at":"2026-12-22T09:18:16Z"},` +
-			`{"member_id":"n3","resolved_leaf_node_id":null,"kind":"http","purpose":"data","transport":"tcp","ip_version":"ipv4","warmth":"unknown","state":"unknown","latency_ms":null,"health_updated":false,"error":null,"observed_at":"2026-12-22T09:18:16Z"}` +
+			`{"member_id":"n2","resolved_leaf_node_id":null,"kind":"http","purpose":"data","transport":"tcp","ip_version":"ipv4","warmth":"unknown","state":"unavailable","latency_ms":null,"health_updated":false,"error":"Head \"http://192.0.2.1/\": dial tcp 192.0.2.9:1080: connect: no route to host","observed_at":"2026-12-22T09:18:17Z"},` +
+			`{"member_id":"n3","resolved_leaf_node_id":null,"kind":"http","purpose":"data","transport":"tcp","ip_version":"ipv4","warmth":"unknown","state":"unknown","latency_ms":null,"health_updated":false,"error":null,"observed_at":"2026-12-22T09:18:18Z"}` +
 			`]}}`,
 	}
 	handler, _ := newNodeGroupsRouter(t, fake, true)
@@ -368,8 +370,11 @@ func TestNodeGroupsProbeResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(body.Results) != 3 || body.Results[0].ID != "n1" || body.Results[0].State != "healthy" || body.Results[0].LatencyMS == nil || *body.Results[0].LatencyMS != 2.65979 ||
+		body.Results[0].At == nil || *body.Results[0].At != time.Date(2026, 12, 22, 9, 18, 16, 0, time.UTC).Unix() ||
 		body.Results[1].State != "unavailable" || body.Results[1].Error != `Head "http://192.0.2.1/": dial tcp 192.0.2.9:1080: connect: no route to host` ||
-		body.Results[2].State != "unknown" || body.Results[2].LatencyMS != nil || body.Results[2].Error != "" {
+		body.Results[1].At == nil || *body.Results[1].At != time.Date(2026, 12, 22, 9, 18, 17, 0, time.UTC).Unix() ||
+		body.Results[2].State != "unknown" || body.Results[2].LatencyMS != nil || body.Results[2].Error != "" ||
+		body.Results[2].At == nil || *body.Results[2].At != time.Date(2026, 12, 22, 9, 18, 18, 0, time.UTC).Unix() {
 		t.Fatalf("probe results=%+v", body.Results)
 	}
 	if fake.polls != 2 {

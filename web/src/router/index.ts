@@ -23,6 +23,7 @@ const router = createRouter({
       component: () => import('../components/AppShell.vue'),
       children: [
         { path: '', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
+        { path: 'nodes', name: 'nodes', component: () => import('../views/NodesView.vue') },
         { path: 'connections', name: 'connections', component: () => import('../views/ConnectionsView.vue') },
         {
           path: '',

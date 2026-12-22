@@ -103,8 +103,9 @@ export function getJSON<T>(path: string, options: Pick<APIRequestOptions, 'signa
   return apiRequest<T>(path, options)
 }
 
-export function postJSON<T>(path: string, payload?: unknown): Promise<T> {
+export function postJSON<T>(path: string, payload?: unknown, options: Pick<APIRequestOptions, 'signal' | 'timeoutMs'> = {}): Promise<T> {
   return apiRequest<T>(path, {
+    ...options,
     method: 'POST',
     body: payload === undefined ? undefined : JSON.stringify(payload),
   })
@@ -114,17 +115,19 @@ export function postForm<T>(path: string, payload: FormData): Promise<T> {
   return apiRequest<T>(path, { method: 'POST', body: payload })
 }
 
-export function putJSON<T>(path: string, payload: unknown): Promise<T> {
+export function putJSON<T>(path: string, payload: unknown, options: Pick<APIRequestOptions, 'signal' | 'timeoutMs'> = {}): Promise<T> {
   return apiRequest<T>(path, {
+    ...options,
     method: 'PUT',
     body: JSON.stringify(payload),
   })
 }
 
-export function deleteJSON<T>(path: string, payload: unknown): Promise<T> {
+export function deleteJSON<T>(path: string, payload?: unknown, options: Pick<APIRequestOptions, 'signal' | 'timeoutMs'> = {}): Promise<T> {
   return apiRequest<T>(path, {
+    ...options,
     method: 'DELETE',
-    body: JSON.stringify(payload),
+    body: payload === undefined ? undefined : JSON.stringify(payload),
   })
 }
 

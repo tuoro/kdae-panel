@@ -5,6 +5,8 @@ export interface UiFact {
   value: string
   dot?: 'ok' | 'warn' | 'err' | 'off'
   lead?: string
+  /** 手机事实行使用的完整文案；桌面仍用 label + value。 */
+  mobile?: string
 }
 
 defineProps<{ facts: readonly UiFact[] }>()
@@ -16,6 +18,7 @@ defineProps<{ facts: readonly UiFact[] }>()
       <span class="ui-lbl">{{ fact.label }}</span>
       <span v-if="fact.lead" class="ui-fact__lead">{{ fact.lead }}</span>
       <b><i v-if="fact.dot" class="ui-dot" :class="`ui-dot--${fact.dot}`" aria-hidden="true" />{{ fact.value }}</b>
+      <span v-if="fact.mobile" class="ui-fact__mobile">{{ fact.mobile }}</span>
     </div>
   </div>
 </template>

@@ -33,6 +33,7 @@ type Group struct {
 type NodeHealth struct {
 	State     string   `json:"state"`
 	LatencyMS *float64 `json:"latencyMs"`
+	At        *int64   `json:"at"`
 }
 
 type Node struct {
@@ -53,6 +54,7 @@ type ProbeResult struct {
 	ID        string   `json:"id"`
 	State     string   `json:"state"`
 	LatencyMS *float64 `json:"latencyMs"`
+	At        *int64   `json:"at"`
 	Error     string   `json:"error"`
 }
 
@@ -66,10 +68,11 @@ type daeNode struct {
 }
 
 type daeHealth struct {
-	Transport string   `json:"transport"`
-	Purpose   string   `json:"purpose"`
-	State     string   `json:"state"`
-	LatencyMS *float64 `json:"latency_ms"`
+	Transport  string   `json:"transport"`
+	Purpose    string   `json:"purpose"`
+	State      string   `json:"state"`
+	LatencyMS  *float64 `json:"latency_ms"`
+	ObservedAt string   `json:"observed_at"`
 }
 
 type daeGroupSummary struct {
@@ -99,10 +102,11 @@ type daeGroupDetail struct {
 }
 
 type daeProbeResult struct {
-	MemberID  string   `json:"member_id"`
-	State     string   `json:"state"`
-	LatencyMS *float64 `json:"latency_ms"`
-	Error     string   `json:"error"`
+	MemberID   string   `json:"member_id"`
+	State      string   `json:"state"`
+	LatencyMS  *float64 `json:"latency_ms"`
+	ObservedAt string   `json:"observed_at"`
+	Error      string   `json:"error"`
 }
 
 // walkNodes 翻页读取 /nodes；连接名称解析和分组共用这一份翻页循环。
@@ -127,6 +131,18 @@ func (c *Client) walkNodes(ctx context.Context, settings daeconfig.APISettings, 
 	return nil
 }
 
+func observedUnix(value string) *int64 {
+	if value == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return nil
+	}
+	seconds := parsed.Unix()
+	return &seconds
+}
+
 func mergeHealth(records []daeHealth, transport string) *NodeHealth {
 	var health *NodeHealth
 	for _, record := range records {
@@ -135,6 +151,9 @@ func mergeHealth(records []daeHealth, transport string) *NodeHealth {
 		}
 		if health == nil {
 			health = &NodeHealth{State: "unavailable"}
+		}
+		if observed := observedUnix(record.ObservedAt); observed != nil && (health.At == nil || *observed > *health.At) {
+			health.At = observed
 		}
 		if record.State == "healthy" {
 			health.State = "healthy"
@@ -242,7 +261,8 @@ func (c *Client) ProbeGroup(ctx context.Context, settings daeconfig.APISettings,
 			results := make([]ProbeResult, len(operation.Result.Results))
 			for index, result := range operation.Result.Results {
 				results[index] = ProbeResult{
-					ID: result.MemberID, State: result.State, LatencyMS: result.LatencyMS, Error: result.Error,
+					ID: result.MemberID, State: result.State, LatencyMS: result.LatencyMS,
+					At: observedUnix(result.ObservedAt), Error: result.Error,
 				}
 			}
 			return results, nil

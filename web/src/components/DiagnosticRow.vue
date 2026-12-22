@@ -30,7 +30,7 @@ const hiddenCount = computed(() => {
       <i class="ui-dot" :class="dotClass" aria-hidden="true" />
       <span class="diag-row__title">
         <strong class="diag-name">{{ item.title }}</strong>
-        <span v-if="levelLabel" class="diag-tag" :class="`diag-tag--${item.level}`">{{ levelLabel }}</span>
+        <span v-if="levelLabel" class="ui-tag" :class="`ui-tag--${item.level}`">{{ levelLabel }}</span>
       </span>
       <span class="diag-conclusion">{{ item.summary }}</span>
       <ChevronRight v-if="openable" class="diag-chevron" :size="14" aria-hidden="true" />
