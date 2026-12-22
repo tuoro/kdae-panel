@@ -144,14 +144,12 @@ func observedUnix(value string) *int64 {
 }
 
 func mergeHealth(records []daeHealth, transport string) *NodeHealth {
-	var health *NodeHealth
+	health, checked := NodeHealth{State: "unavailable"}, 0
 	for _, record := range records {
 		if record.Purpose != "data" || record.Transport != transport {
 			continue
 		}
-		if health == nil {
-			health = &NodeHealth{State: "unavailable"}
-		}
+		checked++
 		if observed := observedUnix(record.ObservedAt); observed != nil && (health.At == nil || *observed > *health.At) {
 			health.At = observed
 		}
@@ -162,7 +160,11 @@ func mergeHealth(records []daeHealth, transport string) *NodeHealth {
 			}
 		}
 	}
-	return health
+	// dae 对 IPv4、IPv6 各记一条。没有 IPv6 的网络里它会先失败，这时 IPv4 还在测，不能下“不可用”的结论。
+	if health.State != "healthy" && checked < 2 {
+		return nil
+	}
+	return &health
 }
 
 func (c *Client) Groups(ctx context.Context, settings daeconfig.APISettings) (GroupsResponse, error) {

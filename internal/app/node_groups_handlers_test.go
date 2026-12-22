@@ -227,11 +227,14 @@ func groupsFixture(fake *fakeNodeGroupsDae) {
 			{"transport": "udp", "purpose": "data", "ip_version": "ipv6", "warmth": "unknown", "state": "healthy", "latency_ms": 30.0, "observed_at": "2026-12-22T09:18:12Z", "error": nil},
 			{"transport": "tcp", "purpose": "dns", "ip_version": "ipv4", "state": "healthy", "latency_ms": 1.0, "observed_at": "2026-12-22T09:18:30Z", "error": nil},
 		}},
-		{"id": "n2", "name": "日本 02", "protocol": "vless", "subscription_tag": "sub-a", "group_ids": []string{"g_selector", "g_urltest"}, "health": []map[string]any{}},
+		{"id": "n2", "name": "日本 02", "protocol": "vless", "subscription_tag": "sub-a", "group_ids": []string{"g_selector", "g_urltest"}, "health": []map[string]any{
+			{"transport": "tcp", "purpose": "data", "ip_version": "ipv6", "state": "unavailable", "latency_ms": nil, "observed_at": "2026-12-22T09:18:16Z", "error": "probe_failed"},
+		}},
 	}
 	fake.nodesPages["page-2"] = []map[string]any{
 		{"id": "n3", "name": "美国 03", "protocol": "trojan", "subscription_tag": "sub-b", "group_ids": []string{"g_selector", "g_fixed"}, "health": []map[string]any{
 			{"transport": "tcp", "purpose": "data", "ip_version": "ipv4", "warmth": "unknown", "measurement": "http_headers", "sample_source": "probe", "state": "unavailable", "latency_ms": nil, "observed_at": "2026-12-22T09:18:16Z", "error": "probe_failed"},
+			{"transport": "tcp", "purpose": "data", "ip_version": "ipv6", "state": "unavailable", "latency_ms": nil, "observed_at": "2026-12-22T09:18:10Z", "error": "probe_failed"},
 			{"transport": "udp", "purpose": "dns", "ip_version": "ipv4", "state": "healthy", "latency_ms": 1.0, "error": nil},
 		}},
 	}
@@ -278,7 +281,7 @@ func TestNodeGroupsMergesNodesAndHealth(t *testing.T) {
 		t.Fatalf("UDP IPv6-only 健康合并/时间错误: %+v", n1.UDP)
 	}
 	if response.Nodes[1].TCP != nil || response.Nodes[1].UDP != nil {
-		t.Fatalf("从未探测应为 null: %+v", response.Nodes[1])
+		t.Fatalf("没测过，或 IPv4 还在测，都应为 null: %+v", response.Nodes[1])
 	}
 	if response.Nodes[2].TCP == nil || response.Nodes[2].TCP.State != "unavailable" || response.Nodes[2].TCP.LatencyMS != nil || response.Nodes[2].UDP != nil {
 		t.Fatalf("unavailable 与 dns 过滤错误: %+v", response.Nodes[2])
