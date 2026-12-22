@@ -1,10 +1,18 @@
 <script setup lang="ts">
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
-import { Eye, EyeOff, TriangleAlert } from '@lucide/vue'
+import { Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
-
+import UiPageHeader from '../components/ui/UiPageHeader.vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiSelect from '../components/ui/UiSelect.vue'
+import UiEmpty from '../components/ui/UiEmpty.vue'
+import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
+import UiSkeleton from '../components/ui/UiSkeleton.vue'
+import UiExpand from '../components/ui/UiExpand.vue'
+import { useConfirm } from '../composables/useConfirm'
+import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 type Theme = 'dark' | 'light'
 const theme = ref<Theme>('dark')
 const themes: UiTabItem[] = [
@@ -13,7 +21,6 @@ const themes: UiTabItem[] = [
 ]
 watch(theme, (value) => { document.documentElement.dataset.theme = value }, { immediate: true })
 onBeforeUnmount(() => { document.documentElement.dataset.theme = 'dark' })
-
 const tabs: UiTabItem[] = [
   { value: 'overview', label: '运行情况' },
   { value: 'ranking', label: '查询排行' },
@@ -29,8 +36,12 @@ const segment = ref('all')
 const text = ref('')
 const errorText = ref('admin@')
 const visible = ref(false)
+const demoLevel = ref('info')
+const confirm = useConfirm()
+async function openConfirm() {
+  await confirm.ask({ title: '切换为 debug？', body: '保存前会校验配置，成功后重载 dae。', confirmLabel: '保存并重载' })
+}
 </script>
-
 <template>
   <main class="ui-kit">
     <header class="ui-kit__head">
@@ -40,7 +51,6 @@ const visible = ref(false)
       </div>
       <UiTabs v-model="theme" :items="themes" label="预览主题" variant="segment" />
     </header>
-
     <section class="ui-kit__section">
       <h2>按钮 / 加载</h2>
       <div class="ui-kit__row">
@@ -58,7 +68,6 @@ const visible = ref(false)
         <span class="ui-spin" aria-hidden="true"></span>
       </div>
     </section>
-
     <section class="ui-kit__section">
       <h2>输入框与字段错误</h2>
       <div class="ui-kit__grid">
@@ -86,7 +95,6 @@ const visible = ref(false)
         </div>
       </div>
     </section>
-
     <section class="ui-kit__section">
       <h2>提示条</h2>
       <div class="ui-kit__stack">
@@ -95,7 +103,29 @@ const visible = ref(false)
         <p class="ui-notice ui-notice--err" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><span>错误：用户名或密码不正确。</span></p>
       </div>
     </section>
-
+    <section class="ui-kit__section">
+      <h2>页头 / 卡片 / 下拉框</h2>
+      <UiPageHeader title="日志">
+        <template #meta><span>最近一条 15:53:07</span><span><i class="ui-dot ui-dot--warn" aria-hidden="true" />1 条警告</span></template>
+        <template #actions><UiSelect v-model="demoLevel" :options="DAE_LOG_LEVEL_OPTIONS" label="输出级别" /></template>
+      </UiPageHeader>
+      <UiCard title="卡片" desc="卡片承载可操作的整体；只是展示的数据用区块。卡片不嵌套。" flush class="ui-kit__card">
+        <div class="ui-kit__row">
+          <button class="ui-btn ui-btn--secondary" type="button" @click="openConfirm">打开确认框</button>
+          <UiNewItemsBanner label="3 条新日志" />
+        </div>
+      </UiCard>
+    </section>
+    <section class="ui-kit__section">
+      <h2>空状态 / 骨架 / 折叠</h2>
+      <div class="ui-kit__grid">
+        <UiEmpty :icon="ScrollText" title="没有符合条件的日志" desc="试试换个搜索词或级别。" />
+        <div class="ui-kit__stack">
+          <UiSkeleton :lines="3" label="骨架示例" />
+          <UiExpand summary="2 项正常"><p class="ui-kit__hint">展开后可看到正常项。</p></UiExpand>
+        </div>
+      </div>
+    </section>
     <section class="ui-kit__section">
       <h2>页签与分段</h2>
       <div class="ui-kit__stack">
@@ -107,7 +137,6 @@ const visible = ref(false)
     </section>
   </main>
 </template>
-
 <style scoped>
 .ui-kit { min-height: 100dvh; padding: var(--s-6); color: var(--l-ink); background: var(--l-canvas); font-family: var(--f-body); font-size: var(--t-3); line-height: var(--lh-base); }
 .ui-kit__head { max-width: 960px; margin: 0 auto var(--s-6); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-4); }
