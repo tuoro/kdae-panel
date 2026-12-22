@@ -64,7 +64,7 @@ function notifications() {
 }
 
 async function waitForManaged(draft: ReturnType<typeof useConfigDraft>): Promise<void> {
-  await vi.waitFor(() => expect(draft.managedLoaded.value || draft.managedError.value !== '').toBe(true))
+  await vi.waitFor(() => expect(draft.managedSubscriptions.value !== null || draft.managedError.value !== '').toBe(true))
 }
 
 function mockLoad(content = BASE_CONTENT, managedResult: Promise<{ subscriptions: ManagedSubscription[] }> = Promise.resolve({ subscriptions: managed })): void {
@@ -87,9 +87,8 @@ describe('useConfigDraft', () => {
     const draft = useConfigDraft(notifications())
     await draft.load()
     await waitForManaged(draft)
-    expect(draft.managedLoaded.value).toBe(true)
-    expect(draft.managedPending.value).toBe(false)
-    expect(draft.managedSubscriptions.value.map((item) => item.tag)).toEqual(['alpha', 'beta'])
+    expect(draft.managedError.value).toBe('')
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
     expect(draft.dirty.value).toBe(false)
     expect(draft.userDirty.value).toBe(false)
 
@@ -101,7 +100,7 @@ describe('useConfigDraft', () => {
       apply: false,
       managedSubscriptions: [{ tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B' }],
     })
-    expect(draft.managedSubscriptions.value.map((item) => item.tag)).toEqual(['alpha', 'beta'])
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
     expect(draft.dirty.value).toBe(false)
 
     draft.content.value = BASE_CONTENT
@@ -124,12 +123,11 @@ describe('useConfigDraft', () => {
     await draft.load()
     expect(draft.loading.value).toBe(false)
     expect(draft.content.value).toBe(BASE_CONTENT)
-    expect(draft.managedPending.value).toBe(true)
-    expect(draft.managedLoaded.value).toBe(false)
+    expect(draft.managedSubscriptions.value).toBeNull()
+    expect(draft.managedError.value).toBe('')
 
     resolveManaged({ subscriptions: managed })
-    await vi.waitFor(() => expect(draft.managedPending.value).toBe(false))
-    expect(draft.managedLoaded.value).toBe(true)
+    await vi.waitFor(() => expect(draft.managedSubscriptions.value).not.toBeNull())
     expect(draft.managedSubscriptions.value).toHaveLength(2)
   })
 
@@ -230,8 +228,7 @@ describe('useConfigDraft', () => {
     await waitForManaged(draft)
     expect(draft.content.value).toBe(BASE_CONTENT)
     expect(draft.loading.value).toBe(false)
-    expect(draft.managedLoaded.value).toBe(false)
-    expect(draft.managedPending.value).toBe(false)
+    expect(draft.managedSubscriptions.value).toBeNull()
     expect(draft.managedError.value).toBe('托管订阅服务不可用')
     expect(draft.dirty.value).toBe(false)
 

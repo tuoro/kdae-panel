@@ -18,10 +18,8 @@ import {
   SaveOutline,
 } from '@vicons/ionicons5'
 import { configDraftKey, useConfigDraft } from '../composables/useConfigDraft'
-import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
-const auth = useAuthStore()
 const message = useMessage()
 const dialog = useDialog()
 const isRaw = computed(() => route.name === 'config')
@@ -38,7 +36,7 @@ const draft = useConfigDraft({
       content: '磁盘配置在你编辑期间被其他操作修改。请重新读取后合并变更，避免覆盖。',
       positiveText: '重新读取',
       negativeText: '保留当前编辑',
-      onPositiveClick: () => draft.load(),
+      onPositiveClick: () => { void draft.load() },
     })
   },
 })
@@ -49,34 +47,27 @@ const {
   validationMessage, validationError, dnsDraftAdded, document, managedError, unparsedLines,
 } = draft
 
-const VALIDATION_OK = '当前配置已通过安装版本的 dae 校验'
 const saveOverflowOptions = computed(() => [
   { label: '校验配置', key: 'validate', disabled: loading.value },
   { label: '仅保存，不重载', key: 'save', disabled: loading.value || !dirty.value },
 ])
 
 function onSaveOverflow(key: string): void {
-  if (key === 'validate') void draft.validate(VALIDATION_OK)
+  if (key === 'validate') void draft.validate()
   if (key === 'save') void draft.save(false)
 }
 
 function confirmReload(): void {
-  if (saving.value) return
-  if (!dirty.value) {
-    message.info('配置没有变化')
-    return
-  }
   dialog.success({
     title: '保存并无损重载',
     content: '面板将先调用 dae validate，校验通过后备份旧配置、原子替换并执行 dae reload。订阅链接也会随重载重新拉取。',
     positiveText: '保存并重载',
     negativeText: '取消',
-    onPositiveClick: () => draft.save(true),
+    onPositiveClick: () => { void draft.save(true) },
   })
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!userDirty.value) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -87,9 +78,7 @@ watch(userDirty, (unsaved) => {
 }, { immediate: true })
 
 onBeforeRouteLeave(async (to) => {
-  // 会话过期/主动登出要能立刻去登录页，不能被在途保存或未保存确认卡住。
-  if (to.name === 'login' || !auth.authenticated) return true
-  if (saving.value) {
+  if (to.name !== 'login' && saving.value) {
     const ok = await draft.waitForSave()
     if (!ok) return false
   }
@@ -114,7 +103,7 @@ onBeforeUnmount(() => {
         <NButton secondary :disabled="loading" @click="draft.load()">
           <template #icon><NIcon><RefreshOutline /></NIcon></template>重新读取
         </NButton>
-        <NButton :loading="validating" :disabled="loading" @click="draft.validate(VALIDATION_OK)">
+        <NButton :loading="validating" :disabled="loading" @click="draft.validate()">
           <template #icon><NIcon><CheckmarkCircleOutline /></NIcon></template>校验
         </NButton>
         <NButton class="desktop-only" :loading="saving" :disabled="loading || !dirty" @click="draft.save(false)">

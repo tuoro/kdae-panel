@@ -672,6 +672,24 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       await page.unroute('**/api/v1/config', maskConfigPathForScreenshot)
     }
 
+    await rawEditor.fill(`${originalRaw}\n# E2E 重载失败\n`)
+    await page.route('**/api/v1/config', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'configuration_apply_failed', message: 'E2E 重载失败' } }),
+      })
+    })
+    await page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' }).click()
+    await page.locator('.n-dialog').getByRole('button', { name: '保存并重载' }).click()
+    await expect(page.getByText('E2E 重载失败')).toBeVisible()
+    await expect(page.locator('.n-dialog')).toHaveCount(0)
+    await expect(rawEditor).toHaveValue(/# E2E 重载失败/)
+    await page.unroute('**/api/v1/config')
+    await rawEditor.fill(originalRaw)
+    await expect(page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' })).toBeDisabled()
+
     await page.goto('/schema')
     await expect(page.getByRole('heading', { name: '动态配置能力', level: 2 })).toBeVisible()
     await expect(page.locator('.schema-loading')).toHaveCount(0)
@@ -1838,5 +1856,22 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired')))
     await expect(page.getByRole('heading', { name: '登录面板', exact: true })).toBeVisible()
     await expect(page.getByText('登录会话已过期，请重新登录', { exact: true })).toBeVisible()
+  })
+
+  await test.step('会话过期时配置草稿仍可取消离开并保留', async () => {
+    await page.getByLabel('用户名', { exact: true }).fill('admin')
+    await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+    await page.goto('/config')
+    const editor = page.locator('.config-editor textarea')
+    await expect(editor).toHaveValue(/global \{/)
+    const original = await editor.inputValue()
+    await editor.fill(`${original}\n# 会话过期保留\n`)
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired')))
+    await expect(page).toHaveURL(/\/config$/)
+    await expect(editor).toHaveValue(/# 会话过期保留/)
+    await editor.fill(original)
   })
 })

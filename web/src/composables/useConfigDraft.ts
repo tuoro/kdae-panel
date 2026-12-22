@@ -9,7 +9,7 @@ import type {
 } from '../types/api'
 import { readSection } from '../utils/daeconf'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
-import { managedDefinitions, managedForContent } from '../utils/managedSubscriptions'
+import { managedDefinitions } from '../utils/managedSubscriptions'
 
 export interface ConfigDraftNotify {
   success: (message: string) => void
@@ -24,26 +24,18 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
   const saving = ref(false)
   const document = ref<ConfigDocument | null>(null)
   const content = ref('')
-  const originalContent = ref('')
-  const managedSubscriptions = ref<ManagedSubscription[]>([])
-  const managedLoaded = ref(false)
-  const managedPending = ref(false)
+  const openedContent = ref('')
+  const managedSubscriptions = ref<ManagedSubscription[] | null>(null)
   const managedError = ref('')
   const validationMessage = ref('')
   const validationError = ref('')
-  const dnsDraftAdded = ref(false)
   let loadGeneration = 0
   let inFlight: Promise<boolean> | null = null
 
+  const originalContent = computed(() => document.value?.content ?? '')
   const dirty = computed(() => content.value !== originalContent.value)
-  // 默认 DNS 与 404 初始草稿是打开页面时自动生成的；只有用户自己改过才拦截离开。
-  const userDirty = computed(() => {
-    if (!dnsDraftAdded.value) return content.value !== originalContent.value
-    if (document.value === null && originalContent.value === '') {
-      return content.value !== '' && content.value !== defaultConfiguration()
-    }
-    return content.value !== withDefaultDNS(originalContent.value)
-  })
+  const userDirty = computed(() => content.value !== openedContent.value)
+  const dnsDraftAdded = computed(() => openedContent.value !== originalContent.value)
   const unparsedLines = computed(
     () => readSection(content.value, 'global').unparsedLines
       + readSection(content.value, 'node').unparsedLines
@@ -54,45 +46,37 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
     try {
       const managed = await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')
       if (generation !== loadGeneration) return
-      managedLoaded.value = true
-      managedError.value = ''
       managedSubscriptions.value = managed.subscriptions
+      managedError.value = ''
     } catch (error) {
       if (generation !== loadGeneration) return
-      managedLoaded.value = false
+      managedSubscriptions.value = null
       managedError.value = error instanceof Error ? error.message : '读取托管订阅列表失败'
-      managedSubscriptions.value = []
-    } finally {
-      if (generation === loadGeneration) managedPending.value = false
     }
   }
 
   async function load(): Promise<void> {
     const generation = ++loadGeneration
     loading.value = true
-    managedPending.value = false
     validationMessage.value = ''
     validationError.value = ''
-    dnsDraftAdded.value = false
+    managedSubscriptions.value = null
+    managedError.value = ''
+    void loadManaged(generation)
     try {
-      let loaded: ConfigDocument | null = null
-      try {
-        loaded = await getJSON<ConfigDocument>('/api/v1/config')
-      } catch (error) {
-        if (!(error instanceof APIError && error.status === 404)) throw error
-      }
+      const loaded = await getJSON<ConfigDocument>('/api/v1/config')
       if (generation !== loadGeneration) return
       document.value = loaded
-      content.value = loaded ? withDefaultDNS(loaded.content) : defaultConfiguration()
-      originalContent.value = loaded?.content ?? ''
-      dnsDraftAdded.value = content.value !== originalContent.value
-      managedLoaded.value = false
-      managedError.value = ''
-      managedPending.value = true
-      if (!loaded) notify.missingDraft()
-      void loadManaged(generation)
+      openedContent.value = withDefaultDNS(loaded.content)
+      content.value = openedContent.value
     } catch (error) {
-      if (generation === loadGeneration) {
+      if (generation !== loadGeneration) return
+      if (error instanceof APIError && error.status === 404) {
+        document.value = null
+        openedContent.value = defaultConfiguration()
+        content.value = openedContent.value
+        notify.missingDraft()
+      } else {
         notify.error(error instanceof Error ? error.message : '读取配置失败')
       }
     } finally {
@@ -100,13 +84,13 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
     }
   }
 
-  async function validate(successMessage: string): Promise<void> {
+  async function validate(): Promise<void> {
     validating.value = true
     validationMessage.value = ''
     validationError.value = ''
     try {
       await postJSON('/api/v1/config/validate', { content: content.value })
-      validationMessage.value = successMessage
+      validationMessage.value = '当前配置已通过安装版本的 dae 校验'
       notify.success('配置校验通过')
     } catch (error) {
       validationError.value = error instanceof Error ? error.message : '配置校验失败'
@@ -119,24 +103,22 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
     validationMessage.value = ''
     validationError.value = ''
     // 提交的是点击那一刻的快照。请求在途时用户可能继续编辑，
-    // 因此成功后只把快照记为已保存，dirty 会如实保留其后的新改动。
-    const submitted = content.value
-    const submittedManagedLoaded = managedLoaded.value
-    const submittedManaged = managedDefinitions(managedForContent(submitted, managedSubscriptions.value))
+    // 成功后只把快照记为已保存，dirty 会如实保留其后的新改动。
+    const payload: {
+      content: string; expectedHash: string; apply: boolean
+      managedSubscriptions?: ManagedSubscriptionDefinition[]
+    } = { content: content.value, expectedHash: document.value?.hash || '', apply }
+    if (managedSubscriptions.value !== null) {
+      payload.managedSubscriptions = managedDefinitions(payload.content, managedSubscriptions.value)
+    }
     try {
-      const payload: {
-        content: string; expectedHash: string; apply: boolean
-        managedSubscriptions?: ManagedSubscriptionDefinition[]
-      } = { content: submitted, expectedHash: document.value?.hash || '', apply }
-      if (submittedManagedLoaded) payload.managedSubscriptions = submittedManaged
       const result = await putJSON<ConfigSaveResult>('/api/v1/config', payload)
-      originalContent.value = submitted
-      dnsDraftAdded.value = false
+      openedContent.value = payload.content
       document.value = {
         path: document.value?.path || '/etc/dae/config.dae',
-        content: submitted,
+        content: payload.content,
         hash: result.hash,
-        size: new Blob([submitted]).size,
+        size: new Blob([payload.content]).size,
         mode: document.value?.mode || '-rw-------',
         modifiedAt: result.savedAt,
       }
@@ -173,7 +155,7 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
 
   return {
     loading, validating, saving, document, content,
-    managedSubscriptions, managedLoaded, managedPending, managedError,
+    managedSubscriptions, managedError,
     validationMessage, validationError, dnsDraftAdded, dirty, userDirty, unparsedLines,
     load, validate, save, waitForSave,
   }
