@@ -1,0 +1,9 @@
+import{An as e,Lr as t,Ur as n,cr as r,fr as i,k as a,kr as o,lr as s,nn as c,tn as l,wn as u,zr as d}from"./index-CQjEGIfG.js";var f=/^(\d|\.)+$/,p=/(\d|\.)+/;function m(e,{c:t=1,offset:n=0,attachPx:r=!0}={}){if(typeof e==`number`){let r=(e+n)*t;return r===0?`0`:`${r}px`}if(typeof e==`string`){if(f.test(e)){let i=(Number(e)+n)*t;return r?i===0?`0`:`${i}px`:`${i}`}{let r=p.exec(e);return r?e.replace(p,String((Number(r[0])+n)*t)):e}}return e}var h=s(`icon`,`
+ height: 1em;
+ width: 1em;
+ line-height: 1em;
+ text-align: center;
+ display: inline-block;
+ position: relative;
+ fill: currentColor;
+`,[i(`color-transition`,{transition:`color .3s var(--n-bezier)`}),i(`depth`,{color:`var(--n-color)`},[r(`svg`,{opacity:`var(--n-opacity)`,transition:`opacity .3s var(--n-bezier)`})]),r(`svg`,{height:`1em`,width:`1em`})]),g={...l.props,depth:[String,Number],size:[Number,String],color:String,component:[Object,Function]},_=t({_n_icon__:!0,name:`Icon`,inheritAttrs:!1,props:g,setup(e){let{mergedClsPrefixRef:t,inlineThemeDisabled:n}=u(e),r=l(`Icon`,`-icon`,h,a,e,t),i=o(()=>{let{depth:t}=e,{common:{cubicBezierEaseInOut:n},self:i}=r.value;if(t!==void 0){let{color:e,[`opacity${t}Depth`]:r}=i;return{"--n-bezier":n,"--n-color":e,"--n-opacity":r}}return{"--n-bezier":n,"--n-color":``,"--n-opacity":``}}),s=n?c(`icon`,o(()=>`${e.depth||`d`}`),i,e):void 0;return{mergedClsPrefix:t,mergedStyle:o(()=>{let{size:t,color:n}=e;return{fontSize:m(t),color:n}}),cssVars:n?void 0:i,themeClass:s?.themeClass,onRender:s?.onRender}},render(){let{$parent:t,depth:r,mergedClsPrefix:i,component:a,onRender:o,themeClass:s}=this;return t?.$options?._n_icon__&&e(`icon`,"don't wrap `n-icon` inside `n-icon`"),o?.(),d(`i`,n(this.$attrs,{role:`img`,class:[`${i}-icon`,s,{[`${i}-icon--depth`]:r,[`${i}-icon--color-transition`]:r!==void 0}],style:[this.cssVars,this.mergedStyle]}),a?d(a):this.$slots.default?.())}});export{m as n,_ as t};

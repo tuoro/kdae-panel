@@ -21,10 +21,11 @@
 .log-head.has-source, .log-row.has-source { grid-template-columns: 100px 5rem minmax(0, 1fr); }
 .log-banner { top: var(--h-md); }
 .log-rows { min-width: 0; }
-.log-row { position: relative; display: grid; align-items: baseline; min-width: 0; padding: var(--s-1) var(--s-5); box-shadow: inset 0 -1px 0 var(--l-hair); font-family: var(--f-mono); font-size: var(--t-3); line-height: var(--log-line); }
+/* 消息折行时，时间、来源和级别点对着整条居中，不悬在第一行 */
+.log-row { position: relative; display: grid; align-items: center; min-width: 0; padding: var(--s-1) var(--s-5); box-shadow: inset 0 -1px 0 var(--l-hair); font-family: var(--f-mono); font-size: var(--t-3); line-height: var(--log-line); }
 .log-tone--error { background: var(--err-tint-l); }
 .log-tone--warning { background: var(--warn-tint-l); }
-.log-row__dot { position: absolute; top: calc(var(--s-1) + (var(--log-line) - var(--size-dot)) / 2); left: calc((var(--s-5) - var(--size-dot)) / 2); }
+.log-row__dot { position: absolute; top: calc(50% - var(--size-dot) / 2); left: calc((var(--s-5) - var(--size-dot)) / 2); }
 .log-time, .log-source { min-width: 0; color: var(--l-ink-3); font-size: inherit; }
 .log-time { white-space: nowrap; }
 .log-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
