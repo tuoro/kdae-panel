@@ -61,7 +61,7 @@ type Configuration interface {
 
 type Host interface {
 	Status(ctx context.Context) (host.Status, error)
-	Logs(ctx context.Context, limit int) ([]host.LogEntry, error)
+	ReadLogs(ctx context.Context, query host.LogQuery) ([]host.LogEntry, error)
 	Interfaces(ctx context.Context) ([]host.NetworkInterface, error)
 }
 
@@ -395,7 +395,7 @@ func (c *Collector) logItem(ctx context.Context, status *host.Status) []Item {
 		item.Level, item.Summary = LevelUnknown, "日志接口未初始化"
 		return []Item{item}
 	}
-	entries, err := c.host.Logs(ctx, 200)
+	entries, err := c.host.ReadLogs(ctx, host.LogQuery{Limit: 200})
 	if err != nil {
 		item.Level, item.Summary = LevelUnknown, "无法读取 journald 日志"
 		item.Details = []string{err.Error()}

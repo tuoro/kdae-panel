@@ -401,6 +401,7 @@ export interface LogEntry {
   message: string
   unit?: string
   pid?: string
+  cursor: string
 }
 
 export interface ConnectionEvent {

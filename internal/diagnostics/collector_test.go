@@ -41,7 +41,10 @@ type fakeHost struct {
 }
 
 func (f fakeHost) Status(context.Context) (host.Status, error) { return f.status, f.statusErr }
-func (f fakeHost) Logs(context.Context, int) ([]host.LogEntry, error) {
+func (f fakeHost) ReadLogs(_ context.Context, query host.LogQuery) ([]host.LogEntry, error) {
+	if query.After != "" {
+		return nil, nil
+	}
 	return f.logs, f.logsErr
 }
 func (f fakeHost) Interfaces(context.Context) ([]host.NetworkInterface, error) {

@@ -154,7 +154,7 @@ func (s *fakeService) Status(context.Context) (host.Status, error) {
 	}, nil
 }
 
-func (s *fakeService) Logs(context.Context, int) ([]host.LogEntry, error) {
+func (s *fakeService) ReadLogs(context.Context, host.LogQuery) ([]host.LogEntry, error) {
 	return append([]host.LogEntry(nil), s.logs...), nil
 }
 

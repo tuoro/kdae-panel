@@ -1,1 +1,0 @@
-import{Lr as e,Xr as t,jr as n}from"./index-Dlxb3G16.js";import{t as r}from"./AuthForm-BR-9ICom.js";var i=e({__name:`SetupView`,setup(e){return(e,i)=>(t(),n(r,{mode:`setup`}))}});export{i as default};

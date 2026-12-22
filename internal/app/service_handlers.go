@@ -144,7 +144,7 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 		}
 		if err != nil {
 			if hostService != nil && (action == string(host.ActionStart) || action == string(host.ActionRestart)) {
-				if entries, logErr := hostService.Logs(request.Context(), 80); logErr == nil {
+				if entries, logErr := hostService.ReadLogs(request.Context(), host.LogQuery{Limit: 80}); logErr == nil {
 					err = daediag.ExplainGeoFailure(err, entries, startedAt)
 				}
 			}
@@ -195,7 +195,13 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 			}
 			limit = parsed
 		}
-		entries, err := hostService.Logs(request.Context(), limit)
+		if limit > host.MaxLogLines {
+			limit = host.MaxLogLines
+		}
+		entries, err := hostService.ReadLogs(request.Context(), host.LogQuery{
+			After: request.URL.Query().Get("after"),
+			Limit: limit,
+		})
 		if err != nil {
 			writeAPIError(writer, http.StatusServiceUnavailable, "logs_unavailable", err.Error())
 			return

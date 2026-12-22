@@ -190,10 +190,6 @@ func (s *stubHostService) Action(_ context.Context, action host.Action) error {
 	return s.err
 }
 
-func (s *stubHostService) Logs(_ context.Context, _ int) ([]host.LogEntry, error) {
-	return append([]host.LogEntry(nil), s.logs...), s.logsErr
-}
-
 // ReadLogs 模拟 journald：不带游标时返回全部记录（回填）。测试记录没有游标，
 // 带游标的增量读取因此总是空的。
 func (s *stubHostService) ReadLogs(_ context.Context, query host.LogQuery) ([]host.LogEntry, error) {

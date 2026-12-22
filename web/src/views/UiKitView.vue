@@ -7,12 +7,15 @@ import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiSelect from '../components/ui/UiSelect.vue'
+import UiFacts from '../components/ui/UiFacts.vue'
 import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import UiExpand from '../components/ui/UiExpand.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
+import type { DiagnosticItem } from '../types/api'
+import DiagnosticRow from '../components/DiagnosticRow.vue'
 type Theme = 'dark' | 'light'
 const theme = ref<Theme>('dark')
 const themes: UiTabItem[] = [
@@ -37,6 +40,11 @@ const text = ref('')
 const errorText = ref('admin@')
 const visible = ref(false)
 const demoLevel = ref('info')
+const demoFacts = [{ label: '最近一条', value: '15:53:07' }, { label: '警告', value: '1 条', dot: 'warn' as const }]
+const demoDiagnostics: DiagnosticItem[] = [
+  { id: 'geo', category: '数据', title: 'Geo 数据', level: 'warning', summary: '面板可见目录缺少 geosite.dat', suggestion: '请先到 Geo 数据页更新数据' },
+  { id: 'service', category: '服务', title: 'dae 服务', level: 'ok', summary: '服务运行正常', details: ['状态：active/running'] },
+]
 const confirm = useConfirm()
 async function openConfirm() {
   await confirm.ask({ title: '切换为 debug？', body: '保存前会校验配置，成功后重载 dae。', confirmLabel: '保存并重载' })
@@ -106,7 +114,7 @@ async function openConfirm() {
     <section class="ui-kit__section">
       <h2>页头 / 卡片 / 下拉框</h2>
       <UiPageHeader title="日志">
-        <template #meta><span>最近一条 15:53:07</span><span><i class="ui-dot ui-dot--warn" aria-hidden="true" />1 条警告</span></template>
+        <template #meta><UiFacts :facts="demoFacts" /></template>
         <template #actions><UiSelect v-model="demoLevel" :options="DAE_LOG_LEVEL_OPTIONS" label="输出级别" /></template>
       </UiPageHeader>
       <UiCard title="卡片" desc="卡片承载可操作的整体；只是展示的数据用区块。卡片不嵌套。" flush class="ui-kit__card">
@@ -114,6 +122,12 @@ async function openConfirm() {
           <button class="ui-btn ui-btn--secondary" type="button" @click="openConfirm">打开确认框</button>
           <UiNewItemsBanner label="3 条新日志" />
         </div>
+      </UiCard>
+    </section>
+    <section class="ui-kit__section">
+      <h2>诊断行</h2>
+      <UiCard flush class="ui-kit__diag">
+        <DiagnosticRow v-for="item in demoDiagnostics" :key="item.id" :item="item" />
       </UiCard>
     </section>
     <section class="ui-kit__section">

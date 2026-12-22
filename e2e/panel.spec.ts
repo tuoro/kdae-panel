@@ -1471,28 +1471,37 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   })
 
   await test.step('日志页展示多级近期记录并保持最新在前', async () => {
-    await page.route('**/api/v1/logs?*', (route) => route.fulfill({
+    await page.route('**/api/v1/logs?*', (route) => {
+      if (new URL(route.request().url()).searchParams.has('after')) return route.fulfill({ contentType: 'application/json', body: '[]' })
+      return route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify([
-        { timestamp: '2026-08-01T08:28:31Z', priority: 6, level: 'info', message: 'level=info msg="Network online."', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:32Z', priority: 6, level: 'info', message: 'level=info msg="Subscriptions fetched" duration=812ms', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:33Z', priority: 7, level: 'debug', message: 'level=debug msg="Group selects dialer" dialer=demo-sg group=proxy network=tcp4', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:34Z', priority: 6, level: 'info', message: 'level=info msg="Control plane built" duration=386ms', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:35Z', priority: 4, level: 'warning', message: 'level=warning msg="[Reload] Serve"', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:36Z', priority: 6, level: 'info', message: 'level=info msg="Bind to LAN" interface=ens2', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:37Z', priority: 6, level: 'info', message: 'level=info msg="Bind to WAN" interface=ens2', pid: '1487' },
-        { timestamp: '2026-08-01T08:28:38Z', priority: 4, level: 'warning', message: 'level=warning msg="[Reload] Finished"', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:31Z', priority: 6, level: 'info', message: 'level=info msg="Network online."', cursor: '2026-08-01T08:28:31Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:32Z', priority: 6, level: 'info', message: 'level=info msg="Subscriptions fetched" duration=812ms', cursor: '2026-08-01T08:28:32Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:33Z', priority: 7, level: 'debug', message: 'level=debug msg="Group selects dialer" dialer=demo-sg group=proxy network=tcp4', cursor: '2026-08-01T08:28:33Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:34Z', priority: 6, level: 'info', message: 'level=info msg="Control plane built" duration=386ms', cursor: '2026-08-01T08:28:34Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:35Z', priority: 4, level: 'warning', message: 'level=warning msg="[Reload] Serve"', cursor: '2026-08-01T08:28:35Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:36Z', priority: 6, level: 'info', message: 'level=info msg="Bind to LAN" interface=ens2', cursor: '2026-08-01T08:28:36Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:37Z', priority: 6, level: 'info', message: 'level=info msg="Bind to WAN" interface=ens2', cursor: '2026-08-01T08:28:37Z', pid: '1487' },
+        { timestamp: '2026-08-01T08:28:38Z', priority: 4, level: 'warning', message: 'level=warning msg="[Reload] Finished"', cursor: '2026-08-01T08:28:38Z', pid: '1487' },
       ]),
-    }))
+    }) })
     await page.goto('/logs')
     await expect(page.getByRole('heading', { name: '日志', level: 1, exact: true })).toBeVisible()
     const logRows = page.getByRole('list', { name: '日志列表' }).getByRole('listitem')
     await expect(logRows).toHaveCount(8)
     await expect(logRows.first()).toContainText('[Reload] Finished')
     const outputLevel = page.getByRole('combobox', { name: '输出级别' })
-    await outputLevel.selectOption('info')
+    await outputLevel.focus()
+    await outputLevel.selectOption('trace')
     const confirmDialog = page.getByRole('alertdialog')
-    await expect(confirmDialog).toContainText('切换为 info？')
+    await expect(confirmDialog).toContainText('输出级别改为 trace？')
+    await page.keyboard.press('Escape')
+    await expect(confirmDialog).toHaveCount(0)
+    await expect(outputLevel).toHaveValue('debug')
+    await expect(outputLevel).toBeFocused()
+    await outputLevel.selectOption('info')
+    await expect(confirmDialog).toContainText('输出级别改为 info？')
     await expect(confirmDialog).toContainText('保存前会校验配置，成功后重载 dae。')
     await confirmDialog.getByRole('button', { name: '保存并重载' }).click()
     await expect(confirmDialog).toHaveCount(0)
@@ -1526,20 +1535,17 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }))
     await page.goto('/diagnostics')
     await expect(page.getByRole('heading', { name: '诊断', level: 1, exact: true })).toBeVisible()
-    await expect(page.getByText('基础检查通过，但有需要确认的项目')).toBeVisible()
-    const attention = page.getByRole('list', { name: '需要处理' }).locator(':scope > [role="listitem"]')
-    const healthy = page.getByRole('list', { name: '正常项' }).locator(':scope > [role="listitem"]')
-    await expect(attention).toHaveCount(2)
+    await expect(page.getByText('有几项要留意')).toBeVisible()
+    await expect(page.getByRole('list', { name: '诊断项' }).locator(':scope > [role="listitem"]')).toHaveCount(6)
     await expect(page.getByText('如果路由使用 geosite，请先到 Geo 数据页更新数据')).toBeVisible()
     await expect(page.locator('.diagnostics-count')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '查看完整运行日志' })).toHaveCount(0)
-    await expect(healthy.first()).toBeHidden()
-    await page.getByText('4 项正常', { exact: true }).click()
-    await expect(healthy).toHaveCount(4)
-    await expect(healthy.first()).toBeVisible()
+    await expect(page.getByText('当前配置已通过 dae validate')).toBeHidden()
+    await page.getByText('当前配置', { exact: true }).click()
+    await expect(page.getByText('当前配置已通过 dae validate')).toBeVisible()
     await expect(page.getByText('路径：/etc/dae/config.dae')).toBeVisible()
-    await page.getByText('4 项正常', { exact: true }).click()
-    await expect(healthy.first()).toBeHidden()
+    await page.getByText('当前配置', { exact: true }).click()
+    await expect(page.getByText('当前配置已通过 dae validate')).toBeHidden()
     await capture(page, 'diagnostics.png', 1600, 1120)
   })
 
@@ -1693,19 +1699,21 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
 
     await page.goto('/diagnostics')
     await expect(page.getByRole('heading', { name: '诊断', level: 1, exact: true })).toBeVisible()
-    await expect(page.getByRole('list', { name: '需要处理' }).locator(':scope > [role="listitem"]')).toHaveCount(2)
+    await expect(page.getByRole('list', { name: '诊断项' }).locator(':scope > [role="listitem"]')).toHaveCount(6)
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await page.unroute('**/api/v1/diagnostics/report')
 
-    await page.route('**/api/v1/logs?*', (route) => route.fulfill({
+    await page.route('**/api/v1/logs?*', (route) => {
+      if (new URL(route.request().url()).searchParams.has('after')) return route.fulfill({ contentType: 'application/json', body: '[]' })
+      return route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify([
-        { timestamp: '2026-07-30T10:00:00Z', priority: 3, level: 'error', message: '较早的错误', pid: '101' },
-        { timestamp: '2026-07-30T10:01:00Z', priority: 6, level: 'info', message: '中间的信息', pid: '101' },
-        { timestamp: '2026-07-30T10:02:00Z', priority: 7, level: 'debug', message: '最新的调试', pid: '101' },
+        { timestamp: '2026-07-30T10:00:00Z', priority: 3, level: 'error', message: '较早的错误', cursor: '2026-07-30T10:00:00Z', pid: '101' },
+        { timestamp: '2026-07-30T10:01:00Z', priority: 6, level: 'info', message: '中间的信息', cursor: '2026-07-30T10:01:00Z', pid: '101' },
+        { timestamp: '2026-07-30T10:02:00Z', priority: 7, level: 'debug', message: '最新的调试', cursor: '2026-07-30T10:02:00Z', pid: '101' },
       ]),
-    }))
+    }) })
     await page.goto('/logs')
     await expect(page.getByRole('heading', { name: '日志', level: 1, exact: true })).toBeVisible()
     await expect(page.getByRole('list', { name: '日志列表' }).getByRole('listitem')).toHaveCount(3)
