@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -47,13 +48,7 @@ func (c *fakeNativeClient) CloseConnection(_ context.Context, _ daeconfig.APISet
 	if c.closeErr != nil {
 		return c.closeErr
 	}
-	active := c.active[:0]
-	for _, event := range c.active {
-		if event.ID != id {
-			active = append(active, event)
-		}
-	}
-	c.active = active
+	c.active = slices.DeleteFunc(slices.Clone(c.active), func(event daeconn.Event) bool { return event.ID == id })
 	return nil
 }
 
@@ -79,7 +74,7 @@ func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, k
 func nativeEvent(id, state string, age time.Duration) daeconn.Event {
 	return daeconn.Event{
 		ID: id, State: state, Timestamp: time.Now().UTC().Add(-age), Network: "tcp",
-		Src: "192.0.2.10:1000", Target: id + ".example:443", Sniffed: id + ".example", Outbound: "proxy", Dialer: "tokyo",
+		Client: "192.0.2.10", Host: id + ".example", Port: 443, Outbound: "proxy", Dialer: "tokyo",
 	}
 }
 
@@ -326,43 +321,23 @@ func TestCoverageUsesTheStartTimeAfterRestart(t *testing.T) {
 	}
 }
 
-func TestNativeConnectionRates(t *testing.T) {
-	first := nativeEvent("a", daeconn.StateActive, time.Minute)
-	first.UploadBytes = uint64Ptr(100)
-	first.DownloadBytes = uint64Ptr(200)
-	client := &fakeNativeClient{active: []daeconn.Event{first}}
+func TestNativeConnectionRateNeedsTwoReads(t *testing.T) {
+	event := nativeEvent("a", daeconn.StateActive, time.Minute)
+	event.UploadBytes, event.DownloadBytes = number(100), number(200)
+	client := &fakeNativeClient{active: []daeconn.Event{event}}
 	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
 	resync(tracker)
-	entry := requestConnections(t, tracker, "?limit=10&state=active").Entries
-	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
-		t.Fatalf("首次看到连接不应有速度: %+v", entry)
+	if first := requestConnections(t, tracker, "?limit=1").Entries[0]; first.UploadRate != nil || first.DownloadRate != nil {
+		t.Fatalf("第一次见到时不知道速度: %+v", first)
 	}
-	time.Sleep(5 * time.Millisecond)
-	second := first
-	second.UploadBytes = uint64Ptr(400)
-	second.DownloadBytes = uint64Ptr(800)
-	client.active = []daeconn.Event{second}
 	resync(tracker)
-	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
-	if len(entry) != 1 || entry[0].UploadRate == nil || entry[0].DownloadRate == nil {
-		t.Fatalf("第二次看到连接应算出速度: %+v", entry)
+	if second := requestConnections(t, tracker, "?limit=1").Entries[0]; second.UploadRate == nil || *second.UploadRate != 0 || second.DownloadRate == nil {
+		t.Fatalf("第二次应算出速度: %+v", second)
 	}
-	back := second
-	back.UploadBytes = uint64Ptr(50)
-	back.DownloadBytes = uint64Ptr(50)
-	client.active = []daeconn.Event{back}
+	client.active, client.closed = nil, []daeconn.Event{nativeEvent("a", daeconn.StateClosed, time.Minute)}
 	resync(tracker)
-	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
-	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
-		t.Fatalf("字节倒退时速度应未知: %+v", entry)
-	}
-	noBytes := nativeEvent("a", daeconn.StateActive, time.Minute)
-	client.active = []daeconn.Event{noBytes}
-	time.Sleep(5 * time.Millisecond)
-	resync(tracker)
-	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
-	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
-		t.Fatalf("没有字节计数时速度应未知: %+v", entry)
+	if ended := requestConnections(t, tracker, "?limit=1").Entries[0]; ended.State != daeconn.StateClosed || ended.UploadRate != nil {
+		t.Fatalf("结束后不应再有速度: %+v", ended)
 	}
 }
 

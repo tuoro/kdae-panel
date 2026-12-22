@@ -16,9 +16,6 @@ import (
 )
 
 const (
-	connectionsMaxEntries   = 2000
-	connectionsWindow       = 15 * time.Minute
-	connectionsMaxBuckets   = 240
 	kdaeDebugLogRevision    = 1148
 	connectionLogLevelRetry = 30 * time.Second
 	minimumCommitIDLength   = 6
@@ -117,14 +114,15 @@ func registerConnectionRoutes(
 		dae: daeService, host: hostService, configuration: configuration,
 		store:  daeconn.NewStore(),
 		native: native, outline: outline, source: connectionSourceLog,
-		accepted:        daeconn.NewTimeline(connectionsWindow),
-		dropped:         daeconn.NewTimeline(connectionsWindow),
+		accepted:        daeconn.NewTimeline(daeconn.Window),
+		dropped:         daeconn.NewTimeline(daeconn.Window),
 		collectInterval: connectionCollectInterval,
 		batchSize:       host.MaxLogBatch,
 	}
 	router.HandleFunc("GET /api/v1/connections", tracker.handleList)
-	router.HandleFunc("DELETE /api/v1/connections", tracker.handleDisconnectMatching)
-	router.HandleFunc("DELETE /api/v1/connections/{id}", tracker.handleDisconnectOne)
+	disconnect := daeRouteHandler(configuration, tracker.handleDisconnect)
+	router.HandleFunc("DELETE /api/v1/connections", disconnect)
+	router.HandleFunc("DELETE /api/v1/connections/{id}", disconnect)
 	return tracker
 }
 
@@ -220,27 +218,6 @@ func validCommitID(value string) bool {
 	return true
 }
 
-func buildConnectionSeries(count func(from, to time.Time) int, end time.Time, window time.Duration, buckets int) []connectionBucket {
-	if buckets < 1 || window <= 0 {
-		return nil
-	}
-	start := end.Add(-window)
-	width := window / time.Duration(buckets)
-	if width <= 0 {
-		return nil
-	}
-	series := make([]connectionBucket, buckets)
-	for index := range series {
-		from := start.Add(time.Duration(index) * width)
-		to := from.Add(width)
-		if index == buckets-1 {
-			to = end
-		}
-		series[index] = connectionBucket{At: from, Count: count(from, to)}
-	}
-	return series
-}
-
 // connectionState 是某一刻采集状态的只读副本。
 type connectionState struct {
 	source          string
@@ -252,11 +229,12 @@ type connectionState struct {
 	rate            *daeapi.Bytes
 }
 
-func (tracker *connectionTracker) stateLocked() connectionState {
-	var rate *daeapi.Bytes
-	if tracker.nativeState.rate != nil {
-		copied := *tracker.nativeState.rate
-		rate = &copied
+// refresh 在上次采集早于 maxAge 之前时补采一次，返回采集状态。
+func (tracker *connectionTracker) refresh(ctx context.Context, maxAge time.Duration) connectionState {
+	tracker.syncMu.Lock()
+	defer tracker.syncMu.Unlock()
+	if time.Since(tracker.syncedAt) > maxAge {
+		tracker.syncLocked(ctx)
 	}
 	return connectionState{
 		source: tracker.source,
@@ -268,26 +246,8 @@ func (tracker *connectionTracker) stateLocked() connectionState {
 		coverage:        tracker.coverage,
 		activeTotal:     tracker.nativeState.activeTotal,
 		activeTruncated: tracker.nativeState.activeTruncated,
-		rate:            rate,
+		rate:            tracker.nativeState.rate,
 	}
-}
-
-// refresh 在数据比 connectionFreshness 旧时补采一次，返回采集状态。
-func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
-	tracker.syncMu.Lock()
-	defer tracker.syncMu.Unlock()
-	if tracker.syncedAt.IsZero() || time.Since(tracker.syncedAt) > connectionFreshness {
-		tracker.syncLocked(ctx)
-	}
-	return tracker.stateLocked()
-}
-
-// refreshNow 强制重采一次，断开连接之后必须用。
-func (tracker *connectionTracker) refreshNow(ctx context.Context) connectionState {
-	tracker.syncMu.Lock()
-	defer tracker.syncMu.Unlock()
-	tracker.syncLocked(ctx)
-	return tracker.stateLocked()
 }
 
 // syncLocked 采集一轮。开启了 dae 的 API 就从 API 读；否则从游标之后读取新日志并计入

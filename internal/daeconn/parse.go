@@ -1,11 +1,12 @@
-// Package daeconn 从 dae 的公开输出推导连接活动。
+// Package daeconn 从 dae 的公开输出读取连接记录。
 //
 // 日志提供连接建立流水；API 提供进行中与最近结束的连接。
 package daeconn
 
 import (
+	"cmp"
+	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,27 +26,50 @@ type ParseOptions struct {
 	CurrentPID string
 }
 
-// Event 是 dae 在连接建立时输出的元数据。
+// Event 是一条连接。地址在读入时就拆好，之后的筛选、统计和页面都不再解析。
 type Event struct {
+	// ID 是 dae 给的编号；日志没有编号，由那一行的内容拼成。
+	ID        string    `json:"id"`
 	Timestamp time.Time `json:"at"`
-	Network   string    `json:"network"`
-	Src       string    `json:"src"`
-	Target    string    `json:"dst"`
-	DstAddr   string    `json:"dstAddr,omitempty"`
-	Sniffed   string    `json:"sniffed,omitempty"`
-	Outbound  string    `json:"outbound,omitempty"`
-	Dialer    string    `json:"dialer,omitempty"`
-	Pname     string    `json:"pname,omitempty"`
-	Mac       string    `json:"mac,omitempty"`
+	Network   string    `json:"network"` // tcp 或 udp
+	Client    string    `json:"client"`
+	Mac       string    `json:"-"`
+	// Host 是域名，没有就是 IP。一个 UDP 会话可以对应多个目标，这时三项都为空。
+	Host     string `json:"host,omitempty"`
+	Port     uint16 `json:"port,omitempty"`
+	Address  string `json:"address,omitempty"`
+	Outbound string `json:"group,omitempty"`
+	Dialer   string `json:"node,omitempty"`
+	Pname    string `json:"process,omitempty"`
 
 	// 以下字段只有从 dae 的 API 读取时才有；日志只在建立时写一行，给不出后续状态。
-	ID            string     `json:"id,omitempty"`
 	State         string     `json:"state,omitempty"`
 	EndedAt       *time.Time `json:"endedAt,omitempty"`
-	UploadBytes   *uint64    `json:"uploadBytes,omitempty"`
-	DownloadBytes *uint64    `json:"downloadBytes,omitempty"`
+	UploadBytes   *uint64    `json:"upload,omitempty"` // 空表示不知道，和零不同
+	DownloadBytes *uint64    `json:"download,omitempty"`
 	UploadRate    *uint64    `json:"uploadRate,omitempty"`
 	DownloadRate  *uint64    `json:"downloadRate,omitempty"`
+}
+
+// SetEndpoints 填写连接的两端。destination 可以无效，domain 可以为空。
+func (event *Event) SetEndpoints(source, destination netip.AddrPort, domain string) {
+	event.Client = source.Addr().Unmap().String()
+	event.Host = strings.ToLower(strings.TrimSuffix(domain, "."))
+	if !destination.IsValid() {
+		return
+	}
+	address := destination.Addr().Unmap()
+	event.Port = destination.Port()
+	event.Address = netip.AddrPortFrom(address, event.Port).String()
+	event.Host = cmp.Or(event.Host, address.String())
+}
+
+// LastAt 是这条连接最近一次有动静的时间：结束了就是结束时间，否则是建立时间。
+func (event Event) LastAt() time.Time {
+	if event.EndedAt != nil {
+		return *event.EndedAt
+	}
+	return event.Timestamp
 }
 
 const (
@@ -70,7 +94,7 @@ func ParseDetailed(lines []LogLine, options ParseOptions) (events []Event, dropp
 		if !ok {
 			// 整行都认不出来、原文却明显是连接日志：说明 dae 又换了日志格式。
 			// 必须计入 dropped，页面才会提示格式变化。dae v2 改格式时这里直接
-			// continue，连接活动安静地变成空白，没有任何告警。
+			// continue，连接页安静地变成空白，没有任何告警。
 			if looksLikeConnection(line.Message) {
 				droppedAt = append(droppedAt, line.Timestamp)
 			}
@@ -82,11 +106,9 @@ func ParseDetailed(lines []LogLine, options ParseOptions) (events []Event, dropp
 		if !acceptedConnectionLevel(fields, line.PID, options) {
 			continue
 		}
-		event, outcome := parseEvent(line.Timestamp, fields)
-		switch outcome {
-		case parseOK:
+		if event, ok := parseEvent(line.Timestamp, fields); ok {
 			events = append(events, event)
-		case parseFailed:
+		} else {
 			droppedAt = append(droppedAt, line.Timestamp)
 		}
 	}
@@ -120,74 +142,34 @@ func connectionCandidate(fields map[string]string) bool {
 		fields["ip"] != "" || fields["sniffed"] != ""
 }
 
-type parseOutcome uint8
-
-const (
-	parseOK parseOutcome = iota
-	parseFailed
-)
-
-func parseEvent(timestamp time.Time, fields map[string]string) (Event, parseOutcome) {
-	network, valid := normalizeNetwork(fields["network"])
-	if !valid || fields["outbound"] == "" {
-		return Event{}, parseFailed
+func parseEvent(timestamp time.Time, fields map[string]string) (Event, bool) {
+	source, target, _ := strings.Cut(fields["msg"], connectionMarker)
+	source, target = strings.TrimSpace(source), strings.TrimSpace(target)
+	network := strings.TrimRight(fields["network"], "46")
+	if (network != "tcp" && network != "udp") || fields["outbound"] == "" || target == "" {
+		return Event{}, false
 	}
-	source, target, found := strings.Cut(fields["msg"], connectionMarker)
-	if !found || strings.TrimSpace(source) == "" || strings.TrimSpace(target) == "" {
-		return Event{}, parseFailed
+	destination, _ := netip.ParseAddrPort(fields["ip"])
+	// 客户端连到自己时 dae 写成 localhost，还原成实际地址。
+	if port, local := strings.CutPrefix(source, "localhost:"); local && destination.IsValid() {
+		source = net.JoinHostPort(destination.Addr().String(), port)
 	}
-
+	client, err := netip.ParseAddrPort(source)
+	if err != nil {
+		return Event{}, false
+	}
 	event := Event{
 		Timestamp: timestamp,
 		Network:   network,
-		Src:       strings.TrimSpace(source),
-		Target:    strings.TrimSpace(target),
-		DstAddr:   fields["ip"],
-		Sniffed:   fields["sniffed"],
+		Mac:       strings.TrimPrefix(fields["mac"], "00:00:00:00:00:00"), // 本机发起的连接没有 MAC
 		Outbound:  fields["outbound"],
 		Dialer:    fields["dialer"],
 		Pname:     fields["pname"],
-		Mac:       fields["mac"],
 	}
-	destination, destinationValid := parseAddrPort(event.DstAddr)
-	if destinationValid {
-		event.DstAddr = destination.String()
-	}
-	if port, localhost := strings.CutPrefix(event.Src, "localhost:"); localhost && destinationValid {
-		if parsed, err := strconv.ParseUint(port, 10, 16); err == nil {
-			event.Src = netip.AddrPortFrom(destination.Addr(), uint16(parsed)).String()
-		}
-	} else if address, valid := parseAddrPort(event.Src); valid {
-		event.Src = address.String()
-	}
-	return event, parseOK
-}
-
-// Key 是连接的唯一标识：API 用 dae 的编号，日志用内容拼成。
-func (event Event) Key() string {
-	if event.ID != "" {
-		return event.ID
-	}
-	return strconv.Quote(event.Network) + strconv.Quote(event.Src) + strconv.Quote(event.Target) +
-		strconv.Quote(event.Outbound) + strconv.Quote(event.Dialer) + "|" +
-		event.Timestamp.UTC().Format(time.RFC3339Nano)
-}
-
-func normalizeNetwork(value string) (string, bool) {
-	switch value {
-	case "tcp", "tcp4", "tcp6":
-		return "tcp", true
-	case "udp", "udp4", "udp6":
-		return "udp", true
-	default:
-		return "", false
-	}
-}
-
-func parseAddrPort(value string) (netip.AddrPort, bool) {
-	address, err := netip.ParseAddrPort(value)
-	if err != nil {
-		return netip.AddrPort{}, false
-	}
-	return netip.AddrPortFrom(address.Addr().Unmap(), address.Port()), true
+	event.ID = strings.Join([]string{
+		timestamp.UTC().Format(time.RFC3339Nano), network, source, target, event.Outbound, event.Dialer,
+	}, " ")
+	host, _, _ := net.SplitHostPort(target)
+	event.SetEndpoints(client, destination, cmp.Or(fields["sniffed"], host))
+	return event, true
 }

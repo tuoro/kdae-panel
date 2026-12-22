@@ -39,10 +39,9 @@ type nativeAPIStatus struct {
 }
 
 type nativeSeen struct {
-	closed        bool
-	at            time.Time
-	uploadBytes   *uint64
-	downloadBytes *uint64
+	closed           bool
+	at               time.Time
+	upload, download *uint64
 }
 
 // nativeState 是从 API 采集时的状态，由 tracker.syncMu 保护。
@@ -55,7 +54,8 @@ type nativeState struct {
 	// activeTotal 与 activeTruncated 直接采用 kdae 报告的进行中连接状态。
 	activeTotal     int
 	activeTruncated bool
-	rate            *daeapi.Bytes
+	// rate 是 dae 最近一秒的总速度，读不到时为 nil。
+	rate *daeapi.Bytes
 }
 
 type nativeSupportCache struct {
@@ -82,7 +82,7 @@ func (tracker *connectionTracker) nativeSettings(ctx context.Context) (daeconfig
 func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status host.Status) bool {
 	settings, content := tracker.nativeSettings(ctx)
 	tracker.nativeState.enabled = settings.Enabled
-	tracker.nativeState.reachable = false
+	tracker.nativeState.reachable, tracker.nativeState.rate = false, nil
 	if !settings.Enabled {
 		tracker.leaveNativeLocked()
 		return false
@@ -94,7 +94,6 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 		// dae 停了：没有进行中的连接，已有记录照常保留。
 		tracker.store.CloseMissing(nil)
 		tracker.nativeState.activeTotal, tracker.nativeState.activeTruncated = 0, false
-		tracker.nativeState.rate = nil
 		tracker.logsOK, tracker.syncedAt = true, time.Now()
 		return true
 	}
@@ -103,7 +102,6 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 		return tracker.nativeState.seen[id].closed
 	})
 	if err != nil {
-		tracker.nativeState.rate = nil
 		// 已经在用 API 就不退回日志：两边的记录没有共同编号，来回切会重复计数。
 		// 从没连上过则多半是配置写好了、dae 还没重启，这时日志仍是唯一的来源。
 		if tracker.source == connectionSourceAPI {
@@ -121,10 +119,7 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 	tracker.syncedAt = time.Now()
 	if runtime, runtimeErr := tracker.native.Runtime(ctx, settings); runtimeErr == nil && runtime.Traffic != nil {
 		tracker.traffic.observe(time.Now(), *runtime.Traffic)
-		rate := runtime.Traffic.Rate
-		tracker.nativeState.rate = &rate
-	} else {
-		tracker.nativeState.rate = nil
+		tracker.nativeState.rate = &runtime.Traffic.Rate
 	}
 	return true
 }
@@ -150,7 +145,6 @@ func (tracker *connectionTracker) leaveNativeLocked() {
 	tracker.cursor, tracker.watermark = "", time.Now().UTC()
 	tracker.nativeState.seen = nil
 	tracker.nativeState.activeTotal, tracker.nativeState.activeTruncated = 0, false
-	tracker.nativeState.rate = nil
 }
 
 func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch daeapi.Batch, status host.Status) {
@@ -167,22 +161,12 @@ func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch 
 	for _, group := range [][]daeconn.Event{batch.Active, batch.Closed} {
 		for _, event := range group {
 			previous, seen := tracker.nativeState.seen[event.ID]
-			closed := event.State == daeconn.StateClosed
-			if closed {
-				event.UploadRate, event.DownloadRate = nil, nil
-			} else {
-				elapsed := now.Sub(previous.at).Seconds()
-				if !previous.closed {
-					event.UploadRate = byteRate(previous.uploadBytes, event.UploadBytes, elapsed)
-					event.DownloadRate = byteRate(previous.downloadBytes, event.DownloadBytes, elapsed)
-				}
+			elapsed := now.Sub(previous.at)
+			event.UploadRate = byteRate(previous.upload, event.UploadBytes, elapsed)
+			event.DownloadRate = byteRate(previous.download, event.DownloadBytes, elapsed)
+			tracker.nativeState.seen[event.ID] = nativeSeen{
+				closed: event.State == daeconn.StateClosed, at: now, upload: event.UploadBytes, download: event.DownloadBytes,
 			}
-			next := nativeSeen{closed: closed, at: now}
-			if !closed {
-				next.uploadBytes = copyUint64(event.UploadBytes)
-				next.downloadBytes = copyUint64(event.DownloadBytes)
-			}
-			tracker.nativeState.seen[event.ID] = next
 			if !seen && !event.Timestamp.After(tracker.nativeState.countFrom) {
 				// 切换来源之前建立的连接：日志已经记过一行，再写就成了两行。
 				continue
@@ -204,19 +188,12 @@ func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch 
 	}
 }
 
-func copyUint64(value *uint64) *uint64 {
-	if value == nil {
+// byteRate 用前后两次的累计字节算出每秒字节。第一次见到、没有计数或计数倒退时不知道。
+func byteRate(previous, current *uint64, elapsed time.Duration) *uint64 {
+	if previous == nil || current == nil || *current < *previous || elapsed <= 0 {
 		return nil
 	}
-	copied := *value
-	return &copied
-}
-
-func byteRate(previous, current *uint64, elapsed float64) *uint64 {
-	if previous == nil || current == nil || elapsed <= 0 || *current < *previous {
-		return nil
-	}
-	rate := uint64(float64(*current-*previous) / elapsed)
+	rate := uint64(float64(*current-*previous) / elapsed.Seconds())
 	return &rate
 }
 

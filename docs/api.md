@@ -302,50 +302,61 @@ X-CSRF-Token: <csrfToken>
 
 诊断报告中每个检查项有 `level`（`ok` / `warning` / `error` / `unknown`）、摘要、详情和可选建议。单项检查失败只会让该项为 `unknown`，不会让整个报告失败。
 
-## 连接活动
+## 连接
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/connections` | 连接明细、统计、曲线、分布和详情 |
+| `GET` | `/connections` | 最近 15 分钟的连接和统计；进行中的不论建立多久都在内 |
 | `DELETE` | `/connections/{id}` | 断开一条连接 |
-| `DELETE` | `/connections` | 断开符合筛选条件的进行中连接 |
+| `DELETE` | `/connections` | 断开所有符合条件的进行中连接，不带条件就是全部 |
 | `POST` | `/connections/native-api` | 在 dae 配置里开启 `api` 段并重启 dae |
 
-`/connections` 查询参数：
+查询参数：
 
-| 参数 | 说明 |
+| 参数 | 含义 |
 |---|---|
-| `state` | `active` / `closed`；来源是日志时忽略 |
-| `q` | 不分大小写搜索目标、地址、客户端、分组、节点、进程 |
-| `group` | 精确匹配出站分组名 |
-| `client` | 精确匹配客户端 IP |
-| `target` | 精确匹配目标 host（域名或 IP） |
-| `sort` | `recent`（默认）/ `speed` / `traffic`；已结束连接固定按结束时间 |
-| `limit` | 1–2000；不带就不返回 `entries` |
-| `id` | 查 `selected` 时传，不受筛选和 `limit` 影响 |
-| `buckets` | 1–240；不带就不返回 `series` |
+| `state` | `active` 或 `closed`；记录来自日志时忽略 |
+| `q` | 搜索目标、地址、客户端、分组、节点和进程，不分大小写 |
+| `group` / `client` / `target` | 与 `entries` 里的 `group` / `client` / `host` 完全相同 |
+| `sort` | `speed` 或 `traffic`，从大到小，不知道的排最后；默认最近的在前 |
+| `limit` | 1–2000，返回 `entries`；不带就没有 |
+| `id` | 另外返回这一条，放在 `selected`；找不到时省略 |
+| `buckets` | 1–240，返回 `series`；不带就没有 |
 
-时间窗固定为最近 15 分钟；进行中的连接始终保留。`state` 等筛选条件只作用于 `entries`、`matched` 和断开集合，`summary`、`facets`、`groups`、`series` 始终基于完整 15 分钟窗口。
+前三行是筛选条件，`GET` 和 `DELETE` 通用。它们只影响 `entries` 和 `matched`，其余字段都按全部连接统计。
 
-`entries` 每项：`id`、`state`（仅 API）、`at`、`endedAt`、`network`（`tcp` / `udp`）、`client`（只有 IP）、`host`（域名，没有就是 IP）、`port`、`address`（实际 IP:端口）、`group`、`node`、`process`、`upload` / `download`（累计字节）、`uploadRate` / `downloadRate`（字节/秒）。未知省略，和 `0` 不同；UDP 没有字节和速度，已结束连接的字节和速度通常为空；没有单一目标的 UDP 会省略 `host` / `port` / `address`。
-
-其他字段：
+`entries` 的每一项（不知道的字段省略，和 `0` 不同）：
 
 | 字段 | 含义 |
 |---|---|
-| `matched` | 符合筛选条件的总数（不受 `limit` 影响） |
-| `selected` | `id` 对应的连接（不受筛选和 `limit` 影响；找不到省略） |
-| `summary.windowEvents` / `windowClients` / `windowTargets` | 最近 15 分钟的新建事件、客户端、目标数；`windowEvents` 与 `series` 同源 |
-| `summary.activeConnections` | 此刻进行中的连接数；来源是日志时省略 |
-| `facets.clients` / `facets.targets` | 最近 15 分钟各前 5 个；客户端有有效 MAC 时按 MAC 合并 |
-| `groups` | 最近 15 分钟出现过的出站分组名（仅名字） |
-| `rate` | 采集时读到的当前上下行速度（字节/秒）；dae 停止或读不到时省略 |
-| `series` / `seriesSince` | 按秒事件计数的等长桶（空桶保留）与可信起点；仅在带 `buckets` 时返回 |
-| `source` / `nativeApi` / `logsOk` / `logLevel` / `requiredLogLevel` / `interfaceBound` / `dropped` / `truncated` | 来源、可读性、配置状态和不完整提示 |
+| `id` | 编号，日志来源的由内容拼成 |
+| `state` / `endedAt` | `active` 或 `closed`、结束时间；只有 dae 的 API 知道 |
+| `at` / `network` / `client` / `process` | 建立时间、`tcp` 或 `udp`、客户端 IP、进程名 |
+| `host` / `port` / `address` | 域名（没有就是 IP）、端口、实际连接的 `IP:端口`。一个 UDP 会话可以对应多个目标，这时三项都省略 |
+| `group` / `node` | 出站分组、节点 |
+| `upload` / `download` | 累计字节，只有进行中的 TCP 连接有 |
+| `uploadRate` / `downloadRate` | 每秒字节，由前后两次采集的差值算出，第一次见到时没有 |
 
-排序：进行中默认按建立时间倒序；`speed` 按上下行速度之和、`traffic` 按上下行字节之和降序，不知道的排最后，相同时按建立时间。已结束连接固定按结束时间倒序，没有结束时间用建立时间。
+其余字段：
 
-断开：`DELETE /connections/{id}` 和 `DELETE /connections?同样的筛选条件` 都成功返回 `204`；404 视为已经断开，遇到第一个其他错误就停止并返回该错误；`state=closed` 时没有可断开的，也返回 `204`。断开成功后服务端会强制重采一次。`all=true` 不提供给面板，面板逐条断开以避免 1000 条上限。
+| 字段 | 含义 |
+|---|---|
+| `matched` | 符合条件的总数，不受 `limit` 限制 |
+| `summary` | `windowEvents` 新建连接数、`windowClients` 客户端数、`windowTargets` 目标数、`activeConnections` 进行中的连接数（来自日志时省略） |
+| `facets.clients` / `facets.targets` | 连接最多的 5 个；日志带 MAC 时按 MAC 合并同一台设备 |
+| `groups` | 出现过的出站分组名 |
+| `rate` | dae 最近一秒的上下行速度，读不到时省略 |
+| `series` / `seriesSince` | 等长时间桶（`at`、`count`）和可信数据的起点，更早的桶表示"不知道" |
+| `source` | 记录的来源：`api` 或 `log` |
+| `nativeApi` | `supported` 当前 dae 有没有 API（仅在没开启时探测）；`enabled` 配置里是否开启；`reachable` 最近一次读取是否成功 |
+| `logsOk` | 来源现在能不能读 |
+| `serviceRunning` | dae 是否在运行 |
+| `logLevel` / `requiredLogLevel` | 当前配置的日志级别，以及日志来源所需的最低级别。kdae 自 r1148、官方 dae 自 v2.1.0 起为 `debug`；确认是更早版本才为 `info` |
+| `interfaceBound` | 生效配置（含 include）是否声明了非空的 `lan_interface` 或 `wan_interface`；读不到配置时省略 |
+| `truncated` | 连接太多，记录不完整 |
+| `dropped` | 无法解析的连接日志行数 |
+
+`DELETE` 成功返回 `204`，连接已经不在也算成功。遇到第一个错误就停止并返回，错误码与[节点分组](#节点分组)相同。
 
 `POST /connections/native-api` 不带请求体，返回 `changed`（改过配置）、`restarted`（重启过 dae）、`deferred`（dae 没在运行，下次启动生效）、`reachable`（API 已能访问）和 `message`。失败时的错误码：
 

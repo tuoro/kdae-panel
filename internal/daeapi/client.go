@@ -17,7 +17,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -196,20 +195,16 @@ func StatusOf(err error) (status int, code string) {
 	return 0, ""
 }
 
-// Ping 确认 API 已经在监听，并且接受配置里的密钥。
-// CloseConnection 断开一条连接；dae 返回 404 表示已经不在了，也按成功处理。
+// CloseConnection 断开一条连接。已经不在了也算成功。
 func (c *Client) CloseConnection(ctx context.Context, settings daeconfig.APISettings, id string) error {
 	err := c.do(ctx, settings, http.MethodDelete, "/api/v1/connections/"+url.PathEscape(id), nil, nil, nil)
-	if err != nil {
-		var failure *statusError
-		if errors.As(err, &failure) && failure.status == http.StatusNotFound {
-			return nil
-		}
-		return err
+	if status, _ := StatusOf(err); status == http.StatusNotFound {
+		return nil
 	}
-	return nil
+	return err
 }
 
+// Ping 确认 API 已经在监听，并且接受配置里的密钥。
 func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error {
 	var version struct {
 		API struct {
@@ -226,7 +221,6 @@ func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error
 }
 
 type connectionRecord struct {
-	ID            *string  `json:"id"`
 	FlowID        *string  `json:"flow_id"`
 	Pname         *string  `json:"pname"`
 	Src           string   `json:"src"`
@@ -240,19 +234,17 @@ type connectionRecord struct {
 }
 
 type flowRecord struct {
-	ID           string   `json:"id"`
-	ConnectionID *string  `json:"connection_id"`
-	Network      string   `json:"network"`
-	Pname        *string  `json:"pname"`
-	Outbound     *string  `json:"outbound"`
-	Chain        []string `json:"chain"`
-	StartedAt    *string  `json:"started_at"`
-	EndedAt      *string  `json:"ended_at"`
-	Input        *struct {
+	ID        string   `json:"id"`
+	Network   string   `json:"network"`
+	Pname     *string  `json:"pname"`
+	Outbound  *string  `json:"outbound"`
+	Chain     []string `json:"chain"`
+	StartedAt *string  `json:"started_at"`
+	EndedAt   *string  `json:"ended_at"`
+	Input     *struct {
 		Src    *string `json:"src"`
 		Dst    *string `json:"dst"`
 		Domain *string `json:"domain"`
-		SrcMAC *string `json:"src_mac"`
 	} `json:"input"`
 }
 
@@ -314,7 +306,7 @@ func (c *Client) readFlows(ctx context.Context, settings daeconfig.APISettings, 
 		return nil, false, "", err
 	}
 	for _, flow := range page.Flows {
-		if known(flowKey(flow)) {
+		if known(flow.ID) {
 			return flows, true, "", nil
 		}
 		flows = append(flows, flow)
@@ -451,11 +443,7 @@ func nodeID(chain []string) string {
 }
 
 func (c *Client) activeEvent(network string, record connectionRecord) (daeconn.Event, bool) {
-	id := value(record.ID)
-	if id == "" {
-		id = value(record.FlowID)
-	}
-	event, ok := c.event(network, id, record.Src, record.Dst, value(record.Domain), record.StartedAt)
+	event, ok := c.event(network, value(record.FlowID), record.Src, record.Dst, value(record.Domain), record.StartedAt)
 	if !ok {
 		return daeconn.Event{}, false
 	}
@@ -465,46 +453,31 @@ func (c *Client) activeEvent(network string, record connectionRecord) (daeconn.E
 	return event, true
 }
 
-func flowKey(record flowRecord) string {
-	if record.ConnectionID != nil && *record.ConnectionID != "" {
-		return *record.ConnectionID
-	}
-	return record.ID
-}
-
 func (c *Client) closedEvent(record flowRecord) (daeconn.Event, bool) {
 	if record.Input == nil {
 		return daeconn.Event{}, false
 	}
-	event, ok := c.event(record.Network, flowKey(record), value(record.Input.Src), value(record.Input.Dst), value(record.Input.Domain), record.StartedAt)
+	event, ok := c.event(record.Network, record.ID, value(record.Input.Src), value(record.Input.Dst), value(record.Input.Domain), record.StartedAt)
 	if !ok {
 		return daeconn.Event{}, false
 	}
 	event.State = daeconn.StateClosed
 	event.EndedAt = parseTime(record.EndedAt)
 	event.Outbound, event.Dialer, event.Pname = value(record.Outbound), c.nodes[nodeID(record.Chain)], value(record.Pname)
-	event.Mac = value(record.Input.SrcMAC)
 	return event, true
 }
 
-// event 填充两种记录共有的部分，字段口径与日志解析的结果一致：目标优先用域名。
+// event 填充两种记录共有的部分。
 func (c *Client) event(network, id, src, dst, domain string, startedAt *string) (daeconn.Event, bool) {
 	started := parseTime(startedAt)
-	if id == "" || src == "" || started == nil || (network != "tcp" && network != "udp") {
+	source, err := netip.ParseAddrPort(src)
+	if id == "" || err != nil || started == nil || (network != "tcp" && network != "udp") {
 		return daeconn.Event{}, false
 	}
-	event := daeconn.Event{
-		ID: id, Timestamp: *started, Network: network,
-		Src: src, Target: dst, DstAddr: dst, Sniffed: strings.TrimSuffix(domain, "."),
-	}
-	if dst == "" {
-		return event, true
-	}
-	if _, err := netip.ParseAddrPort(dst); err != nil {
-		// kdae 的普通 UDP 会话按来源聚合，dst 会是 invalid AddrPort；
-		// 没有单一目标也要保留这条连接，具体地址留给连接行自己判断。
-		event.Target, event.DstAddr = "", ""
-	}
+	// QUIC 以外的 UDP 按来源建会话，没有单一目标，dae 给的是空或 "invalid AddrPort"。
+	destination, _ := netip.ParseAddrPort(dst)
+	event := daeconn.Event{ID: id, Timestamp: *started, Network: network}
+	event.SetEndpoints(source, destination, domain)
 	return event, true
 }
 

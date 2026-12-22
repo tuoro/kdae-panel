@@ -13,7 +13,7 @@ func TestStoreMergesDeduplicatesAndSortsEvents(t *testing.T) {
 	older := testEvent(now.Add(-time.Minute), "192.0.2.1:1")
 	newer := testEvent(now, "192.0.2.1:2")
 	result, truncated := store.Merge([]Event{older, newer, older})
-	if truncated || len(result) != 2 || result[0].Src != newer.Src || result[1].Src != older.Src {
+	if truncated || len(result) != 2 || result[0].Client != newer.Client || result[1].Client != older.Client {
 		t.Fatalf("合并结果异常: %+v, truncated=%v", result, truncated)
 	}
 }
@@ -46,7 +46,7 @@ func TestStoreCapacityIsHardLimit(t *testing.T) {
 		testEvent(now.Add(-time.Minute), "192.0.2.1:3"),
 	}
 	result, truncated := store.Merge(events)
-	if len(result) != 2 || !truncated || result[1].Src != "192.0.2.1:2" {
+	if len(result) != 2 || !truncated || result[1].Client != "192.0.2.1:2" {
 		t.Fatalf("容量上限异常: %+v, truncated=%v", result, truncated)
 	}
 }
@@ -65,12 +65,12 @@ func TestStoreUpdateExpiresOldEventsButKeepsActive(t *testing.T) {
 	fresh := testEvent(now, "192.0.2.1:3")
 	store.Update([]Event{fresh})
 	result, _ := store.Merge(nil)
-	if len(result) != 2 || result[0].Src != fresh.Src {
+	if len(result) != 2 || result[0].Client != fresh.Client {
 		t.Fatalf("Update 后过期清理异常: %+v", result)
 	}
 	keptActive := false
 	for _, event := range result {
-		if event.Src == closed.Src {
+		if event.Client == closed.Client {
 			t.Fatalf("过期记录未清理: %+v", result)
 		}
 		if event.ID == "active" && event.State == StateActive {
@@ -97,7 +97,7 @@ func TestStoreUpdateEvictsOldestClosedAtCapacity(t *testing.T) {
 		t.Fatalf("Update 后容量上限异常: %+v", result)
 	}
 	for _, event := range result {
-		if event.Src == middle.Src {
+		if event.Client == middle.Client {
 			t.Fatalf("应先淘汰最旧的已结束连接: %+v", result)
 		}
 	}
@@ -146,32 +146,13 @@ func TestStoreCloseMissingRecordsEndTimeAndKeepsRecentClosed(t *testing.T) {
 	}
 }
 
-func TestEventKey(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		a, b Event
-		same bool
-	}{
-		{"API 直接用 dae 编号，不加 id: 前缀", Event{ID: "c_1"}, Event{ID: "c_1"}, true},
-		{"日志按内容区分", testEvent(time.Now().UTC(), "192.0.2.1:1"), testEvent(time.Now().UTC(), "192.0.2.1:2"), false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if test.a.ID == "c_1" && test.a.Key() != "c_1" {
-				t.Fatalf("Key = %q", test.a.Key())
-			}
-			if (test.a.Key() == test.b.Key()) != test.same {
-				t.Fatalf("Key 比较结果不对: %q vs %q", test.a.Key(), test.b.Key())
-			}
-		})
-	}
-}
-
 func testEvent(timestamp time.Time, source string) Event {
 	return Event{
+		ID:        source + timestamp.String(),
 		Timestamp: timestamp,
 		Network:   "tcp",
-		Src:       source,
-		Target:    "example.com:443",
+		Client:    source,
+		Host:      "example.com",
 		Outbound:  "proxy",
 		Dialer:    "tokyo",
 	}

@@ -1,22 +1,24 @@
 package daeconn
 
 import (
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestParseConnectionEvent(t *testing.T) {
 	timestamp := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
-	lines := []LogLine{{Timestamp: timestamp, Message: `level=info msg="192.0.2.23:4567 <-> example.com:443" dialer=tokyo ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min sniffed=example.com:443`}}
+	lines := []LogLine{{Timestamp: timestamp, Message: `level=info msg="192.0.2.23:4567 <-> example.com:443" dialer=tokyo ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min sniffed=example.com`}}
 	events, dropped := Parse(lines, ParseOptions{})
 	if dropped != 0 || len(events) != 1 {
 		t.Fatalf("events = %+v, dropped = %d", events, dropped)
 	}
 	event := events[0]
-	if event.Timestamp != timestamp || event.Network != "tcp" || event.Src != "192.0.2.23:4567" || event.Target != "example.com:443" {
+	if event.Timestamp != timestamp || event.Network != "tcp" || event.Client != "192.0.2.23" || event.Host != "example.com" || event.Port != 443 {
 		t.Fatalf("基础字段解析异常: %+v", event)
 	}
-	if event.DstAddr != "203.0.113.8:443" || event.Dialer != "tokyo" || event.Outbound != "proxy" || event.Sniffed != "example.com:443" {
+	if event.Address != "203.0.113.8:443" || event.Dialer != "tokyo" || event.Outbound != "proxy" || event.Mac != "00:11:22:33:44:55" {
 		t.Fatalf("连接元数据解析异常: %+v", event)
 	}
 }
@@ -27,7 +29,7 @@ func TestParseLocalhostAndMappedIPv4(t *testing.T) {
 	if dropped != 0 || len(events) != 1 {
 		t.Fatalf("events = %+v, dropped = %d", events, dropped)
 	}
-	if events[0].Src != "192.0.2.10:1234" || events[0].DstAddr != "192.0.2.10:80" {
+	if events[0].Client != "192.0.2.10" || events[0].Address != "192.0.2.10:80" || events[0].Host != "target" {
 		t.Fatalf("localhost 或映射地址未归一化: %+v", events[0])
 	}
 }
@@ -83,7 +85,7 @@ func TestParseAcceptsCurrentPIDDebugWithoutVersionGate(t *testing.T) {
 		{PID: "42", Message: " INFO 192.0.2.23:4570 <-> info.example:443 dialer=tokyo ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy"},
 	}
 	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
-	if dropped != 0 || len(events) != 2 || events[0].Target != "example.com:443" || events[1].Target != "info.example:443" {
+	if dropped != 0 || len(events) != 2 || events[0].Host != "example.com" || events[1].Host != "info.example" {
 		t.Fatalf("应接收当前进程的 info 与 debug 连接行，排除 DNS 调试行和旧进程: events=%+v dropped=%d", events, dropped)
 	}
 }
@@ -103,24 +105,23 @@ func TestParseV2FormatConnectionEvents(t *testing.T) {
 		t.Fatalf("events=%+v dropped=%d", events, dropped)
 	}
 	first := events[0]
-	if first.Src != "192.0.2.23:4567" || first.Target != "example.com:443" || first.Network != "tcp" ||
-		first.Outbound != "proxy" || first.Dialer != "tokyo" || first.DstAddr != "203.0.113.8:443" ||
-		first.Sniffed != "example.com" || first.Pname != "curl" {
+	if first.Client != "192.0.2.23" || first.Host != "example.com" || first.Network != "tcp" ||
+		first.Outbound != "proxy" || first.Dialer != "tokyo" || first.Address != "203.0.113.8:443" || first.Pname != "curl" {
 		t.Fatalf("v2 连接字段解析异常: %+v", first)
 	}
-	if events[1].Dialer != "香港 01 IPLC" || events[1].Pname != "" || events[1].Sniffed != "" {
+	if events[1].Dialer != "香港 01 IPLC" || events[1].Pname != "" || events[1].Host != "203.0.113.8" {
 		t.Fatalf("含空格的节点名或空字段解析异常: %+v", events[1])
 	}
-	if events[2].Src != "[2001:db8::1]:1234" || events[2].Network != "tcp" || events[2].DstAddr != "[2001:db8::8]:443" {
+	if events[2].Client != "2001:db8::1" || events[2].Network != "tcp" || events[2].Address != "[2001:db8::8]:443" {
 		t.Fatalf("IPv6 源地址未还原: %+v", events[2])
 	}
-	if events[3].Src != "203.0.113.8:4569" {
-		t.Fatalf("localhost 归一化或卸载标记异常: %+v", events[3])
+	if events[3].Client != "203.0.113.8" {
+		t.Fatalf("localhost 没有还原成实际地址: %+v", events[3])
 	}
 
 	// 没有当前 PID 时只收 info，v2 格式下这条边界同样成立。
 	events, dropped = Parse(lines, ParseOptions{})
-	if dropped != 0 || len(events) != 1 || events[0].Src != "192.0.2.23:4570" {
+	if dropped != 0 || len(events) != 1 || !strings.Contains(events[0].ID, "192.0.2.23:4570") {
 		t.Fatalf("没有当前 PID 时应只接收 info: events=%+v dropped=%d", events, dropped)
 	}
 }
@@ -137,5 +138,26 @@ func TestParseCountsUnrecognisedConnectionFormat(t *testing.T) {
 	events, dropped := Parse(lines, ParseOptions{CurrentPID: "42"})
 	if len(events) != 0 || dropped != 1 {
 		t.Fatalf("未知格式的连接日志应计入 dropped: events=%+v dropped=%d", events, dropped)
+	}
+}
+
+func TestSetEndpoints(t *testing.T) {
+	for _, test := range []struct {
+		name, source, destination, domain string
+		want                              Event
+	}{
+		{"目标优先用域名", "192.0.2.10:1", "203.0.113.1:443", "API.Example.com.", Event{Client: "192.0.2.10", Host: "api.example.com", Port: 443, Address: "203.0.113.1:443"}},
+		{"IPv6 没有域名", "[2001:db8::2]:1", "[2001:db8::1]:80", "", Event{Client: "2001:db8::2", Host: "2001:db8::1", Port: 80, Address: "[2001:db8::1]:80"}},
+		{"映射地址还原成 IPv4", "[::ffff:192.0.2.10]:1", "[::ffff:203.0.113.1]:80", "", Event{Client: "192.0.2.10", Host: "203.0.113.1", Port: 80, Address: "203.0.113.1:80"}},
+		{"没有单一目标", "192.0.2.10:1", "", "", Event{Client: "192.0.2.10"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			destination, _ := netip.ParseAddrPort(test.destination)
+			var event Event
+			event.SetEndpoints(netip.MustParseAddrPort(test.source), destination, test.domain)
+			if event != test.want {
+				t.Fatalf("得到 %+v，期望 %+v", event, test.want)
+			}
+		})
 	}
 }
