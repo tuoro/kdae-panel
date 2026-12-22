@@ -521,3 +521,52 @@ export interface ConnectionsResponse {
   endpoints: ConnectionEndpoint[]
   entries: ConnectionEvent[]
 }
+
+export type DaeGroupKind = 'select' | 'pin' | 'none'
+export type DaeHealthState = 'healthy' | 'unavailable'
+export type DaeProbeState = 'healthy' | 'unavailable' | 'unknown'
+
+export interface DaeNodeHealth {
+  state: DaeHealthState
+  latencyMs: number | null
+  /** dae 观测时间，Unix 秒。 */
+  at: number | null
+}
+
+export interface DaeNode {
+  id: string
+  name: string
+  protocol: string
+  subscription: string
+  tcp: DaeNodeHealth | null
+  udp: DaeNodeHealth | null
+}
+
+export interface DaeGroup {
+  id: string
+  name: string
+  /** config 里的 policy.native，例如 select(0)、min_moving_avg。 */
+  policy: string
+  kind: DaeGroupKind
+  tcp: string | null
+  udp: string | null
+  pinned: boolean
+  members: string[]
+}
+
+export interface DaeGroupsResponse {
+  groups: DaeGroup[]
+  nodes: DaeNode[]
+}
+
+export interface DaeProbeResult {
+  id: string
+  state: DaeProbeState
+  latencyMs: number | null
+  at: number | null
+  error: string
+}
+
+export interface DaeProbeResponse {
+  results: DaeProbeResult[]
+}

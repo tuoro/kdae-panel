@@ -1,0 +1,43 @@
+/* 节点页：全宽分组卡、展开的节点网格与移动端工具行。布局取自节点样稿，只用 tokens。 */
+.nodes-page { display: grid; gap: var(--s-4); }
+.nd { display: grid; gap: var(--s-4); }
+.nd-card { --nd-pad: var(--s-5); overflow: clip; }
+.nd-head { position: relative; }
+.nd-toggle { position: relative; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--nd-pad); border: 0; border-radius: var(--r-2); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nd-toggle::after { position: absolute; inset: 0; content: ''; }
+.nd-copy { display: grid; gap: 2px; min-width: 0; }
+.nd-head--pinned .nd-copy { padding-right: calc(var(--s-7) + var(--s-5)); }
+.nd-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-bold); line-height: var(--lh-base); }
+.nd-sub { margin: 0; color: var(--l-ink-2); font-size: var(--t-2); line-height: var(--lh-base); font-variant-numeric: tabular-nums; row-gap: var(--s-1); }
+.nd-sub b { color: var(--l-ink); font-weight: var(--w-medium); }
+.nd-current-ms { margin-left: var(--s-1); }
+.nd-chev { width: var(--size-icon); height: var(--size-icon); justify-self: end; color: var(--l-ink-3); transition: transform var(--m-quick) var(--ease-spring), color var(--m-quick) var(--ease-spring); }
+.nd-toggle[aria-expanded="true"] .nd-chev { transform: rotate(180deg); color: var(--l-ink); }
+.nd-unpin { position: absolute; top: 50%; right: calc(var(--nd-pad) + var(--size-icon) + var(--s-2)); z-index: 1; transform: translateY(-50%); }
+.nd-bar { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--nd-pad) var(--s-3); }
+.nd-bar .ui-input { flex: 0 1 260px; min-width: 0; }
+.nd-tools { flex: 1 0 auto; display: flex; align-items: center; gap: var(--s-2); }
+.nd-probe { min-width: calc(var(--s-6) + var(--s-5)); margin-left: auto; padding-inline: var(--s-2); }
+.nd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 2px var(--s-2); padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--l-hair); }
+.nd-note { margin: 0; padding: 0 var(--nd-pad) var(--s-3); color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }
+.nd-note--error { color: var(--err-l); }
+.nd-foot { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }
+.nd-collapse-wrap { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--m-base) var(--ease-spring); }
+.nd-collapse-inner { min-height: 0; overflow: clip; }
+.nd-collapse-enter-from, .nd-collapse-leave-to { grid-template-rows: 0fr; }
+.nd-empty-card { width: 100%; }
+@media (max-width: 640px) {
+  .nodes-page, .nd { gap: var(--s-3); }
+  .nd-card { --nd-pad: var(--s-4); }
+  .nd-toggle { padding: var(--s-3) var(--nd-pad); }
+  .nd-head--pinned .nd-copy { padding-right: calc(var(--s-7) + var(--s-4) + var(--s-1)); }
+  .nd-bar { flex-wrap: wrap; padding: 0 var(--nd-pad) var(--s-3); }
+  /* 放得下就让搜索框占满剩余宽度，放不下时排序和测速一起换到第二行 */
+  .nd-bar .ui-input { flex: 99 1 7rem; }
+  .nd-tools .ui-seg { flex: 0 0 auto; }
+  .nd-list { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--s-1); }
+  .nd-note { padding: 0 var(--nd-pad) var(--s-3); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nd-collapse-wrap { transition: none; }
+}

@@ -41,11 +41,11 @@ func mapDaeError(err error) error {
 	}
 	switch status {
 	case http.StatusNotFound:
-		return &apiError{http.StatusNotFound, "group_changed", "分组或节点已变化，请刷新后重试"}
+		return &apiError{http.StatusNotFound, "group_changed", "分组或节点已变化，请重新选择"}
 	case http.StatusConflict:
-		return &apiError{http.StatusConflict, "group_changed", "当前分组状态不允许这个操作，请刷新后重试"}
+		return &apiError{http.StatusConflict, "group_changed", "当前分组状态不允许这个操作，请重新选择"}
 	case http.StatusUnprocessableEntity:
-		return &apiError{http.StatusUnprocessableEntity, "group_changed", "节点已不在这个分组里，或这个分组固定使用一个节点，请刷新后重试"}
+		return &apiError{http.StatusUnprocessableEntity, "group_changed", "节点已不在这个分组里，或这个分组固定使用一个节点，请重新选择"}
 	case http.StatusTooManyRequests:
 		return &apiError{http.StatusTooManyRequests, "probe_busy", "测速太频繁，请稍后再试"}
 	}

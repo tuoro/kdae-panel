@@ -46,11 +46,6 @@ summary.diag-row__summary::-webkit-details-marker { display: none; }
 .diag-row__body { padding: 0 var(--s-5) var(--s-4); }
 .diag-chevron { flex: 0 0 auto; margin-left: auto; color: var(--l-ink-3); transition: transform var(--m-quick) var(--ease-spring); }
 .diag-row[open] .diag-chevron { transform: rotate(90deg); }
-.diag-tag { padding: 0 var(--s-1); border-radius: var(--r-1); font-size: var(--t-1); font-weight: var(--w-medium); line-height: var(--lh-base); }
-.diag-tag--error { color: var(--err-l); background: var(--err-tint-l); }
-.diag-tag--warning { color: var(--warn-l); background: var(--warn-tint-l); }
-.diag-tag--unknown { color: var(--l-ink-2); background: var(--l-sunk); }
-.diag-tag--ok { display: none; }
 .diag-details { margin: var(--s-2) 0 0; padding-left: var(--s-4); color: var(--l-ink-2); font-size: var(--t-2); line-height: var(--lh-base); }
 .diag-details li { overflow-wrap: anywhere; }
 .diag-more { margin-top: var(--s-2); padding-inline: 0; }

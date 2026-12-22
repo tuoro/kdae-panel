@@ -403,8 +403,8 @@ X-CSRF-Token: <csrfToken>
       "name": "香港 01",
       "protocol": "shadowsocks",
       "subscription": "sub-a",
-      "tcp": { "state": "healthy", "latencyMs": 2.65979 },
-      "udp": { "state": "unavailable", "latencyMs": null }
+      "tcp": { "state": "healthy", "latencyMs": 2.65979, "at": 1797931096 },
+      "udp": { "state": "unavailable", "latencyMs": null, "at": 1797931092 }
     },
     {
       "id": "n_jp_02",
@@ -423,7 +423,7 @@ X-CSRF-Token: <csrfToken>
   - `pin`：可以切换成员并固定，也可以取消固定；
   - `none`：只展示，不提供切换/固定操作。
 - `members` 按 `/nodes` 返回的节点顺序排列，分组成员由节点的 `group_ids` 反推。只有 `pin` 分组额外读取 `/groups/{id}` 判断 `pinned`。
-- 节点健康只合并 `purpose: "data"` 的记录：`tcp`、`udp` 各自合并 IPv4 与 IPv6；任一记录为 `healthy` 取健康记录中的最小延迟，没有数据记录返回 `null`，有记录但都不健康返回 `unavailable`；`dns` 等其它记录不计入。
+- 节点健康只合并 `purpose: "data"` 的记录：`tcp`、`udp` 各自合并 IPv4 与 IPv6；任一记录为 `healthy` 取健康记录中的最小延迟，两种地址都检查过且都不健康才返回 `unavailable`，没检查过或只有一种地址失败、另一种还没有结果时返回 `null`；`dns` 等其它记录不计入。`at` 是参与合并的最新一条记录的 `observed_at`，Unix 秒。
 - `pinned` 和当前选择是 **dae 进程内存里的运行时状态**：只通过 dae API 修改，面板不落盘。daemon reload 或重启后，临时切换、固定和取消固定都会消失，恢复为配置里的行为。
 
 `PUT /dae/groups/{id}/selection` 请求 `{"member":"n_hk_01"}`，成功返回 **204** 空响应；TCP/UDP 一起切换。`DELETE /dae/groups/{id}/selection` 成功也返回 **204** 空响应。页面成功之后自行重读 `GET /dae/groups`。
@@ -433,14 +433,14 @@ X-CSRF-Token: <csrfToken>
 ```json
 {
   "results": [
-    { "id": "n_hk_01", "state": "healthy", "latencyMs": 2.65979, "error": "" },
-    { "id": "n_jp_02", "state": "unavailable", "latencyMs": null, "error": "Head \"http://192.0.2.1/\": dial tcp 192.0.2.9:1080: connect: no route to host" },
-    { "id": "n_us_03", "state": "unknown", "latencyMs": null, "error": "" }
+    { "id": "n_hk_01", "state": "healthy", "latencyMs": 2.65979, "at": 1797931096, "error": "" },
+    { "id": "n_jp_02", "state": "unavailable", "latencyMs": null, "at": 1797931097, "error": "Head \"http://192.0.2.1/\": dial tcp 192.0.2.9:1080: connect: no route to host" },
+    { "id": "n_us_03", "state": "unknown", "latencyMs": null, "at": 1797931098, "error": "" }
   ]
 }
 ```
 
-- 测速结果状态为 `healthy`、`unavailable`、`unknown`；kdae 会为每个请求成员返回一行结果。
+- 测速结果状态为 `healthy`、`unavailable`、`unknown`；`at` 是测速的 `observed_at`，Unix 秒，前端与节点健康的 `at` 比较后显示较新的那个。kdae 会为每个请求成员返回一行结果。
 - `error` 保留 dae 的原始英文拨号错误，供前端悬停查看，不作为主提示文案。
 - 测速不更新节点健康，`GET /dae/groups` 的 `health` 不会因本次测速改变。请求取消后停止轮询。
 

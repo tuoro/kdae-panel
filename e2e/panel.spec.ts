@@ -1435,11 +1435,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByText(/不需要开 debug/)).toBeVisible()
     await expect(page.getByRole('button', { name: '切换为 debug' })).toHaveCount(0)
     await page.getByRole('button', { name: '开启 API' }).click()
-    const dialog = page.locator('.n-dialog')
+    const dialog = page.locator('dialog.confirm')
     await expect(dialog).toContainText('重启时现有连接会中断几秒')
     await expect(dialog).toContainText('自动恢复原来的配置')
     await dialog.getByRole('button', { name: '取消' }).click()
-    await expect(dialog).toHaveCount(0)
+    await expect(dialog).toBeHidden()
     expect(posts).toBe(0)
     await page.getByRole('button', { name: '开启 API' }).click()
     await dialog.getByRole('button', { name: '开启并重启 dae' }).click()
@@ -1872,4 +1872,100 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(editor).toHaveValue(/# 会话过期保留/)
     await editor.fill(original)
   })
+})
+
+test('节点页切换、固定与取消固定', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
+  await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+
+  const nodes = [
+    { id: 'n1', name: '香港 01', protocol: 'shadowsocks', subscription: 'sub', tcp: { state: 'healthy', latencyMs: 20, at: 1797931096 }, udp: { state: 'unavailable', latencyMs: null, at: 1797931096 } },
+    { id: 'n2', name: '日本 02', protocol: 'vless', subscription: 'sub', tcp: { state: 'healthy', latencyMs: 10, at: 1797931096 }, udp: { state: 'healthy', latencyMs: 12, at: 1797931096 } },
+  ]
+  const groups = [
+    { id: 'g_select', name: '选择', policy: 'select(0)', kind: 'select', tcp: 'n1', udp: 'n1', pinned: false, members: ['n1', 'n2'] },
+    { id: 'g_pin', name: '自动', policy: 'min_moving_avg', kind: 'pin', tcp: 'n1', udp: 'n1', pinned: false, members: ['n1', 'n2'] },
+  ]
+  let putRequests = 0
+  let deleteRequests = 0
+  await page.route('**/api/v1/dae/groups**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (method === 'GET' && path === '/api/v1/dae/groups') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ groups, nodes }) })
+      return
+    }
+    if (method === 'PUT' && path.endsWith('/selection')) {
+      putRequests += 1
+      const member = (request.postDataJSON() as { member: string }).member
+      const id = path.split('/')[5]
+      const target = groups.find((group) => group.id === id)
+      if (target) {
+        target.tcp = member
+        target.udp = member
+        if (target.id === 'g_pin') target.pinned = true
+      }
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+    if (method === 'DELETE' && path.endsWith('/selection')) {
+      deleteRequests += 1
+      const id = path.split('/')[5]
+      const target = groups.find((group) => group.id === id)
+      if (target) target.pinned = false
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+    await route.continue()
+  })
+
+  await page.goto('/nodes')
+  await expect(page.getByRole('heading', { name: '节点', exact: true })).toBeVisible()
+  await expect(page.locator('.nd')).toContainText('选择')
+
+  const selectCard = page.locator('.nd-card', { hasText: '选择' })
+  const selectNodes = selectCard.locator('.nd-list .ui-node')
+  await expect(selectNodes).toHaveCount(2)
+  const japan = selectNodes.filter({ hasText: '日本 02' })
+  await expect(japan).toHaveAttribute('aria-pressed', 'false')
+  await japan.click()
+  await expect.poll(() => putRequests).toBe(1)
+  await expect(japan).toHaveAttribute('aria-pressed', 'true')
+  await expect(selectNodes.filter({ hasText: '香港 01' })).toHaveAttribute('aria-pressed', 'false')
+
+  const autoCard = page.locator('.nd-card', { hasText: '自动' })
+  await autoCard.locator('.nd-toggle').click()
+  const autoNodes = autoCard.locator('.nd-list .ui-node')
+  await expect(autoNodes).toHaveCount(2)
+  await autoNodes.filter({ hasText: '日本 02' }).click()
+  await expect.poll(() => putRequests).toBe(2)
+  await expect(autoCard).toContainText('已固定')
+  const unpin = autoCard.getByRole('button', { name: '取消固定' })
+  await expect(unpin).toBeVisible()
+  await unpin.click()
+  await expect.poll(() => deleteRequests).toBe(1)
+  await expect(autoCard).not.toContainText('已固定')
+  await expect(unpin).toHaveCount(0)
+
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  }
+  await expect(page.locator('.ui-facts')).toContainText('2 个分组')
+  await expect(page.locator('.ui-facts')).toContainText('2 个节点')
+  const mobileNav = page.locator('.mobile-nav')
+  await expect(mobileNav).toContainText('概览')
+  await expect(mobileNav).toContainText('节点')
+  await expect(mobileNav).toContainText('连接')
+  await expect(mobileNav).toContainText('配置')
+  await expect(mobileNav).toContainText('系统')
+  await mobileNav.getByText('系统', { exact: true }).click()
+  await expect(page).toHaveURL(/\/versions$/)
+  await expect(page.locator('.shell-section-tabs')).toContainText('日志')
+  await expect(page.locator('.shell-section-tabs')).toContainText('诊断')
 })

@@ -1,7 +1,8 @@
 import { computed, ref, type Ref } from 'vue'
-import { useDialog, useMessage } from 'naive-ui'
+import { useMessage } from 'naive-ui'
 import { postJSON } from '../api/client'
 import type { ConnectionsResponse, NativeAPIResult } from '../types/api'
+import { useConfirm } from './useConfirm'
 
 /**
  * offer：这个版本的 dae 有 API，还没开启；restart：配置里开了，dae 还没重启；
@@ -15,9 +16,9 @@ export function nativeAPIPrompt(data: ConnectionsResponse | null): NativeAPIProm
   return data.nativeApi.supported ? 'offer' : 'none'
 }
 
-/** 连接活动页与概览页共用同一套说明和确认流程。 */
+/** 连接活动页、概览页和节点页共用同一套说明和确认流程。 */
 export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () => Promise<void>) {
-  const dialog = useDialog()
+  const confirm = useConfirm()
   const message = useMessage()
   const enabling = ref(false)
   const prompt = computed(() => nativeAPIPrompt(data.value))
@@ -41,15 +42,15 @@ export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () =
 
   function confirmEnable() {
     const restartOnly = prompt.value === 'restart'
-    dialog.warning({
+    void confirm.ask({
       title: restartOnly ? '重启 dae' : '开启 dae 的 API',
-      content: restartOnly
+      body: restartOnly
         ? '配置里已经开启 API，要重启 dae 才会生效。重启时现有连接会中断几秒。'
         : '面板会在 dae 配置里加上 api 设置（只允许本机访问，自动生成密钥），然后重启 dae。重启时现有连接会中断几秒。如果 dae 没能启动，会自动恢复原来的配置。日志级别保持不变。',
-      positiveText: restartOnly ? '重启 dae' : '开启并重启 dae',
-      negativeText: '取消',
-      // 不返回 Promise：重启要等十几秒，让对话框先关掉，进度显示在按钮上。
-      onPositiveClick: () => { void enable() },
+      confirmLabel: restartOnly ? '重启 dae' : '开启并重启 dae',
+      cancelLabel: '取消',
+    }).then((confirmed) => {
+      if (confirmed) void enable()
     })
   }
 
