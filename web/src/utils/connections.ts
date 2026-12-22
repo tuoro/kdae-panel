@@ -14,31 +14,13 @@ export interface ConnectionConditions {
   sort: ConnectionSort
 }
 
-export interface ConnectionPathOptions {
-  limit?: number
-  id?: string
-  /** 单条断开走 /connections/{id}，不带查询条件。 */
-  single?: boolean
-}
-
-/** 读取列表、按条件断开和单条断开共用的地址；空条件自动省略。 */
-export function connectionsPath(conditions: ConnectionConditions, options: ConnectionPathOptions = {}): string {
-  const { limit, id, single } = options
-  if (single) return id ? `/api/v1/connections/${encodeURIComponent(id)}` : '/api/v1/connections'
-  const params = new URLSearchParams()
-  const put = (key: string, value: string) => {
-    const text = value.trim()
-    if (text) params.set(key, text)
+/** 读取列表和按条件断开共用的地址；空值省略。 */
+export function connectionsPath(conditions: ConnectionConditions, options: { limit?: number; id?: string } = {}): string {
+  const query = new URLSearchParams()
+  for (const [name, value] of Object.entries({ ...conditions, q: conditions.q.trim(), ...options })) {
+    if (value) query.set(name, String(value))
   }
-  put('state', conditions.state)
-  put('q', conditions.q)
-  put('group', conditions.group)
-  put('client', conditions.client)
-  put('target', conditions.target)
-  put('sort', conditions.sort)
-  if (limit !== undefined) params.set('limit', String(limit))
-  if (id) params.set('id', id)
-  return `/api/v1/connections?${params.toString()}`
+  return `/api/v1/connections?${query}`
 }
 
 export function hasConnectionFilters(conditions: ConnectionConditions): boolean {
@@ -52,28 +34,16 @@ export function hasConnectionFilters(conditions: ConnectionConditions): boolean 
 export function holdRows(shown: readonly ConnectionEntry[], latest: readonly ConnectionEntry[]): ConnectionEntry[] {
   const fresh = new Map(latest.map((row) => [row.id, row]))
   const known = new Set(shown.map((row) => row.id))
-  let last = -1
-  for (let index = latest.length - 1; index >= 0; index -= 1) {
-    if (known.has(latest[index].id)) {
-      last = index
-      break
-    }
-  }
   return [
     ...shown.map((row) => fresh.get(row.id) ?? { ...row, uploadRate: undefined, downloadRate: undefined }),
-    ...latest.slice(last + 1),
+    ...latest.slice(latest.findLastIndex((row) => known.has(row.id)) + 1),
   ]
 }
 
-/** 后端在 selected 里找不到详情时，保留最后一份并标记结束。 */
-export function markConnectionEnded(entry: ConnectionEntry, now = new Date().toISOString()): ConnectionEntry {
-  return {
-    ...entry,
-    state: 'closed',
-    endedAt: entry.endedAt ?? now,
-    uploadRate: undefined,
-    downloadRate: undefined,
-  }
+/** 详情的最新一份。后端不再返回就算已结束；dae 不给已结束连接的流量，所以留着最后看到的。 */
+export function latestDetail(shown: ConnectionEntry, latest?: ConnectionEntry): ConnectionEntry {
+  if (latest && latest.state !== 'closed') return latest
+  return { ...shown, state: 'closed', endedAt: shown.endedAt ?? new Date().toISOString(), ...latest }
 }
 
 /** 速度：未知为「—」，0 写「0」，其余和概览共用 formatMetric。 */
@@ -81,32 +51,18 @@ export function connectionRate(value?: number): string {
   return value === 0 ? '0' : formatMetric(value, '/s')
 }
 
-/** 目标 host；IPv6 带端口时加方括号。 */
-export function connectionTargetHost(row: Pick<ConnectionEntry, 'host' | 'port'>): string {
-  if (!row.host) return '多个目标'
-  if (row.port !== undefined && row.port !== 443 && row.host.includes(':') && !row.host.startsWith('[')) return `[${row.host}]`
-  return row.host
+/** 目标分成主机和端口两段：443 不写端口，IPv6 带端口时加方括号。 */
+export function connectionTarget({ host, port }: Pick<ConnectionEntry, 'host' | 'port'>): [host: string, port: string] {
+  if (!host) return ['多个目标', '']
+  if (!port || port === 443) return [host, '']
+  return [host.includes(':') ? `[${host}]` : host, `:${port}`]
 }
 
-export function connectionTargetText(row: Pick<ConnectionEntry, 'host' | 'port'>): string {
-  if (!row.host) return '多个目标'
-  if (row.port === undefined || row.port === 443) return row.host
-  return `${connectionTargetHost(row)}:${row.port}`
-}
-
-export interface ConnectionFast {
-  text: string
-  muted: boolean
-}
-
-/** 手机行右上角：较快的方向；都是 0 是空闲；速度未知时 UDP 写 UDP，TCP 写「—」。 */
-export function connectionMobileFast(row: Pick<ConnectionEntry, 'network' | 'uploadRate' | 'downloadRate'>): ConnectionFast {
-  const up = row.uploadRate
-  const down = row.downloadRate
-  if (up === undefined || down === undefined) return { text: row.network === 'udp' ? 'UDP' : '—', muted: true }
-  if (up === 0 && down === 0) return { text: '空闲', muted: true }
-  if (up > down) return { text: `↑ ${connectionRate(up)}`, muted: false }
-  return { text: `↓ ${connectionRate(down)}`, muted: false }
+/** 手机行右上角：较快的方向；都是 0 写空闲；不知道时 UDP 写协议名，TCP 写「—」。 */
+export function connectionFast({ network, uploadRate: up, downloadRate: down }: Pick<ConnectionEntry, 'network' | 'uploadRate' | 'downloadRate'>): string {
+  if (up === undefined || down === undefined) return network === 'udp' ? 'UDP' : '—'
+  if (!up && !down) return '空闲'
+  return up > down ? `↑ ${connectionRate(up)}` : `↓ ${connectionRate(down)}`
 }
 
 /** 时长与概览共用格式；时钟偏差导致结束早于开始时按 0 秒算。 */

@@ -4,7 +4,7 @@ import { TriangleAlert, X } from '@lucide/vue'
 import type { ConnectionEntry } from '../../types/api'
 import { formatMetric } from '../../utils/format'
 import { formatLogTime } from '../../utils/logs'
-import { connectionDurationText, connectionRate } from '../../utils/connections'
+import { connectionDurationText, connectionRate, type ConnectionConditions } from '../../utils/connections'
 
 const props = defineProps<{
   entry: ConnectionEntry
@@ -13,37 +13,21 @@ const props = defineProps<{
   now: number
   disconnect: (id: string) => Promise<void>
 }>()
-const emit = defineEmits<{
-  close: []
-  'filter-client': [client: string]
-  'filter-target': [target: string]
-}>()
+const emit = defineEmits<{ close: []; filter: [patch: Partial<ConnectionConditions>] }>()
 
 const busy = ref(false)
 const error = ref('')
 const title = computed(() => props.entry.host || '多个目标')
 const ended = computed(() => props.entry.state === 'closed')
-const meta = computed(() => {
-  const parts = [props.entry.network.toUpperCase()]
-  if (props.entry.client) parts.push(`来自 ${props.entry.client}`)
-  if (props.entry.process) parts.push(props.entry.process)
-  parts.push(`${formatLogTime(props.entry.at, new Date(props.now))} 建立`)
-  return parts.join(' · ')
-})
-const route = computed(() => {
-  const { group, node } = props.entry
-  if (node) return { primary: node, secondary: group ? `分组「${group}」` : '' }
-  return { primary: group || '—', secondary: '' }
-})
-const traffic = computed(() => `↓ ${formatMetric(props.entry.download)}　↑ ${formatMetric(props.entry.upload)}`)
-const currentRate = computed(() => `现在 ↓ ${connectionRate(props.entry.downloadRate)}　↑ ${connectionRate(props.entry.uploadRate)}`)
-const duration = computed(() => connectionDurationText(props.entry.at, props.entry.endedAt ?? (ended.value ? props.entry.at : undefined), props.now))
-const targetText = computed(() => props.entry.host
-  ? props.entry.address || props.entry.host
-  : 'UDP 会话可以同时连多个地址')
+const meta = computed(() => [
+  props.entry.network.toUpperCase(),
+  `来自 ${props.entry.client}`,
+  props.entry.process,
+  `${formatLogTime(props.entry.at, new Date(props.now))} 建立`,
+].filter(Boolean).join(' · '))
+const duration = computed(() => connectionDurationText(props.entry.at, props.entry.endedAt, props.now))
 
 async function onDisconnect(): Promise<void> {
-  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -72,17 +56,17 @@ async function onDisconnect(): Promise<void> {
     <div class="cn-detail__facts">
       <div class="cn-detail__fact">
         <span class="ui-lbl">去向</span>
-        <b>{{ route.primary }}</b>
-        <small v-if="route.secondary">{{ route.secondary }}</small>
+        <b>{{ entry.node || entry.group || '—' }}</b>
+        <small v-if="entry.node && entry.group">分组「{{ entry.group }}」</small>
       </div>
       <div v-if="api" class="cn-detail__fact">
         <span class="ui-lbl">流量</span>
-        <b>{{ traffic }}</b>
-        <small v-if="!ended">{{ currentRate }}</small>
+        <b>↓ {{ formatMetric(entry.download) }}　↑ {{ formatMetric(entry.upload) }}</b>
+        <small v-if="!ended">现在 ↓ {{ connectionRate(entry.downloadRate) }}　↑ {{ connectionRate(entry.uploadRate) }}</small>
       </div>
       <div class="cn-detail__fact">
         <span class="ui-lbl">目标地址</span>
-        <b :class="{ 'cn-detail__multi': !entry.host }">{{ targetText }}</b>
+        <b :class="{ 'cn-detail__multi': !entry.host }">{{ entry.host ? entry.address || entry.host : 'UDP 会话可以同时连多个地址' }}</b>
         <small v-if="api">{{ ended ? '持续 ' : '已持续 ' }}{{ duration }}</small>
       </div>
     </div>
@@ -92,11 +76,10 @@ async function onDisconnect(): Promise<void> {
     </p>
 
     <footer class="cn-acts">
-      <button v-if="entry.client" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter-client', entry.client)">只看这个客户端</button>
-      <button v-if="entry.host" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter-target', entry.host)">只看这个目标</button>
+      <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter', { client: entry.client })">只看这个客户端</button>
+      <button v-if="entry.host" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter', { target: entry.host })">只看这个目标</button>
       <button
-        v-if="api" class="ui-btn ui-btn--danger ui-btn--sm" type="button" :disabled="ended || busy"
-        @click="onDisconnect"
+        v-if="api" class="ui-btn ui-btn--danger ui-btn--sm" type="button" :disabled="ended || busy" @click="onDisconnect"
       >{{ busy ? '断开中…' : '断开连接' }}</button>
     </footer>
   </section>

@@ -268,9 +268,8 @@
 .ui-sheet::backdrop { background: var(--scrim); transition: opacity var(--m-quick) var(--ease-spring), display var(--m-quick) allow-discrete, overlay var(--m-quick) allow-discrete; }
 .ui-sheet[open]::backdrop { transition-duration: var(--m-base); }
 .ui-sheet:not([open])::backdrop { opacity: 0; }
-.ui-sheet__panel { width: min(38rem, 100%); max-height: calc(100% - var(--s-8)); display: flex; flex-direction: column; overflow: hidden; padding-bottom: env(safe-area-inset-bottom); border: 1px solid var(--l-hair); border-bottom: 0; border-radius: var(--r-3) var(--r-3) 0 0; background: var(--l-surface); color: var(--l-ink); box-shadow: var(--shadow-float); --layer-from: translateY(var(--move-2)); transition: opacity var(--m-quick) var(--ease-spring), transform var(--m-quick) var(--ease-spring); }
+.ui-sheet__panel { width: 100%; max-height: calc(100% - var(--s-8)); overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); border: 1px solid var(--l-hair); border-bottom: 0; border-radius: var(--r-3) var(--r-3) 0 0; background: var(--l-surface); color: var(--l-ink); box-shadow: var(--shadow-float); --layer-from: translateY(var(--move-2)); transition: opacity var(--m-quick) var(--ease-spring), transform var(--m-quick) var(--ease-spring); }
 .ui-sheet:not([open]) .ui-sheet__panel { opacity: 0; transform: var(--layer-from); }
-@media (max-width: 640px) { .ui-sheet__panel { max-width: 100%; } }
 @starting-style {
   .ui-sheet[open] { opacity: 0; }
   .ui-sheet[open] .ui-sheet__panel { opacity: 0; transform: var(--layer-from); }

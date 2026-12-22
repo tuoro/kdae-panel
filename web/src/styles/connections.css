@@ -15,8 +15,8 @@
 .cn-chips { flex: 0 0 auto; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--l-hair); font-size: var(--t-2); }
 .cn-chips__list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
 .cn-chips__count { margin-left: auto; color: var(--l-ink-3); font-variant-numeric: tabular-nums; }
-.cn-chips-enter-active, .cn-chips-leave-active, .cn-chip-enter-active, .cn-chip-leave-active { transition: opacity var(--m-quick) var(--ease-spring), transform var(--m-quick) var(--ease-spring); }
-.cn-chips-enter-from, .cn-chips-leave-to, .cn-chip-enter-from, .cn-chip-leave-to { opacity: 0; transform: translateY(var(--move-1)); }
+.cn-chip-enter-active, .cn-chip-leave-active { transition: opacity var(--m-quick) var(--ease-spring), transform var(--m-quick) var(--ease-spring); }
+.cn-chip-enter-from, .cn-chip-leave-to { opacity: 0; transform: translateY(var(--move-1)); }
 .cn-chip-move { transition: transform var(--m-quick) var(--ease-spring); }
 
 .cn-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
@@ -53,13 +53,14 @@
 .cn-detail__error { margin: var(--s-3) 0 0; }
 .cn-acts { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-3) 0 0; margin-left: calc(var(--s-2) * -1); }
 .cn-acts .ui-btn--danger { margin-left: auto; }
-.cn-foot { margin: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); color: var(--l-ink-3); font-size: var(--t-2); }
-.cn-batch__swap { display: inline-grid; align-items: center; }
-.cn-batch__swap > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); white-space: nowrap; }
-.cn-batch__hidden { visibility: hidden; }
+.cn-foot { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); }
+/* 两段文字叠在一格里，按钮宽度取长的那段，切换时不变。 */
+.cn-swap { display: inline-grid; }
+.cn-swap > span { grid-area: 1 / 1; }
+.cn-swap:not(.is-done) > :last-child, .cn-swap.is-done > :first-child { visibility: hidden; }
 
 @media (max-width: 1100px) and (min-width: 641px) {
-  .cn-u, .cn--live .cn-head > .cn-proto, .cn--live .cn-row > .cn-proto { display: none; }
+  .cn-u, .cn--live .cn-proto { display: none; }
   .cn--live .cn-head, .cn--live .cn-row { grid-template-columns: minmax(8rem, 1.5fr) 7rem minmax(8rem, 1.1fr) 5rem 4.5rem 5.25rem; }
 }
 @media (max-width: 860px) { .cn { height: calc(100dvh - var(--app-header-height) - var(--mobile-nav-height) - var(--s-4) - var(--s-6)); } }
@@ -74,29 +75,18 @@
   .cn-chips { padding: var(--s-2) var(--s-4); }
   .cn-head { display: none; }
   .cn-list > .ui-banner { top: 0; min-height: var(--h-touch); margin-bottom: calc(var(--h-touch) * -1); }
-  .cn-card .cn-list .cn-row { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--s-3); row-gap: 2px; padding: var(--s-2) var(--s-4); }
-  .cn-row > span { display: none; }
-  .cn-row > .cn-t, .cn-row > .cn-client, .cn-row > .cn-route { display: block; }
-  .cn-row > .cn-t { grid-column: 1 / 3; grid-row: 1; color: var(--l-ink); font-size: var(--t-3); }
-  .cn-row > .cn-t.cn-0 { color: var(--l-ink-3); }
-  .cn-row > .cn-client { grid-column: 1; grid-row: 2; color: var(--l-ink-2); font-size: var(--t-2); }
-  .cn-row > .cn-route { grid-column: 2; grid-row: 2; color: var(--l-ink-2); font-size: var(--t-2); }
-  .cn-row > .cn-route::before { content: '· '; color: var(--l-ink-3); }
-  .cn-row > .cn-route.cn-0 { color: var(--l-ink-3); }
-  .cn-row > .cn-route.cn-0::before { content: none; }
-  .cn-row .cn-route .cn-node { color: inherit; }
-  .cn--live .cn-row > .cn-fast { display: block; grid-column: 3; grid-row: 1; color: var(--l-ink); text-align: right; font-size: var(--t-2); }
-  .cn--live .cn-row > .cn-fast.cn-0 { color: var(--l-ink-3); }
-  .cn--live .cn-row > .cn-down { display: block; grid-column: 3; grid-row: 2; color: var(--l-ink-3); text-align: right; font-size: var(--t-2); }
-  .cn--live .cn-row > .cn-down.cn-0 { display: none; }
-  .cn--live .cn-row > .cn-duration { display: none; }
-  .cn--live .cn-row > .cn-down.cn-0 ~ .cn-duration { display: block; grid-column: 3; grid-row: 2; color: var(--l-ink-3); text-align: right; font-size: var(--t-2); }
-  .cn--done .cn-row > .cn-ended { display: block; grid-column: 3; grid-row: 1; color: var(--l-ink); text-align: right; font-size: var(--t-2); }
-  .cn--done .cn-row > .cn-duration { display: block; grid-column: 3; grid-row: 2; color: var(--l-ink-3); text-align: right; font-size: var(--t-2); }
-  .cn--log .cn-row > .cn-time { display: block; grid-column: 3; grid-row: 1; color: var(--l-ink); text-align: right; font-size: var(--t-2); }
-  .cn--log .cn-row > .cn-proto { display: block; grid-column: 3; grid-row: 2; color: var(--l-ink-3); text-align: right; font-size: var(--t-2); }
+  .cn-card .cn-list .cn-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 0; padding: var(--s-2) var(--s-4); }
+  /* 三列两行：左边目标，下面客户端和去向；右边第一行看现在，第二行看总量。 */
+  .cn-row > span { display: none; font-size: var(--t-2); }
+  .cn-row > .cn-t { display: block; grid-area: 1 / 1 / auto / 3; font-size: var(--t-3); }
+  .cn-row > .cn-client { display: block; grid-area: 2 / 1; }
+  .cn-row > .cn-route { display: block; grid-area: 2 / 2; }
+  .cn-row > .cn-route, .cn-row .cn-node { color: inherit; }
+  .cn-row > .cn-route::before { content: ' · '; white-space: pre; }
+  .cn--live .cn-fast, .cn--done .cn-ended, .cn--log .cn-time { display: block; grid-area: 1 / 3; padding-left: var(--s-3); text-align: right; }
+  .cn-row > :is(.cn-ended, .cn-time, .cn-fast:not(.cn-0)) { color: var(--l-ink); }
+  .cn--live .cn-down:not(.cn-0), .cn--live .cn-down.cn-0 ~ .cn-duration, .cn--done .cn-duration, .cn--log .cn-proto { display: block; grid-area: 2 / 3; padding-left: var(--s-3); color: var(--l-ink-3); text-align: right; }
   .cn-detail { padding: var(--s-4) var(--s-4) var(--s-3); }
-  .cn-detail__head { padding-bottom: var(--s-3); }
   .cn-detail__facts { grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: var(--r-2); background: var(--l-canvas); overflow: hidden; }
   .cn-detail__fact { border-radius: 0; background: none; }
   .cn-detail__fact + .cn-detail__fact { border-top: 1px solid var(--l-hair); }

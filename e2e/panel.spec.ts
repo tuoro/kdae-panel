@@ -1196,12 +1196,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       upload?: number; download?: number; uploadRate?: number; downloadRate?: number
     }
     let active: Row[] = [
-      { id: 'c_f_1', state: 'active', at: at(20), network: 'tcp', client: '192.168.31.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', process: 'curl', upload: 1_800_000, download: 214 * 1024 ** 2, uploadRate: 9000, downloadRate: 860_000 },
-      { id: 'c_f_2', state: 'active', at: at(10), network: 'udp', client: '192.168.31.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
-      { id: 'c_f_3', state: 'active', at: at(40), network: 'udp', client: '192.168.31.10', group: '流媒体' },
+      { id: 'c_f_1', state: 'active', at: at(20), network: 'tcp', client: '192.0.2.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', process: 'curl', upload: 1_800_000, download: 214 * 1024 ** 2, uploadRate: 9000, downloadRate: 860_000 },
+      { id: 'c_f_2', state: 'active', at: at(10), network: 'udp', client: '192.0.2.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
+      { id: 'c_f_3', state: 'active', at: at(40), network: 'udp', client: '192.0.2.10', group: '流媒体' },
     ]
     let closed: Row[] = [
-      { id: 'c_f_4', state: 'closed', at: at(500), endedAt: at(300), network: 'tcp', client: '192.168.31.12', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' },
+      { id: 'c_f_4', state: 'closed', at: at(500), endedAt: at(300), network: 'tcp', client: '192.0.2.12', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' },
     ]
     const groups = ['流媒体', '代理']
     const listRequests: string[] = []
@@ -1239,7 +1239,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
         rate: { download: 5_900_000, upload: 1_800_000 },
         summary: { windowEvents: 5, windowClients: 3, windowTargets: 2, activeConnections: active.length },
-        facets: { clients: [{ id: '192.168.31.10', label: '192.168.31.10', count: 2 }], targets: [{ id: 'github.com', label: 'github.com', count: 1 }] },
+        facets: { clients: [{ id: '192.0.2.10', label: '192.0.2.10', count: 2 }], targets: [{ id: 'github.com', label: 'github.com', count: 1 }] },
         groups, entries, matched, ...(selected ? { selected } : {}),
       }
     }
@@ -1313,7 +1313,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.locator('.cn-row', { hasText: 'github.com' }).click()
     await page.locator('.cn-detail').getByRole('button', { name: '只看这个客户端', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(2)
-    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.0.2.10')
     await expect(page.locator('.cn-chips')).toContainText('2 条')
     await expect(page.locator('.cn-detail')).toBeVisible()
     await page.locator('.cn-detail').getByRole('button', { name: '只看这个目标', exact: true }).click()
@@ -1321,12 +1321,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.cn-chips .ui-chip')).toHaveCount(2)
     await expect(page.locator('.cn-detail')).toBeVisible()
     await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
-    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.0.2.10')
     await expect(page.getByText('没有符合条件的连接')).toBeVisible()
     await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(1)
     await page.getByRole('button', { name: '去掉目标筛选：目标 github.com', exact: true }).click()
-    await page.getByRole('button', { name: '去掉客户端筛选：客户端 192.168.31.10', exact: true }).click()
+    await page.getByRole('button', { name: '去掉客户端筛选：客户端 192.0.2.10', exact: true }).click()
     await expect(page.locator('.cn-row')).toHaveCount(3)
 
     await page.locator('.cn-row', { hasText: 'github.com' }).click()
@@ -1367,11 +1367,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     let enabled = false
     let posts = 0
     const logEntries = [
-      { id: 'log_a', at: at(15), network: 'tcp', client: '192.168.31.10', host: 'raw.githubusercontent.com', port: 443, address: '185.199.108.133:443', group: '代理', node: '日本 03 IEPL', process: 'curl' },
-      { id: 'log_b', at: at(50), network: 'udp', client: '192.168.31.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
+      { id: 'log_a', at: at(15), network: 'tcp', client: '192.0.2.10', host: 'raw.githubusercontent.com', port: 443, address: '185.199.108.133:443', group: '代理', node: '日本 03 IEPL', process: 'curl' },
+      { id: 'log_b', at: at(50), network: 'udp', client: '192.0.2.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
     ]
     const apiEntries = [
-      { id: 'c_f_api', state: 'active', at: at(5), network: 'tcp', client: '192.168.31.10', host: 'api.github.com', port: 443, address: '140.82.112.6:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 10, downloadRate: 20 },
+      { id: 'c_f_api', state: 'active', at: at(5), network: 'tcp', client: '192.0.2.10', host: 'api.github.com', port: 443, address: '140.82.112.6:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 10, downloadRate: 20 },
     ]
     const getResponse = (params: URLSearchParams) => {
       const q = (params.get('q') || '').toLowerCase()
@@ -1386,7 +1386,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
         ...(enabled ? { rate: { download: 2000, upload: 1000 } } : {}),
         summary: { windowEvents: entries.length, windowClients: 2, windowTargets: 2, ...(enabled ? { activeConnections: 1 } : {}) },
-        facets: { clients: [{ id: '192.168.31.10', label: '192.168.31.10', count: 1 }], targets: [] },
+        facets: { clients: [{ id: '192.0.2.10', label: '192.0.2.10', count: 1 }], targets: [] },
         groups: ['代理'], entries: limit > 0 ? filtered.slice(0, limit) : [], matched: filtered.length,
         ...(selected ? { selected } : {}),
       }
@@ -1437,7 +1437,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   await test.step('连接页在日志不足、未重启、API 失联和截断时给出正确说明', async () => {
     const reference = Date.now()
     const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
-    const row = { id: 'log_1', at: at(20), network: 'tcp', client: '192.168.31.10', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' }
+    const row = { id: 'log_1', at: at(20), network: 'tcp', client: '192.0.2.10', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' }
     let mode: 'low' | 'low-supported' | 'restart-visible' | 'restart-hidden' | 'stopped' | 'api-unreachable' | 'truncated' = 'low'
     await page.route('**/api/v1/connections?*', (route) => {
       const low = mode === 'low' || mode === 'low-supported'
@@ -1507,7 +1507,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
     type Row = { id: string; state: 'active'; at: string; network: 'tcp'; client: string; host: string; port: number; address: string; group: string; node: string; upload: number; download: number; uploadRate: number; downloadRate: number }
     const make = (index: number): Row => ({
-      id: `c_f_b${index}`, state: 'active', at: at(index + 1), network: 'tcp', client: '192.168.31.10',
+      id: `c_f_b${index}`, state: 'active', at: at(index + 1), network: 'tcp', client: '192.0.2.10',
       host: `row-${index}.example.com`, port: 443, address: `203.0.113.${index + 1}:443`, group: index % 2 ? '代理' : '自动',
       node: '日本 03 IEPL', upload: 1000 + index, download: 2000 + index, uploadRate: 100, downloadRate: 200 + index,
     })
@@ -1615,7 +1615,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.route('**/api/v1/connections?*', (route) => {
       const url = new URL(route.request().url())
       const id = url.searchParams.get('id')
-      const row = { id: 'c_f_mobile', state: 'active', at: at(30), network: 'tcp', client: '192.168.31.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 100, downloadRate: 200 }
+      const row = { id: 'c_f_mobile', state: 'active', at: at(30), network: 'tcp', client: '192.0.2.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 100, downloadRate: 200 }
       return route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
@@ -1640,7 +1640,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await sheet.getByRole('button', { name: '只看这个客户端', exact: true }).click()
     await expect(page.locator('dialog.ui-sheet[open]')).toHaveCount(0)
-    await expect(page.locator('.cn-chips')).toContainText('客户端 192.168.31.10')
+    await expect(page.locator('.cn-chips')).toContainText('客户端 192.0.2.10')
     await page.locator('.cn-row').click()
     await expect(page.locator('dialog.ui-sheet[open]')).toBeVisible()
     await page.keyboard.press('Escape')

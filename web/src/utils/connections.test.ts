@@ -3,14 +3,13 @@ import type { ConnectionEntry } from '../types/api'
 import { formatElapsedSeconds, formatMetric } from './format'
 import {
   connectionDurationText,
-  connectionMobileFast,
+  connectionFast,
   connectionRate,
-  connectionTargetHost,
-  connectionTargetText,
+  connectionTarget,
   connectionsPath,
   hasConnectionFilters,
   holdRows,
-  markConnectionEnded,
+  latestDetail,
 } from './connections'
 
 const at = '2026-08-01T14:20:01Z'
@@ -37,7 +36,7 @@ describe('connection paths and filters', () => {
   it('首次请求只有 state 和 limit，空条件与空 sort 省略', () => {
     expect(connectionsPath(baseConditions, { limit: 200 })).toBe('/api/v1/connections?state=active&limit=200')
   })
-  it('条件、排序、limit、selected 共用一个地址，单条断开走路径', () => {
+  it('条件、排序、limit 和 id 一起发送', () => {
     expect(connectionsPath({
       state: 'active', q: '  GitHub  ', group: '代理', client: '192.0.2.1', target: 'github.com', sort: 'speed',
     }, { limit: 400, id: 'c_f_1' })).toBe(
@@ -48,12 +47,10 @@ describe('connection paths and filters', () => {
     )
     expect(connectionsPath(baseConditions)).toBe('/api/v1/connections?state=active')
   })
-  it('断开复用同一地址，单条用编码后的路径', () => {
+  it('按条件断开用同一个地址', () => {
     expect(connectionsPath({ ...baseConditions, q: 'api ', group: '代理', client: '192.0.2.1', target: 'api.example.com', sort: 'traffic' })).toBe(
       '/api/v1/connections?state=active&q=api&group=%E4%BB%A3%E7%90%86&client=192.0.2.1&target=api.example.com&sort=traffic',
     )
-    expect(connectionsPath(baseConditions, { id: 'c_f_1', single: true })).toBe('/api/v1/connections/c_f_1')
-    expect(connectionsPath(baseConditions, { id: 'a/b', single: true })).toBe('/api/v1/connections/a%2Fb')
   })
   it('搜索、去向、客户端、目标都算筛选；页签和排序不算', () => {
     expect(hasConnectionFilters(baseConditions)).toBe(false)
@@ -96,20 +93,23 @@ describe('connection display helpers', () => {
     expect(connectionRate(1_008_000)).toBe('1 MB/s')
     expect(connectionRate(52 * 1024)).toBe(formatMetric(52 * 1024, '/s'))
   })
-  it('目标带端口，443 不写；IPv6 行和 title 都加方括号', () => {
-    expect(connectionTargetText({ host: 'github.com', port: 443 })).toBe('github.com')
-    expect(connectionTargetText({ host: 'time.apple.com', port: 123 })).toBe('time.apple.com:123')
-    expect(connectionTargetText({ host: '2001:db8::1', port: 5228 })).toBe('[2001:db8::1]:5228')
-    expect(connectionTargetHost({ host: '2001:db8::1', port: 5228 })).toBe('[2001:db8::1]')
-    expect(connectionTargetHost({ host: '2001:db8::1', port: 443 })).toBe('2001:db8::1')
-    expect(connectionTargetText({})).toBe('多个目标')
+  it.each([
+    [{ host: 'github.com', port: 443 }, ['github.com', '']],
+    [{ host: 'time.apple.com', port: 123 }, ['time.apple.com', ':123']],
+    [{ host: '2001:db8::1', port: 443 }, ['2001:db8::1', '']],
+    [{ host: '2001:db8::1', port: 5228 }, ['[2001:db8::1]', ':5228']],
+    [{}, ['多个目标', '']],
+  ])('目标 %o 写成 %o', (target, parts) => {
+    expect(connectionTarget(target)).toEqual(parts)
   })
-  it('手机右上角较快方向、空闲，未知按协议显示 UDP 或 —', () => {
-    expect(connectionMobileFast({ network: 'tcp', uploadRate: 1000, downloadRate: 5000 })).toEqual({ text: '↓ 5 KB/s', muted: false })
-    expect(connectionMobileFast({ network: 'tcp', uploadRate: 5000, downloadRate: 1000 })).toEqual({ text: '↑ 5 KB/s', muted: false })
-    expect(connectionMobileFast({ network: 'tcp', uploadRate: 0, downloadRate: 0 })).toEqual({ text: '空闲', muted: true })
-    expect(connectionMobileFast({ network: 'tcp', uploadRate: undefined, downloadRate: undefined })).toEqual({ text: '—', muted: true })
-    expect(connectionMobileFast({ network: 'udp', uploadRate: undefined, downloadRate: undefined })).toEqual({ text: 'UDP', muted: true })
+  it.each([
+    ['tcp', 1000, 5000, '↓ 5 KB/s'],
+    ['tcp', 5000, 1000, '↑ 5 KB/s'],
+    ['tcp', 0, 0, '空闲'],
+    ['tcp', undefined, undefined, '—'],
+    ['udp', undefined, undefined, 'UDP'],
+  ] as const)('手机右上角：%s ↑%s ↓%s 写成 %s', (network, uploadRate, downloadRate, text) => {
+    expect(connectionFast({ network, uploadRate, downloadRate })).toBe(text)
   })
   it('时长与现有格式一致（分秒不补零），负数按 0', () => {
     expect(formatElapsedSeconds(62)).toBe('1 分 2 秒')
@@ -121,8 +121,14 @@ describe('connection display helpers', () => {
     expect(connectionDurationText(at, undefined, new Date('2026-08-01T14:32:09Z').getTime())).toBe('12 分 8 秒')
     expect(connectionDurationText(at, 'invalid')).toBe('—')
   })
-  it('详情找不到时保留最后一份并标已结束、速度未知', () => {
-    const ended = markConnectionEnded(row('a'), '2026-08-01T14:21:00Z')
-    expect(ended).toMatchObject({ id: 'a', state: 'closed', endedAt: '2026-08-01T14:21:00Z', uploadRate: undefined, downloadRate: undefined, download: 20 })
+  it('详情：进行中照抄最新一份；结束后留着最后看到的流量', () => {
+    const shown = row('a', { download: 20 })
+    const active = row('a', { download: undefined })
+    expect(latestDetail(shown, active)).toBe(active)
+    const closed: ConnectionEntry = { id: 'a', state: 'closed', at, endedAt: '2026-08-01T14:21:00Z', network: 'tcp', client: '192.0.2.10' }
+    expect(latestDetail(shown, closed)).toMatchObject({ state: 'closed', endedAt: '2026-08-01T14:21:00Z', download: 20 })
+    const gone = latestDetail(shown)
+    expect(gone).toMatchObject({ state: 'closed', download: 20 })
+    expect(latestDetail(gone).endedAt).toBe(gone.endedAt)
   })
 })

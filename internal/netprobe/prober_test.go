@@ -196,7 +196,7 @@ func TestProbeDoesNotFallBackToTCPWhenPublicICMPUnavailable(t *testing.T) {
 
 func TestProbeKeepsLegitimatePrivateSubMillisecondLatency(t *testing.T) {
 	prober := newWithLimits(immediateConnection, time.Second, defaultConcurrency)
-	prober.resolve = staticResolution("192.168.31.2")
+	prober.resolve = staticResolution("192.168.1.2")
 	prober.ping = func(context.Context, net.IP) (float64, error) {
 		t.Fatal("内网亚毫秒延迟不应触发 ICMP 探测")
 		return 0, nil

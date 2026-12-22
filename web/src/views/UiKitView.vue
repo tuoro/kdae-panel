@@ -216,7 +216,7 @@ async function openConfirm() {
           <span class="ui-kit__hint">从底部升起；Esc、点背景或关闭按钮都能退出。</span>
         </div>
       </div>
-      <UiSheet v-model:open="sheetOpen" label="示例底部面板">
+      <UiSheet :open="sheetOpen" label="示例底部面板" @close="sheetOpen = false">
         <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
       </UiSheet>
     </section>

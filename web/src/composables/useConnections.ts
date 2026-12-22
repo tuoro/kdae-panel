@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { SLOW_POLL_TIMEOUT_MS, deleteJSON, getJSON } from '../api/client'
 import type { ConnectionEntry, ConnectionsResponse } from '../types/api'
-import { connectionsPath, holdRows, markConnectionEnded, type ConnectionConditions } from '../utils/connections'
+import { connectionsPath, holdRows, latestDetail, type ConnectionConditions } from '../utils/connections'
 import { useVisiblePolling } from './useVisiblePolling'
 
 const PAGE = 200
@@ -20,8 +20,7 @@ export function useConnections() {
   const atTop = ref(true)
   const now = ref(Date.now())
   let limit = PAGE
-  let started = false
-  let qTimer: ReturnType<typeof setTimeout> | undefined
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
 
   const hasNew = computed(() => rows.value.some((row, index) => row.id !== data.value?.entries?.[index]?.id))
 
@@ -38,71 +37,42 @@ export function useConnections() {
         error.value = ''
         now.value = Date.now()
         const latest = response.entries ?? []
-        rows.value = atTop.value ? [...latest] : holdRows(rows.value, latest)
-        if (id && selected.value?.id === id) {
-          selected.value = response.selected ?? markConnectionEnded(selected.value)
-        }
+        rows.value = atTop.value ? latest : holdRows(rows.value, latest)
+        if (id && selected.value?.id === id) selected.value = latestDetail(selected.value, response.selected)
       } catch (reason) {
         if (!signal.aborted) error.value = reason instanceof Error ? reason.message : '读取连接失败'
       }
     },
   })
 
-  function clearQTimer(): void {
-    if (qTimer !== undefined) {
-      globalThis.clearTimeout(qTimer)
-      qTimer = undefined
-    }
-  }
-
+  /** 马上重读；fromTop 表示从头看起。失败原因在 error 里，不会抛出。 */
   function load(fromTop = false): Promise<void> {
-    if (fromTop) atTop.value = true
+    if (fromTop) {
+      limit = PAGE
+      atTop.value = true
+    }
     polling.cancel()
     return polling.poll()
   }
 
-  function resetAndLoad(): Promise<void> {
-    limit = PAGE
-    atTop.value = true
-    return load()
-  }
-
+  watch(() => [conditions.state, conditions.group, conditions.client, conditions.target, conditions.sort], () => load(true))
   watch(() => conditions.q, () => {
-    if (!started) return
-    clearQTimer()
-    polling.cancel()
-    qTimer = globalThis.setTimeout(() => {
-      qTimer = undefined
-      if (started) void resetAndLoad().catch(() => {})
-    }, 250)
+    globalThis.clearTimeout(searchTimer)
+    searchTimer = globalThis.setTimeout(() => load(true), 250)
   })
-
-  watch(() => [conditions.state, conditions.group, conditions.client, conditions.target, conditions.sort], () => {
-    if (!started) return
-    clearQTimer()
-    void resetAndLoad().catch(() => {})
-  })
-
-  onMounted(() => {
-    started = true
-    polling.start()
-  })
-  onBeforeUnmount(() => {
-    started = false
-    clearQTimer()
-  })
+  onMounted(polling.start)
+  onBeforeUnmount(() => globalThis.clearTimeout(searchTimer))
 
   function loadMore(): void {
-    const total = data.value?.matched ?? 0
-    const fetched = data.value?.entries?.length ?? 0
-    if (limit >= MAX || rows.value.length >= total || limit > fetched) return
-    limit = Math.min(MAX, limit + PAGE)
-    void load().catch(() => {})
+    // 上一次还没读满，说明正在读，或者已经到底了。
+    if (limit >= MAX || limit > (data.value?.entries?.length ?? 0)) return
+    limit += PAGE
+    void load()
   }
 
   function select(row: ConnectionEntry): void {
     selected.value = row
-    void load().catch(() => {})
+    void load()
   }
 
   function closeDetail(): void {
@@ -110,13 +80,14 @@ export function useConnections() {
   }
 
   function showLatest(): void {
-    rows.value = [...(data.value?.entries ?? [])]
+    rows.value = data.value?.entries ?? []
     atTop.value = true
   }
 
+  /** 断开一条，或所有符合当前条件的。失败时抛出，由触发的地方显示；后端可能已断开一部分，所以照样重读。 */
   async function disconnect(id?: string): Promise<void> {
     try {
-      await deleteJSON(id ? connectionsPath(conditions, { id, single: true }) : connectionsPath(conditions))
+      await deleteJSON(id ? `/api/v1/connections/${encodeURIComponent(id)}` : connectionsPath(conditions))
     } finally {
       await load(!id)
     }

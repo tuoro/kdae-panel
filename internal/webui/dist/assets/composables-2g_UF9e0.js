@@ -1,0 +1,1 @@
+import{Br as e,O as t,On as n}from"./index-DOFOXb2E.js";function r(){let r=e(t,null);return r===null&&n(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};
