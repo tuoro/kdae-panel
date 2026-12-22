@@ -1956,7 +1956,6 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
   }
-  await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.ui-facts')).toContainText('2 个分组')
   await expect(page.locator('.ui-facts')).toContainText('2 个节点')
   const mobileNav = page.locator('.mobile-nav')

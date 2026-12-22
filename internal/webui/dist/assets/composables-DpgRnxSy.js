@@ -1,1 +1,0 @@
-import{Br as e,O as t,kn as n}from"./index-ChpE29qn.js";function r(){let r=e(t,null);return r===null&&n(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};

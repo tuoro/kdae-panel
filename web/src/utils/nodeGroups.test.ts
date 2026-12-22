@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { DaeGroup, DaeNode, DaeProbeResult } from '../types/api'
+import type { ConnectionsResponse, DaeGroup, DaeNode, DaeProbeResult } from '../types/api'
 import {
-  displayTcp,
+  applyProbeResults,
   groupCurrent,
   groupKindLabel,
+  groupStatusParts,
+  isRandomGroup,
   latencyText,
-  mergeProbeResults,
+  mergeHealthNodes,
+  nodePageEmptyState,
   reconcileOrder,
   sortNodeIds,
   unavailableCount,
@@ -23,39 +26,50 @@ function health(state: 'healthy' | 'unavailable', latencyMs: number | null, at: 
 const healthy = (latencyMs: number, at: number) => health('healthy', latencyMs, at)
 const unavailable = (at: number) => health('unavailable', null, at)
 
-describe('节点延迟显示', () => {
-  it('测速结果严格更新时才覆盖健康值，同时刻保留健康值', () => {
-    const n = node('n1', '香港', healthy(50, 100))
-    const newer: DaeProbeResult = { id: 'n1', state: 'healthy', latencyMs: 20, at: 101, error: '' }
-    expect(displayTcp(n, { n1: newer })).toMatchObject({ latencyMs: 20, source: 'probe', at: 101 })
-    expect(displayTcp(n, { n1: { ...newer, at: 100 } })).toMatchObject({ latencyMs: 50, source: 'health' })
-    expect(displayTcp(n, { n1: { ...newer, at: 99 } })).toMatchObject({ latencyMs: 50, source: 'health' })
+describe('测速只覆盖一次节点 tcp', () => {
+  it('更晚的测速替换 tcp；旧测速、unknown、无 at 不覆盖', () => {
+    const before = new Map([['n1', node('n1', '香港', healthy(50, 100))]])
+    const results: DaeProbeResult[] = [
+      { id: 'n1', state: 'healthy', latencyMs: 20, at: 101, error: '' },
+    ]
+    const after = applyProbeResults(before, results)
+    expect(after.get('n1')?.tcp).toEqual(healthy(20, 101))
+    expect(before.get('n1')?.tcp).toEqual(healthy(50, 100))
+    expect(applyProbeResults(after, [{ id: 'n1', state: 'healthy', latencyMs: 99, at: 100, error: '' }])).toBe(after)
+    expect(applyProbeResults(after, [{ id: 'n1', state: 'unknown', latencyMs: null, at: 999, error: '' }])).toBe(after)
+    expect(applyProbeResults(after, [{ id: 'n1', state: 'healthy', latencyMs: 1, at: null, error: '' }])).toBe(after)
   })
 
-  it('迟到的旧测速不会覆盖更晚到达的测速结果', () => {
-    const first = mergeProbeResults({}, [{ id: 'n1', state: 'healthy', latencyMs: 10, at: 10, error: '' }])
-    const late = mergeProbeResults(first, [
-      { id: 'n1', state: 'healthy', latencyMs: 99, at: 9, error: '' },
-      { id: 'n2', state: 'unknown', latencyMs: null, at: 99, error: '' },
-      { id: 'n3', state: 'healthy', latencyMs: null, at: null, error: '' },
+  it('同一节点在其他组里也是同一条线路', () => {
+    const before = new Map([
+      ['n1', node('n1', 'A', healthy(50, 10))],
+      ['n2', node('n2', 'B', null)],
     ])
-    expect(late).toBe(first)
+    const after = applyProbeResults(before, [{ id: 'n1', state: 'healthy', latencyMs: 8, at: 50, error: '' }])
+    expect(after.get('n1')?.tcp?.latencyMs).toBe(8)
+    expect(after.get('n2')?.tcp).toBeNull()
+  })
+
+  it('健康轮询更晚才替换测速值，旧健康值不盖住测速值', () => {
+    const probed = applyProbeResults(new Map([['n1', node('n1', 'A', healthy(50, 100))]]), [
+      { id: 'n1', state: 'healthy', latencyMs: 20, at: 200, error: '' },
+    ])
+    const older = mergeHealthNodes(probed, [node('n1', 'A', healthy(40, 150))])
+    expect(older.get('n1')?.tcp).toEqual(healthy(20, 200))
+    const newer = mergeHealthNodes(older, [node('n1', 'A', healthy(30, 300))])
+    expect(newer.get('n1')?.tcp).toEqual(healthy(30, 300))
   })
 })
 
-describe('TCP 口径', () => {
-  it('不可用只数 unavailable，未检测不算；无延迟的健康也不可排序', () => {
-    const nodes = [
-      node('a', 'A', unavailable(1)),
-      node('b', 'B', null),
-      node('c', 'C', healthy(5, 1)),
-    ]
-    expect(unavailableCount(nodes, {})).toBe(1)
-    expect(latencyText(displayTcp(nodes[1], {}))).toBe('未检测')
-    expect(latencyText(displayTcp(nodes[0], {}))).toBe('不可用')
+describe('TCP 口径与排序', () => {
+  it('不可用只数 unavailable，未检测不算', () => {
+    const nodes = [node('a', 'A', unavailable(1)), node('b', 'B', null), node('c', 'C', healthy(5, 1))]
+    expect(unavailableCount(nodes)).toBe(1)
+    expect(latencyText(nodes[1].tcp)).toBe('未检测')
+    expect(latencyText(nodes[0].tcp)).toBe('不可用')
   })
 
-  it('按延迟排序时健康在前，未检测/不可用在后并按名称', () => {
+  it('按延迟排序健康在前，未检测/不可用在后并按名称（数字自然序）', () => {
     const nodes = new Map<string, DaeNode>([
       ['u', node('u', '未检测')],
       ['b', node('b', '乙', healthy(30, 1))],
@@ -63,18 +77,19 @@ describe('TCP 口径', () => {
       ['x', node('x', '不可用', unavailable(1))],
       ['n', node('n', '健康正常', healthy(20, 1))],
     ])
-    expect(sortNodeIds(['u', 'x', 'b', 'a', 'n'], nodes, 'latency', {})).toEqual(['a', 'n', 'b', 'x', 'u'])
+    expect(sortNodeIds(['u', 'x', 'b', 'a', 'n'], nodes, 'latency')).toEqual(['a', 'n', 'b', 'x', 'u'])
   })
 
-  it('节点 id 跨组共用同一份测速结果', () => {
-    const probe: DaeProbeResult = { id: 'shared', state: 'healthy', latencyMs: 8, at: 50, error: '' }
-    const probes = { shared: probe }
-    expect(displayTcp(node('shared', 'A', healthy(30, 10)), probes)).toMatchObject({ latencyMs: 8, source: 'probe' })
-    expect(displayTcp(node('shared', 'B', null), probes)).toMatchObject({ latencyMs: 8, source: 'probe' })
+  it('按名称使用数字自然序：HK 2 在 HK 10 前', () => {
+    const nodes = new Map<string, DaeNode>([
+      ['ten', node('ten', 'HK 10')],
+      ['two', node('two', 'HK 2')],
+    ])
+    expect(sortNodeIds(['ten', 'two'], nodes, 'name')).toEqual(['two', 'ten'])
   })
 })
 
-describe('分组与顺序', () => {
+describe('分组摘要与顺序', () => {
   const group = (overrides: Partial<DaeGroup>): DaeGroup => ({
     id: 'g', name: '组', policy: 'select(0)', kind: 'select', tcp: 'a', udp: 'a', pinned: false, members: ['a', 'b'],
     ...overrides,
@@ -88,9 +103,16 @@ describe('分组与顺序', () => {
     expect(groupKindLabel(group({ kind: 'none' }))).toBe('固定节点')
   })
 
+  it('随机未固定只保留随机说明和数量，不显示未选择节点', () => {
+    const random = group({ policy: 'random', kind: 'pin', tcp: null, udp: null })
+    expect(isRandomGroup(random)).toBe(true)
+    expect(groupStatusParts(random, [node('a', 'A')])).toEqual(['每条连接随机用一个节点', '1 个节点'])
+    expect(isRandomGroup({ ...random, pinned: true })).toBe(false)
+  })
+
   it('TCP/UDP 不同时写两段当前节点', () => {
     const nodes = new Map([['a', node('a', '节点 A')], ['b', node('b', '节点 B')]])
-    expect(groupCurrent(group({ tcp: 'a', udp: 'b' }), nodes, {})).toMatchObject({
+    expect(groupCurrent(group({ tcp: 'a', udp: 'b' }), nodes)).toMatchObject({
       different: true, tcpName: '节点 A', udpName: '节点 B',
     })
   })
@@ -103,5 +125,57 @@ describe('分组与顺序', () => {
     const nodes = new Map([['a', node('a', '香港 01')], ['b', node('b', '日本 02')]])
     expect(visibleNodeIds(['b', 'a'], nodes, '香港')).toEqual(['a'])
     expect(visibleNodeIds(['b', 'a'], nodes, '')).toEqual(['b', 'a'])
+  })
+})
+
+describe('节点页空状态与 nativeApi 真实组合', () => {
+  function connections(overrides: Partial<ConnectionsResponse> = {}): ConnectionsResponse {
+    return {
+      serviceRunning: true,
+      source: 'log',
+      nativeApi: { supported: true, enabled: false, reachable: false },
+      ...overrides,
+    } as ConnectionsResponse
+  }
+
+  it('配置已开启但未重启且 supported=false 时提示重启，不误报不支持', () => {
+    const state = nodePageEmptyState(
+      { code: 'dae_api_disabled', message: '' },
+      connections({ nativeApi: { supported: false, enabled: true, reachable: false } }),
+      'restart',
+      false,
+    )
+    expect(state).toMatchObject({ title: 'dae API 还没有生效', action: true })
+    expect(state?.title).not.toContain('不支持')
+  })
+
+  it('未开启且不支持才说不支持，可开启时给按钮', () => {
+    expect(nodePageEmptyState(
+      { code: 'dae_api_disabled', message: '' },
+      connections({ nativeApi: { supported: false, enabled: false, reachable: false } }),
+      'none',
+      false,
+    )?.title).toBe('当前 dae 不支持节点分组')
+    expect(nodePageEmptyState(
+      { code: 'dae_api_disabled', message: '' },
+      connections(),
+      'offer',
+      false,
+    )).toMatchObject({ title: 'dae API 没有开启', action: true })
+  })
+
+  it('dae 没运行时提示连不上；直接返回 old-kernel 不支持', () => {
+    expect(nodePageEmptyState(
+      { code: 'dae_api_unreachable', message: '' },
+      connections({ serviceRunning: false }),
+      'none',
+      false,
+    )?.title).toBe('连不上 dae API')
+    expect(nodePageEmptyState(
+      { code: 'dae_api_unsupported', message: '' },
+      null,
+      'none',
+      false,
+    )?.title).toBe('当前 dae 不支持节点分组')
   })
 })

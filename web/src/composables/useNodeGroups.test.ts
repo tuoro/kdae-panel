@@ -78,7 +78,7 @@ describe('useNodeGroups', () => {
     vi.unstubAllGlobals()
   })
 
-  it('切换时取消在途轮询，动作期间不再发定时请求，旧响应不能盖掉动作后的数据', async () => {
+  it('切换完成后取消在途读取并重读，旧响应不能盖掉新数据', async () => {
     const stale = deferred<DaeGroupsResponse>()
     const updated: DaeGroupsResponse = {
       ...initial,
@@ -100,19 +100,15 @@ describe('useNodeGroups', () => {
     const staleSignal = vi.mocked(getJSON).mock.calls[1][1]?.signal
 
     const selecting = state.selectNode('g', 'n2')
-    expect(staleSignal?.aborted).toBe(true)
     expect(state.actionPending.value).toBe(true)
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(getJSON).toHaveBeenCalledTimes(2)
+    expect(staleSignal?.aborted).toBe(false)
     action.resolve(undefined)
     await flush()
     await selecting
     await flush()
-    expect(putJSON).toHaveBeenCalledWith(
-      '/api/v1/dae/groups/g/selection',
-      { member: 'n2' },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    )
+    expect(staleSignal?.aborted).toBe(true)
+    expect(getJSON).toHaveBeenCalledTimes(3)
+    expect(putJSON).toHaveBeenCalledWith('/api/v1/dae/groups/g/selection', { member: 'n2' })
     expect(state.actionPending.value).toBe(false)
     expect(state.groups.value[0]).toMatchObject({ tcp: 'n2', udp: 'n2' })
 
@@ -158,8 +154,12 @@ describe('useNodeGroups', () => {
   })
 
   it('测速按 8 个一批，结果保留，失败后不再派发后续批次', async () => {
-    vi.mocked(getJSON).mockResolvedValueOnce(initial)
     const members = Array.from({ length: 48 }, (_, index) => `n${index}`)
+    const manyNodes = members.map((id, index) => node(id, `节点 ${index}`, 20))
+    vi.mocked(getJSON).mockResolvedValueOnce({
+      groups: [group({ members })],
+      nodes: manyNodes,
+    })
     let calls = 0
     vi.mocked(postJSON).mockImplementation((_path, payload) => {
       calls += 1
@@ -177,9 +177,10 @@ describe('useNodeGroups', () => {
       return batch.length > 0 && batch.length <= 8
     })).toBe(true)
     expect(vi.mocked(postJSON).mock.calls.length).toBeLessThan(6)
-    expect(state.probeStates.value.g).toMatchObject({ running: false, total: 48, error: '测速太频繁，请稍后再试' })
-    expect(Object.keys(state.probeResults.value).length).toBeGreaterThan(0)
-    expect(state.probeResults.value.n0).toBeUndefined()
+    expect(state.probeStates.value.g).toMatchObject({ running: false, total: 48 })
+    expect(state.groupErrors.value.g).toBe('测速太频繁，请稍后再试')
+    expect(state.nodesById.value.get('n8')?.tcp?.latencyMs).toBe(12)
+    expect(state.nodesById.value.get('n0')?.tcp?.latencyMs).toBe(20)
     state.stop()
   })
 
@@ -197,6 +198,6 @@ describe('useNodeGroups', () => {
     expect(signal?.aborted).toBe(true)
     pending.resolve({ results: [{ id: 'n1', state: 'healthy', latencyMs: 1, at: 999, error: '' }] })
     await running
-    expect(state.probeResults.value.n1).toBeUndefined()
+    expect(state.nodesById.value.get('n1')?.tcp?.latencyMs).toBe(20)
   })
 })

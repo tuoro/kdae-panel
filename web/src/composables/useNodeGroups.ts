@@ -1,7 +1,7 @@
-import { getCurrentInstance, onBeforeUnmount, ref } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON, putJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
-import type { DaeGroup, DaeGroupsResponse, DaeNode, DaeProbeResponse, DaeProbeResult } from '../types/api'
-import { mergeProbeResults, pruneProbeResults } from '../utils/nodeGroups'
+import type { DaeGroup, DaeGroupsResponse, DaeNode, DaeProbeResponse } from '../types/api'
+import { applyProbeResults, mergeHealthNodes } from '../utils/nodeGroups'
 import { useVisiblePolling } from './useVisiblePolling'
 
 const POLL_INTERVAL_MS = 10_000
@@ -17,66 +17,60 @@ export interface ProbeState {
   running: boolean
   done: number
   total: number
-  error: string
 }
 
-type Action = (signal: AbortSignal) => Promise<void>
+type Action = () => Promise<void>
 
 function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : '请求失败，请稍后重试'
 }
 
 export function useNodeGroups() {
-  const groups = ref<DaeGroup[]>([])
-  const nodes = ref<DaeNode[]>([])
-  const probeResults = ref<Record<string, DaeProbeResult>>({})
-  const probeStates = ref<Record<string, ProbeState>>({})
-  const groupErrors = ref<Record<string, string>>({})
+  const groups = shallowRef<DaeGroup[]>([])
+  const nodesById = shallowRef<Map<string, DaeNode>>(new Map())
+  const nodes = computed(() => [...nodesById.value.values()])
+  const probeStates = shallowRef<Record<string, ProbeState>>({})
+  const groupErrors = shallowRef<Record<string, string>>({})
   const loaded = ref(false)
-  const loading = ref(true)
-  const failure = ref<NodeGroupFailure | null>(null)
+  const failure = shallowRef<NodeGroupFailure | null>(null)
   const notice = ref('')
   const actionPending = ref(false)
   const probeControllers = new Map<string, AbortController>()
-  let actionController: AbortController | undefined
-  let disposed = false
 
-  async function fetchGroups(signal?: AbortSignal): Promise<boolean> {
+  async function fetchGroups(signal?: AbortSignal): Promise<void> {
     try {
       const data = await getJSON<DaeGroupsResponse>('/api/v1/dae/groups', { signal, timeoutMs: POLL_TIMEOUT_MS })
-      if (signal?.aborted || disposed) return false
+      if (signal?.aborted) return
+      nodesById.value = mergeHealthNodes(nodesById.value, data.nodes ?? [])
       groups.value = data.groups ?? []
-      nodes.value = data.nodes ?? []
-      probeResults.value = pruneProbeResults(probeResults.value, nodes.value)
       loaded.value = true
-      loading.value = false
       failure.value = null
       notice.value = ''
-      return true
     } catch (caught) {
-      if (signal?.aborted || disposed) return false
+      if (signal?.aborted) return
       const message = errorMessage(caught)
       if (!loaded.value) {
         failure.value = { code: caught instanceof APIError ? caught.code : '', message }
-        loading.value = false
       } else {
         notice.value = message
       }
-      return false
     }
   }
 
   const polling = useVisiblePolling({
     intervalMs: POLL_INTERVAL_MS,
     refresh: async (signal) => {
-      if (actionPending.value) return
       await fetchGroups(signal)
     },
   })
 
   function start(): void {
-    disposed = false
     polling.start()
+  }
+
+  function setProbeState(groupID: string, patch: Partial<ProbeState>): void {
+    const current = probeStates.value[groupID] ?? { running: false, done: 0, total: 0 }
+    probeStates.value = { ...probeStates.value, [groupID]: { ...current, ...patch } }
   }
 
   function abortProbes(): void {
@@ -88,17 +82,13 @@ export function useNodeGroups() {
   }
 
   function stop(): void {
-    disposed = true
     polling.stop()
-    actionController?.abort()
-    actionController = undefined
-    actionPending.value = false
     abortProbes()
   }
 
   async function reload(): Promise<void> {
     polling.cancel()
-    await fetchGroups()
+    await polling.poll()
   }
 
   function clearGroupError(groupID: string): void {
@@ -114,54 +104,33 @@ export function useNodeGroups() {
 
   async function mutate(groupID: string, action: Action): Promise<void> {
     if (actionPending.value) return
-    polling.cancel()
     actionPending.value = true
     clearGroupError(groupID)
-    const controller = new AbortController()
-    actionController = controller
     try {
-      await action(controller.signal)
-      if (!controller.signal.aborted) await fetchGroups(controller.signal)
+      await action()
+      await reload()
     } catch (caught) {
-      if (controller.signal.aborted) return
       setGroupError(groupID, errorMessage(caught))
       if (caught instanceof APIError && caught.code === 'group_changed') {
-        await fetchGroups(controller.signal)
+        await reload()
       }
     } finally {
-      if (actionController === controller) {
-        actionController = undefined
-        actionPending.value = false
-      }
+      actionPending.value = false
     }
   }
 
   async function selectNode(groupID: string, nodeID: string): Promise<void> {
     if (actionPending.value) return
-    const group = groups.value.find((item) => item.id === groupID)
-    if (!group || !group.members.includes(nodeID)) {
-      await reload()
-      return
-    }
-    await mutate(groupID, async (signal) => {
-      await putJSON<void>(
-        `/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`,
-        { member: nodeID },
-        { signal },
-      )
+    await mutate(groupID, async () => {
+      await putJSON<void>(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`, { member: nodeID })
     })
   }
 
   async function unpinGroup(groupID: string): Promise<void> {
     if (actionPending.value) return
-    await mutate(groupID, async (signal) => {
-      await deleteJSON<void>(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`, undefined, { signal })
+    await mutate(groupID, async () => {
+      await deleteJSON<void>(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`)
     })
-  }
-
-  function setProbeState(groupID: string, patch: Partial<ProbeState>): void {
-    const current = probeStates.value[groupID] ?? { running: false, done: 0, total: 0, error: '' }
-    probeStates.value = { ...probeStates.value, [groupID]: { ...current, ...patch } }
   }
 
   async function probeGroup(groupID: string, memberIDs: readonly string[]): Promise<void> {
@@ -170,7 +139,7 @@ export function useNodeGroups() {
     const controller = new AbortController()
     probeControllers.set(groupID, controller)
     const total = memberIDs.length
-    setProbeState(groupID, { running: true, done: 0, total, error: '' })
+    setProbeState(groupID, { running: true, done: 0, total })
 
     const batches: string[][] = []
     for (let index = 0; index < memberIDs.length; index += PROBE_BATCH_SIZE) {
@@ -179,7 +148,6 @@ export function useNodeGroups() {
     let next = 0
     let done = 0
     let failed = false
-    let failureMessage = ''
 
     async function worker(): Promise<void> {
       while (!failed && !controller.signal.aborted) {
@@ -195,14 +163,13 @@ export function useNodeGroups() {
           )
           if (controller.signal.aborted) return
           done += batch.length
-          probeResults.value = mergeProbeResults(probeResults.value, response.results)
+          nodesById.value = applyProbeResults(nodesById.value, response.results)
           setProbeState(groupID, { done })
         } catch (caught) {
           if (controller.signal.aborted) return
           if (!failed) {
             failed = true
-            failureMessage = errorMessage(caught)
-            setProbeState(groupID, { error: failureMessage })
+            setGroupError(groupID, errorMessage(caught))
           }
         }
       }
@@ -214,7 +181,7 @@ export function useNodeGroups() {
     )
     await Promise.all(workers)
     probeControllers.delete(groupID)
-    setProbeState(groupID, { running: false, done, error: failed ? failureMessage : '' })
+    setProbeState(groupID, { running: false, done })
   }
 
   if (getCurrentInstance()) {
@@ -224,11 +191,10 @@ export function useNodeGroups() {
   return {
     groups,
     nodes,
-    probeResults,
+    nodesById,
     probeStates,
     groupErrors,
     loaded,
-    loading,
     failure,
     notice,
     actionPending,

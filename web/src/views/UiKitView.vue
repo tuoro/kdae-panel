@@ -142,11 +142,11 @@ async function openConfirm() {
       <h2>标签 / 节点格</h2>
       <div class="ui-kit__stack">
         <div class="ui-kit__row">
-          <span class="ui-tag ui-tag--unknown nd-tag">手动选择</span>
-          <span class="ui-tag ui-tag--warning nd-tag">已固定</span>
-          <span class="ui-tag ui-tag--error">故障</span>
-          <span class="ui-tag ui-tag--warning">注意</span>
-          <span class="ui-tag ui-tag--unknown">未知</span>
+          <span class="ui-tag">手动选择</span>
+          <span class="ui-tag ui-tag--warn">已固定</span>
+          <span class="ui-tag ui-tag--err">故障</span>
+          <span class="ui-tag ui-tag--warn">注意</span>
+          <span class="ui-tag">未知</span>
         </div>
         <div class="ui-kit__grid">
           <button class="ui-node" type="button" aria-pressed="true">
@@ -162,7 +162,7 @@ async function openConfirm() {
             <span class="ui-node__ms ui-node__ms--off">未检测</span>
           </button>
           <button class="ui-node" type="button" aria-pressed="false">
-            <span class="ui-node__name">香港 01 <span class="ui-tag ui-tag--unknown nd-tag">无 UDP</span></span>
+            <span class="ui-node__name">香港 01 <span class="ui-tag">无 UDP</span></span>
             <span class="ui-node__ms">38 ms</span>
           </button>
         </div>

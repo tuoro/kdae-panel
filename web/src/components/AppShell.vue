@@ -50,17 +50,16 @@ const sectionGroups: SectionGroup[] = [
   { label: '系统', icon: Settings, items: systemItems },
 ]
 const navGroups: NavGroup[] = [{ label: '', items: mainItems }, ...sectionGroups]
-const mobileNav: Array<{ to: string; label: string; icon: Component; section: string }> = [
-  { to: '/', label: '概览', icon: LayoutGrid, section: '' },
-  { to: '/nodes', label: '节点', icon: Server, section: '' },
-  { to: '/connections', label: '连接', icon: ArrowRightLeft, section: '' },
-  { to: '/proxy', label: '配置', icon: SlidersHorizontal, section: '配置' },
-  { to: '/versions', label: '系统', icon: Settings, section: '系统' },
-]
 // 手机上「观察」并入「系统」子页签；桌面侧栏仍保留原来的分组。
 const mobileSectionGroups: SectionGroup[] = [
   { label: '配置', icon: SlidersHorizontal, items: configItems },
   { label: '系统', icon: Settings, items: [...systemItems, ...observeItems] },
+]
+const mobileNav: Array<{ to: string; label: string; icon: Component; section: string }> = [
+  ...mainItems.map((item) => ({ ...item, section: '' })),
+  ...mobileSectionGroups.map((group) => ({
+    to: group.items[0].to, label: group.label, icon: group.icon, section: group.label,
+  })),
 ]
 const allItems = navGroups.flatMap((group) => group.items)
 const currentNavItem = computed(() => allItems.find((item) => item.to === route.path) ?? null)

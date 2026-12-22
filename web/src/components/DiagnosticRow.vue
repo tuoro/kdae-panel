@@ -11,6 +11,7 @@ const showAll = ref(false)
 const openable = computed(() => Boolean(props.item.details?.length || props.item.suggestion))
 const defaultOpen = computed(() => props.item.level !== 'ok')
 const levelLabel = computed(() => ({ error: '故障', warning: '注意', unknown: '未知', ok: '' })[props.item.level])
+const tagClass = computed(() => { if (props.item.level === 'error') return 'ui-tag--err'; if (props.item.level === 'warning') return 'ui-tag--warn'; return '' })
 const dotClass = computed(() => ({ error: 'ui-dot--err', warning: 'ui-dot--warn', unknown: 'ui-dot--off', ok: 'ui-dot--ok' })[props.item.level])
 
 const visibleDetails = computed(() => {
@@ -30,7 +31,7 @@ const hiddenCount = computed(() => {
       <i class="ui-dot" :class="dotClass" aria-hidden="true" />
       <span class="diag-row__title">
         <strong class="diag-name">{{ item.title }}</strong>
-        <span v-if="levelLabel" class="ui-tag" :class="`ui-tag--${item.level}`">{{ levelLabel }}</span>
+        <span v-if="levelLabel" class="ui-tag" :class="tagClass">{{ levelLabel }}</span>
       </span>
       <span class="diag-conclusion">{{ item.summary }}</span>
       <ChevronRight v-if="openable" class="diag-chevron" :size="14" aria-hidden="true" />
