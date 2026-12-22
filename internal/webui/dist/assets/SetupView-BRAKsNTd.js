@@ -1,0 +1,1 @@
+import{Ar as e,Ir as t,Yr as n}from"./index-DERPgnUh.js";import{t as r}from"./AuthForm-ChqU51ZA.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(n(),e(r,{mode:`setup`}))}});export{i as default};

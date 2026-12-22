@@ -2,7 +2,11 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
+import './styles/fonts.css'
+import './styles/tokens.css'
 import './style.css'
+import './styles/shell.css'
+import './styles/auth.css'
 
 const app = createApp(App)
 app.use(createPinia())

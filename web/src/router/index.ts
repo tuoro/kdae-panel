@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior: () => ({ top: 0 }),
   routes: [
     {
       path: '/setup',
@@ -18,19 +19,19 @@ const router = createRouter({
     },
     {
       path: '/',
-      component: () => import('../layouts/AppLayout.vue'),
+      component: () => import('../components/AppShell.vue'),
       children: [
-        { path: '', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '运行概览' } },
-        { path: 'connections', name: 'connections', component: () => import('../views/ConnectionsView.vue'), meta: { title: '连接活动' } },
-        { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue'), meta: { title: '代理配置', section: 'configuration' } },
-        { path: 'config', name: 'config', component: () => import('../views/ConfigView.vue'), meta: { title: '配置文件', section: 'configuration' } },
-        { path: 'backups', name: 'backups', component: () => import('../views/BackupsView.vue'), meta: { title: '配置备份', section: 'configuration' } },
-        { path: 'schema', name: 'schema', component: () => import('../views/SchemaView.vue'), meta: { title: '配置参考', section: 'configuration' } },
-        { path: 'versions', name: 'versions', component: () => import('../views/VersionsView.vue'), meta: { title: 'dae 版本', section: 'resources' } },
-        { path: 'geo', name: 'geo', component: () => import('../views/GeoView.vue'), meta: { title: 'Geo 数据', section: 'resources' } },
-        { path: 'diagnostics', name: 'diagnostics', component: () => import('../views/DiagnosticsView.vue'), meta: { title: '故障诊断', section: 'troubleshooting' } },
-        { path: 'logs', name: 'logs', component: () => import('../views/LogsView.vue'), meta: { title: '运行日志', section: 'troubleshooting' } },
-        { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '面板设置' } },
+        { path: '', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
+        { path: 'connections', name: 'connections', component: () => import('../views/ConnectionsView.vue') },
+        { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
+        { path: 'config', name: 'config', component: () => import('../views/ConfigView.vue') },
+        { path: 'backups', name: 'backups', component: () => import('../views/BackupsView.vue') },
+        { path: 'schema', name: 'schema', component: () => import('../views/SchemaView.vue') },
+        { path: 'versions', name: 'versions', component: () => import('../views/VersionsView.vue') },
+        { path: 'geo', name: 'geo', component: () => import('../views/GeoView.vue') },
+        { path: 'diagnostics', name: 'diagnostics', component: () => import('../views/DiagnosticsView.vue') },
+        { path: 'logs', name: 'logs', component: () => import('../views/LogsView.vue') },
+        { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue') },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

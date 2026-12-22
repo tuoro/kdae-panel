@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@lucide/vue": "^1.94.0",
     "@vicons/ionicons5": "^0.13.0",
     "naive-ui": "^2.45.3",
     "pinia": "^4.1.0",

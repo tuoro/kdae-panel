@@ -1,1 +1,0 @@
-import{D as e,Mn as t,Vr as n}from"./index-DgxQ260-.js";function r(){let r=n(e,null);return r===null&&t(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};
