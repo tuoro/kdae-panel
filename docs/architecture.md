@@ -35,6 +35,7 @@ kdae-panel
 | `.dae` 入口配置 | 配置的唯一真实来源 | 中 |
 | systemd 单元、journald JSON | 生命周期、日志 | 低 |
 | Linux procfs socket 表 | dae 出站 socket | 中 |
+| dae 原生 HTTP API（可选） | 连接活动、节点健康、分组选择和测速 | 中 |
 
 dae 版本管理另外依赖：
 
@@ -209,6 +210,14 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 
 **为什么不能与 socket 快照合并**：dae 透明代理的客户端侧留在 eBPF 数据面，没有 userspace socket；直连流量可能完全不产生 dae 的出站 socket；代理出站 socket 又会被多个客户端连接复用。procfs 只能回答"dae 现在连着哪些远端"，回答不了"某条连接是否还活着"。
 
+### 节点分组
+
+成员关系从 `/nodes` 反推，保持节点表顺序；只有自动组读 `/groups/{id}`，因为是否固定只在详情里。
+
+节点健康只使用 `purpose: "data"` 的 `tcp`/`udp` 记录，否则无法区分业务流量和 DNS 探测；测速是临时观察，不回写健康。`policy` 用原生配置表达式，`kind` 只表达能做什么。
+
+`PUT/DELETE /selection` 修改 dae 内存里的运行时选择，面板不持久化，reload 或重启后恢复配置行为。一次面板测速只对应一个 kdae 任务，轮询等到任务结束；不占用 `operations` 锁，请求取消即停止轮询。密钥只用于发往配置监听地址的 `Authorization` 头，不进入响应和日志，也不跟随重定向。
+
 ### 延迟探测
 
 - 公网地址发三次 ICMP Echo 取中位数。ICMP 不经过 dae 接管的 TCP/UDP，结果不受当前代理影响。ICMP 不通就返回无法测量，不用可能经过代理的 TCP 结果兜底。
@@ -224,6 +233,6 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 - 每条路由的命中统计；
 - 精确流量和实时速率；
 - 内部 DNS 缓存；
-- 节点的真实健康状态，以及 `min_*` 策略当前选中的节点。
+- 节点的真实健康状态，以及 `min_*` 策略当前选中的节点：开启 dae 原生 API 且 dae 实现 `nodes`/`groups` 接口时，面板可以展示接口返回的 `health` 和 `runtime.selection`；未开启 API、旧版 dae 或接口没有提供的内部策略选择仍拿不到，面板不会猜测补全。
 
 这些数据在上游是进程内 Go API（如 `control.SnapshotRuntimeStats`），供 dae-wing 这类进程内组件使用。如果 dae 将来提供稳定的只读接口，可以作为可选适配器接入。

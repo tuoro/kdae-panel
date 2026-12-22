@@ -6,6 +6,7 @@
 package daeapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,8 @@ type Batch struct {
 type Client struct {
 	http *http.Client
 	now  func() time.Time
+	// ProbePollInterval 是等待测速任务时的轮询间隔；测试可替换。
+	ProbePollInterval time.Duration
 
 	mu             sync.Mutex
 	nodes          map[string]string
@@ -75,10 +78,14 @@ func New() *Client {
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now:   time.Now,
-		nodes: make(map[string]string),
+		now:               time.Now,
+		nodes:             make(map[string]string),
+		ProbePollInterval: 200 * time.Millisecond,
 	}
 }
+
+// ErrUnreachable 表示连不上 dae API 或连接中断。
+var ErrUnreachable = errors.New("dae API 不可达")
 
 // statusError 保留状态码，供翻页逻辑识别游标失效。
 type statusError struct {
@@ -119,34 +126,49 @@ func baseURL(listen string) (string, error) {
 }
 
 func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path string, query url.Values, target any) error {
+	return c.do(ctx, settings, http.MethodGet, path, query, nil, target)
+}
+
+func (c *Client) do(ctx context.Context, settings daeconfig.APISettings, method, path string, query url.Values, input, target any) error {
 	base, err := baseURL(settings.Listen)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	endpoint := base + path
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	var payload io.Reader
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return fmt.Errorf("编码 dae API 请求: %w", err)
+		}
+		payload = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
 	if err != nil {
 		return err
+	}
+	if input != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	if settings.Secret != "" {
 		request.Header.Set("Authorization", "Bearer "+settings.Secret)
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return fmt.Errorf("连接 dae API: %w", err)
+		return fmt.Errorf("%w: 连接 dae API: %w", ErrUnreachable, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
 	if err != nil {
-		return fmt.Errorf("读取 dae API 响应: %w", err)
+		return fmt.Errorf("%w: 读取 dae API 响应: %w", ErrUnreachable, err)
 	}
 	if len(body) > responseLimit {
 		return errors.New("dae API 响应过大")
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		var failure struct {
 			Error struct {
 				Code string `json:"code"`
@@ -155,10 +177,23 @@ func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path s
 		_ = json.Unmarshal(body, &failure)
 		return &statusError{status: response.StatusCode, detail: failure.Error.Code}
 	}
+	// 202 和 204 都算成功；204、DELETE 等空响应体不需要解析 JSON。
+	if target == nil || len(body) == 0 {
+		return nil
+	}
 	if err := json.Unmarshal(body, target); err != nil {
 		return fmt.Errorf("解析 dae API 响应: %w", err)
 	}
 	return nil
+}
+
+// StatusOf 取出 dae API 的 HTTP 状态码与错误码，供调用方映射成面板自己的错误。
+func StatusOf(err error) (status int, code string) {
+	var failure *statusError
+	if errors.As(err, &failure) {
+		return failure.status, failure.detail
+	}
+	return 0, ""
 }
 
 // Ping 确认 API 已经在监听，并且接受配置里的密钥。
@@ -395,26 +430,9 @@ func (c *Client) resolveNodes(ctx context.Context, settings daeconfig.APISetting
 	}
 
 	names := make(map[string]string)
-	query := url.Values{"limit": {strconv.Itoa(fullPage)}}
-	for round := 0; round < 20; round++ {
-		var page struct {
-			Nodes []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"nodes"`
-			NextCursor *string `json:"next_cursor"`
-		}
-		if err := c.get(ctx, settings, "/api/v1/nodes", query, &page); err != nil {
-			break
-		}
-		for _, node := range page.Nodes {
-			names[node.ID] = node.Name
-		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			break
-		}
-		query.Set("cursor", *page.NextCursor)
-	}
+	_ = c.walkNodes(ctx, settings, func(node daeNode) {
+		names[node.ID] = node.Name
+	})
 	if len(names) == 0 {
 		return
 	}

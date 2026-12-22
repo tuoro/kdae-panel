@@ -65,11 +65,11 @@ func (tracker *connectionTracker) nativeSettings(ctx context.Context) (daeconfig
 	if tracker.native == nil || tracker.configuration == nil {
 		return daeconfig.APISettings{}, ""
 	}
-	document, err := tracker.configuration.Read(ctx)
+	document, location, err := readDaeAPIConfig(ctx, tracker.configuration)
 	if err != nil {
 		return daeconfig.APISettings{}, ""
 	}
-	return daeapi.Locate(document.Path, document.Content).Settings, document.Content
+	return location.Settings, document.Content
 }
 
 // syncNativeLocked 从 API 采集一轮。返回真表示这一轮已经处理完，不要再读日志。

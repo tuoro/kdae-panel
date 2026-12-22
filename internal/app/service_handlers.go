@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
-	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daediag"
 	"github.com/tuoro/kdae-panel/internal/host"
@@ -232,11 +231,11 @@ func runtimeSuspended(ctx context.Context, client serviceRuntimeClient, configur
 	if client == nil || configuration == nil || status.MainPID <= 0 || status.ActiveState != "active" {
 		return false, false
 	}
-	document, err := configuration.Read(ctx)
+	_, location, err := readDaeAPIConfig(ctx, configuration)
 	if err != nil {
 		return false, false
 	}
-	settings := daeapi.Locate(document.Path, document.Content).Settings
+	settings := location.Settings
 	if !settings.Enabled {
 		return false, false
 	}

@@ -359,3 +359,100 @@ X-CSRF-Token: <csrfToken>
 | `native_api_restart_failed` | 开启后 dae 没能启动；`message` 说明是否已恢复原配置 |
 
 **如何解读**：socket 数为零只表示这次采样没有命中，不代表没有流量。直连流量可能完全不产生 dae 的 socket，两次采样之间的短连接也看不到。只有从 dae 的 API 读取时，才知道某条连接是否还在进行。原因见 [架构文档](architecture.md#连接活动)。
+
+## 节点分组
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/dae/groups` | 页面所需的全部节点、分组、健康与固定状态 |
+| `PUT` | `/dae/groups/{id}/selection` | 切换或固定分组成员，TCP/UDP 一起生效 |
+| `DELETE` | `/dae/groups/{id}/selection` | 取消自动分组的固定，恢复配置行为 |
+| `POST` | `/dae/groups/{id}/probe` | 通过 dae 测速，等任务结束后返回结果 |
+
+需要有效的面板会话；`PUT`、`DELETE`、`POST` 还要带 CSRF 头。这些接口不占配置/服务控制的全局 `operations` 锁。`api` 段放在 include 文件里同样能定位到。
+
+`GET /dae/groups` 响应：
+
+```json
+{
+  "groups": [
+    {
+      "id": "g_hk",
+      "name": "香港",
+      "policy": "select(0)",
+      "kind": "select",
+      "tcp": "n_hk_01",
+      "udp": "n_hk_01",
+      "pinned": false,
+      "members": ["n_hk_01", "n_jp_02"]
+    },
+    {
+      "id": "g_auto",
+      "name": "自动",
+      "policy": "min_moving_avg",
+      "kind": "pin",
+      "tcp": "n_hk_01",
+      "udp": "n_hk_01",
+      "pinned": true,
+      "members": ["n_hk_01", "n_jp_02"]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n_hk_01",
+      "name": "香港 01",
+      "protocol": "shadowsocks",
+      "subscription": "sub-a",
+      "tcp": { "state": "healthy", "latencyMs": 2.65979 },
+      "udp": { "state": "unavailable", "latencyMs": null }
+    },
+    {
+      "id": "n_jp_02",
+      "name": "日本 02",
+      "protocol": "vless",
+      "subscription": "sub-b",
+      "tcp": null,
+      "udp": null
+    }
+  ]
+}
+```
+
+- `policy` 是 dae 的 `policy.native` 配置表达式，例如 `select(0)`、`min_moving_avg`；`kind` 是后端给前端的操作能力，前端只按它决定按钮：
+  - `select`：可以切换成员，不能取消固定；
+  - `pin`：可以切换成员并固定，也可以取消固定；
+  - `none`：只展示，不提供切换/固定操作。
+- `members` 按 `/nodes` 返回的节点顺序排列，分组成员由节点的 `group_ids` 反推。只有 `pin` 分组额外读取 `/groups/{id}` 判断 `pinned`。
+- 节点健康只合并 `purpose: "data"` 的记录：`tcp`、`udp` 各自合并 IPv4 与 IPv6；任一记录为 `healthy` 取健康记录中的最小延迟，没有数据记录返回 `null`，有记录但都不健康返回 `unavailable`；`dns` 等其它记录不计入。
+- `pinned` 和当前选择是 **dae 进程内存里的运行时状态**：只通过 dae API 修改，面板不落盘。daemon reload 或重启后，临时切换、固定和取消固定都会消失，恢复为配置里的行为。
+
+`PUT /dae/groups/{id}/selection` 请求 `{"member":"n_hk_01"}`，成功返回 **204** 空响应；TCP/UDP 一起切换。`DELETE /dae/groups/{id}/selection` 成功也返回 **204** 空响应。页面成功之后自行重读 `GET /dae/groups`。
+
+`POST /dae/groups/{id}/probe` 请求 `{"members":["n_hk_01","n_jp_02"]}`；上限 8 个成员，超过返回 `400 invalid_request`。面板不拆批，一次请求只提交并等待一个 kdae 测速任务。只测 IPv4 HTTP，请求体固定带 `transport: ["tcp"]`、`ip_version: "ipv4"`、`warmth: "cold"`。结果示例：
+
+```json
+{
+  "results": [
+    { "id": "n_hk_01", "state": "healthy", "latencyMs": 2.65979, "error": "" },
+    { "id": "n_jp_02", "state": "unavailable", "latencyMs": null, "error": "Head \"http://192.0.2.1/\": dial tcp 192.0.2.9:1080: connect: no route to host" },
+    { "id": "n_us_03", "state": "unknown", "latencyMs": null, "error": "" }
+  ]
+}
+```
+
+- 测速结果状态为 `healthy`、`unavailable`、`unknown`；kdae 会为每个请求成员返回一行结果。
+- `error` 保留 dae 的原始英文拨号错误，供前端悬停查看，不作为主提示文案。
+- 测速不更新节点健康，`GET /dae/groups` 的 `health` 不会因本次测速改变。请求取消后停止轮询。
+
+错误响应的 `message` 是可直接展示的中文主文案；dae 英文原文不作为主文案，密钥不会出现在响应、日志或错误中：
+
+| 错误码 | HTTP | 含义 |
+|---|---|---|
+| `dae_api_disabled` | 409 | dae 配置没有开启 `api` 段 |
+| `dae_api_unreachable` | 503 | 连不上 dae API |
+| `dae_api_unauthorized` | 502 | dae API 拒绝当前密钥 |
+| `dae_api_unsupported` | 502 | 当前 dae 不支持节点分组接口 |
+| `group_changed` | 404/409/422 | 分组、节点或选择状态已变化，刷新后重试 |
+| `probe_busy` | 429/503 | 测速太频繁或任务队列已满 |
+| `dae_api_error` | 500/502/503 | 其他 dae API 错误 |
+| `invalid_request` | 400 | 面板请求参数不合法 |

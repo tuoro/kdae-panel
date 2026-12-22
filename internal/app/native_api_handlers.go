@@ -52,14 +52,14 @@ type nativeAPIResult struct {
 	Message   string `json:"message"`
 }
 
-// nativeAPIError 是可以直接给用户看的失败原因。
-type nativeAPIError struct {
+// apiError 是可以直接给用户看的失败原因。
+type apiError struct {
 	status  int
 	code    string
 	message string
 }
 
-func (err *nativeAPIError) Error() string { return err.message }
+func (err *apiError) Error() string { return err.message }
 
 func registerNativeAPIRoutes(router *http.ServeMux, enabler nativeAPIEnabler, operations *sync.Mutex) {
 	router.HandleFunc("POST /api/v1/connections/native-api", func(writer http.ResponseWriter, request *http.Request) {
@@ -73,7 +73,7 @@ func registerNativeAPIRoutes(router *http.ServeMux, enabler nativeAPIEnabler, op
 		defer operations.Unlock()
 		// 中途关掉页面也要走完：停在"配置已写入、dae 没起来"比多等几秒糟糕得多。
 		result, err := enabler.enable(context.WithoutCancel(request.Context()))
-		var failure *nativeAPIError
+		var failure *apiError
 		switch {
 		case err == nil:
 			writeJSON(writer, http.StatusOK, result)
@@ -86,24 +86,23 @@ func registerNativeAPIRoutes(router *http.ServeMux, enabler nativeAPIEnabler, op
 }
 
 func (e nativeAPIEnabler) enable(ctx context.Context) (nativeAPIResult, error) {
-	document, err := e.configuration.Read(ctx)
+	document, location, err := readDaeAPIConfig(ctx, e.configuration)
 	if err != nil {
 		return nativeAPIResult{}, err
 	}
-	location := daeapi.Locate(document.Path, document.Content)
 	if location.Settings.Enabled {
 		return e.restartForExisting(ctx, location.Settings)
 	}
 	if location.Path != "" && location.Path != document.Path {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusConflict, "native_api_declared_elsewhere",
+		return nativeAPIResult{}, &apiError{http.StatusConflict, "native_api_declared_elsewhere",
 			fmt.Sprintf("api 段写在 %s 里，面板只改入口配置；请在那个文件里把 enabled 设为 true，再重启 dae", location.Path)}
 	}
 	outline, err := e.dae.Outline(ctx)
 	if err != nil {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusBadGateway, "dae_unavailable", "读取 dae 支持的配置项失败: " + err.Error()}
+		return nativeAPIResult{}, &apiError{http.StatusBadGateway, "dae_unavailable", "读取 dae 支持的配置项失败: " + err.Error()}
 	}
 	if !outlineHasAPI(outline) {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusConflict, "native_api_unsupported",
+		return nativeAPIResult{}, &apiError{http.StatusConflict, "native_api_unsupported",
 			"当前 dae 版本没有 API；请先升级到官方 v2.1.2 或 2026-11-26 之后的 kdae"}
 	}
 
@@ -121,7 +120,7 @@ func (e nativeAPIEnabler) enable(ctx context.Context) (nativeAPIResult, error) {
 	}
 	status, err := e.host.Status(ctx)
 	if err != nil {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusServiceUnavailable, "service_status_unavailable", err.Error()}
+		return nativeAPIResult{}, &apiError{http.StatusServiceUnavailable, "service_status_unavailable", err.Error()}
 	}
 	// 不走 reload：api 段只在启动时读取，reload 会保留原来的监听状态。
 	saved, err := e.configuration.Save(ctx, content, document.Hash, false)
@@ -150,7 +149,7 @@ func (e nativeAPIEnabler) restartForExisting(ctx context.Context, settings daeco
 	}
 	status, err := e.host.Status(ctx)
 	if err != nil {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusServiceUnavailable, "service_status_unavailable", err.Error()}
+		return nativeAPIResult{}, &apiError{http.StatusServiceUnavailable, "service_status_unavailable", err.Error()}
 	}
 	if status.ActiveState != "active" {
 		return nativeAPIResult{Deferred: true, Message: "配置里已经开启 API，dae 启动后生效"}, nil
@@ -163,11 +162,11 @@ func (e nativeAPIEnabler) restartForExisting(ctx context.Context, settings daeco
 		}
 	}
 	if err := e.restart(ctx); err != nil {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusBadGateway, "service_action_failed", err.Error()}
+		return nativeAPIResult{}, &apiError{http.StatusBadGateway, "service_action_failed", err.Error()}
 	}
 	reachable, err := e.waitReady(ctx, settings)
 	if err != nil {
-		return nativeAPIResult{}, &nativeAPIError{http.StatusBadGateway, "service_action_failed", err.Error()}
+		return nativeAPIResult{}, &apiError{http.StatusBadGateway, "service_action_failed", err.Error()}
 	}
 	return nativeAPIResult{Restarted: true, Reachable: reachable, Message: restartedMessage(reachable)}, nil
 }
@@ -191,13 +190,13 @@ func (e nativeAPIEnabler) chooseListen(location daeapi.Location) (string, error)
 			return candidate, nil
 		}
 	}
-	return "", &nativeAPIError{http.StatusConflict, "native_api_port_in_use",
+	return "", &apiError{http.StatusConflict, "native_api_port_in_use",
 		fmt.Sprintf("本机 %d 到 %d 端口都被占用，无法开启 API", base.Port(), base.Port()+nativeAPIPortAttempts-1)}
 }
 
 func (e nativeAPIEnabler) checkListen(listen string) error {
 	if err := e.probeListen(listen); err != nil {
-		return &nativeAPIError{http.StatusConflict, "native_api_port_in_use",
+		return &apiError{http.StatusConflict, "native_api_port_in_use",
 			fmt.Sprintf("api.listen 指定的 %s 不可用（%v）。dae 遇到这种情况会启动失败，已取消操作；请先换一个端口", listen, err)}
 	}
 	return nil
@@ -234,7 +233,7 @@ func (e nativeAPIEnabler) explain(ctx context.Context, err error, since time.Tim
 
 // rollback 恢复开启前的配置并再启动一次 dae，返回给用户看的错误。
 func (e nativeAPIEnabler) rollback(ctx context.Context, content, currentHash string, cause error) error {
-	failure := &nativeAPIError{status: http.StatusBadGateway, code: "native_api_restart_failed"}
+	failure := &apiError{status: http.StatusBadGateway, code: "native_api_restart_failed"}
 	if _, err := e.configuration.Save(ctx, content, currentHash, false); err != nil {
 		failure.message = fmt.Sprintf("开启 API 后 dae 没能启动：%v；恢复原配置也失败：%v", cause, err)
 		return failure
