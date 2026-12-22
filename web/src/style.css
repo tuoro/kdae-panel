@@ -3812,6 +3812,7 @@ pre,
   min-height: 46px;
   padding: 8px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
@@ -3844,8 +3845,8 @@ pre,
 }
 
 .dash-service-actions {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   max-width: 100%;
   gap: 8px;
 }
@@ -4280,8 +4281,6 @@ pre,
 
   .dash-service-actions {
     width: 100%;
-    flex-wrap: nowrap;
-    gap: 3px;
   }
 
   .dash-service-actions .n-button {
@@ -4324,5 +4323,11 @@ pre,
   /* 探测时刻在窄屏是噪音，标题和操作优先 */
   .dash-card-title .n-text {
     display: none;
+  }
+}
+
+@media (max-width: 341px) {
+  .dash-service-actions {
+    gap: 4px;
   }
 }
