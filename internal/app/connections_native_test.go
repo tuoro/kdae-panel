@@ -29,6 +29,8 @@ type fakeNativeClient struct {
 	activeTruncated bool
 	runtime         daeapi.Runtime
 	runtimeErr      error
+	closeCalls      []string
+	closeErr        error
 }
 
 func (c *fakeNativeClient) Ping(context.Context, daeconfig.APISettings) error {
@@ -38,6 +40,21 @@ func (c *fakeNativeClient) Ping(context.Context, daeconfig.APISettings) error {
 
 func (c *fakeNativeClient) Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error) {
 	return c.runtime, c.runtimeErr
+}
+
+func (c *fakeNativeClient) CloseConnection(_ context.Context, _ daeconfig.APISettings, id string) error {
+	c.closeCalls = append(c.closeCalls, id)
+	if c.closeErr != nil {
+		return c.closeErr
+	}
+	active := c.active[:0]
+	for _, event := range c.active {
+		if event.ID != id {
+			active = append(active, event)
+		}
+	}
+	c.active = active
+	return nil
 }
 
 func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, known func(string) bool) (daeapi.Batch, error) {
@@ -61,7 +78,7 @@ func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, k
 
 func nativeEvent(id, state string, age time.Duration) daeconn.Event {
 	return daeconn.Event{
-		ID: id, State: state, Timestamp: time.Now().UTC().Add(-age), Network: "tcp4",
+		ID: id, State: state, Timestamp: time.Now().UTC().Add(-age), Network: "tcp",
 		Src: "192.0.2.10:1000", Target: id + ".example:443", Sniffed: id + ".example", Outbound: "proxy", Dialer: "tokyo",
 	}
 }
@@ -86,7 +103,7 @@ func newNativeTracker(t *testing.T, client *fakeNativeClient, content string, lo
 	}
 	outline := stubDaeService{outline: dae.Outline{Structure: []dae.OutlineElement{{Mapping: "global"}, {Mapping: "api"}}}}
 	return registerConnectionRoutes(http.NewServeMux(), stubDaeService{}, hostService, configuration,
-		&stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}, client, outline), configuration
+		client, outline), configuration
 }
 
 // resync 跳过新鲜度判断，立刻再采一轮。
@@ -102,7 +119,7 @@ func TestNativeConnectionsDoNotNeedDebugLogs(t *testing.T) {
 		closed: []daeconn.Event{nativeEvent("done", daeconn.StateClosed, 2*time.Minute)},
 	}
 	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
-	response := requestConnections(t, tracker, "window=15")
+	response := requestConnections(t, tracker, "limit=200&buckets=60")
 	if response.Source != connectionSourceAPI || !response.LogsOK || !response.NativeAPI.Enabled || !response.NativeAPI.Reachable {
 		t.Fatalf("应从 API 读取: %+v", response.NativeAPI)
 	}
@@ -129,7 +146,7 @@ func TestNativeConnectionsAreCountedOnceAcrossTheirLife(t *testing.T) {
 	for range 3 {
 		resync(tracker)
 	}
-	response := requestConnections(t, tracker, "window=15")
+	response := requestConnections(t, tracker, "limit=200&buckets=60")
 	if response.Summary.WindowEvents != 2 || len(response.Entries) != 2 {
 		t.Fatalf("同一条连接被重复计数: 新建 %d，记录 %d", response.Summary.WindowEvents, len(response.Entries))
 	}
@@ -146,7 +163,7 @@ func TestNativeConnectionsThatVanishAreNotLeftActive(t *testing.T) {
 	resync(tracker)
 	client.active = nil // dae 重启，历史也清空了
 	resync(tracker)
-	if entries := requestConnections(t, tracker, "window=15").Entries; len(entries) != 1 || entries[0].State != daeconn.StateClosed {
+	if entries := requestConnections(t, tracker, "limit=200&buckets=60").Entries; len(entries) != 1 || entries[0].State != daeconn.StateClosed {
 		t.Fatalf("消失的连接应标为已结束: %+v", entries)
 	}
 }
@@ -212,7 +229,7 @@ func TestNativeFailureKeepsRecordsInsteadOfMixingLogs(t *testing.T) {
 	resync(tracker)
 	client.err = errors.New("connection refused")
 	resync(tracker)
-	response := requestConnections(t, tracker, "window=15")
+	response := requestConnections(t, tracker, "limit=200&buckets=60")
 	if response.Source != connectionSourceAPI || response.LogsOK || response.NativeAPI.Reachable ||
 		len(response.Entries) != 1 || response.Summary.WindowEvents != 1 {
 		t.Fatalf("API 暂时不可用时应保留已有记录、不混入日志: %+v", response)
@@ -225,7 +242,7 @@ func TestEnabledButNotRestartedStillReadsLogs(t *testing.T) {
 		Timestamp: time.Now().UTC().Add(-time.Minute),
 		Message:   `level=info msg="192.0.2.10:1000 <-> a.example:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy dialer=tokyo`,
 	})
-	response := requestConnections(t, tracker, "window=15")
+	response := requestConnections(t, tracker, "limit=200&buckets=60")
 	if response.Source != connectionSourceLog || !response.LogsOK || len(response.Entries) != 1 ||
 		!response.NativeAPI.Enabled || response.NativeAPI.Reachable {
 		t.Fatalf("从没连上过 API 时日志仍是唯一来源: %+v", response)
@@ -242,13 +259,13 @@ func TestSwitchingFromLogsToNativeDoesNotDoubleCount(t *testing.T) {
 		Timestamp: logged,
 		Message:   `level=info msg="192.0.2.10:1000 <-> logged.example:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy dialer=tokyo`,
 	})
-	before := requestConnections(t, tracker, "window=15")
+	before := requestConnections(t, tracker, "limit=200&buckets=60")
 	if before.Source != connectionSourceLog || before.Summary.WindowEvents != 1 || !before.NativeAPI.Supported || before.NativeAPI.Enabled {
 		t.Fatalf("开启前应读日志并提示可用: %+v", before)
 	}
 	configuration.content = nativeEnabledConfig
 	resync(tracker)
-	after := requestConnections(t, tracker, "window=15")
+	after := requestConnections(t, tracker, "limit=200&buckets=60")
 	if after.Source != connectionSourceAPI || after.Summary.WindowEvents != 2 || len(after.Entries) != 2 {
 		t.Fatalf("日志里已有的连接被重复计数: 新建 %d，记录 %d", after.Summary.WindowEvents, len(after.Entries))
 	}
@@ -256,7 +273,7 @@ func TestSwitchingFromLogsToNativeDoesNotDoubleCount(t *testing.T) {
 	// 关掉 API 后回到日志，同一条日志不能再计一遍。
 	configuration.content = "global { log_level: info }"
 	resync(tracker)
-	back := requestConnections(t, tracker, "window=15")
+	back := requestConnections(t, tracker, "limit=200&buckets=60")
 	if back.Source != connectionSourceLog || back.Summary.WindowEvents != 2 || len(back.Entries) != 2 {
 		t.Fatalf("切回日志时重复计数: 新建 %d，记录 %d", back.Summary.WindowEvents, len(back.Entries))
 	}
@@ -268,10 +285,10 @@ func TestSuppressedLogsDoNotCountAsCoverage(t *testing.T) {
 	tracker, configuration := newNativeTracker(t, client, "global { log_level: warn }", host.LogEntry{
 		Timestamp: time.Now().UTC().Add(-3 * time.Hour), Message: "level=warning msg=x",
 	})
-	requestConnections(t, tracker, "window=15")
+	requestConnections(t, tracker, "limit=200&buckets=60")
 	configuration.content = "global { log_level: warn }\napi { enabled: true secret: 'x' }"
 	resync(tracker)
-	since := requestConnections(t, tracker, "window=1440").SeriesSince
+	since := requestConnections(t, tracker, "limit=200&buckets=60").SeriesSince
 	if since == nil || time.Since(*since) > 16*time.Minute {
 		t.Fatalf("覆盖起点应从 API 历史算起: %v", since)
 	}
@@ -309,19 +326,59 @@ func TestCoverageUsesTheStartTimeAfterRestart(t *testing.T) {
 	}
 }
 
-func TestConnectionCollectionFeedsTraffic(t *testing.T) {
-	client := &fakeNativeClient{runtime: daeapi.Runtime{Traffic: &daeapi.Traffic{Since: "a"}}}
+func TestNativeConnectionRates(t *testing.T) {
+	first := nativeEvent("a", daeconn.StateActive, time.Minute)
+	first.UploadBytes = uint64Ptr(100)
+	first.DownloadBytes = uint64Ptr(200)
+	client := &fakeNativeClient{active: []daeconn.Event{first}}
 	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
-	requestConnections(t, tracker, "window=15")
-	if tracker.traffic.last.Since != "a" {
-		t.Fatal("采集连接时没有记录流量")
+	resync(tracker)
+	entry := requestConnections(t, tracker, "?limit=10&state=active").Entries
+	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
+		t.Fatalf("首次看到连接不应有速度: %+v", entry)
+	}
+	time.Sleep(5 * time.Millisecond)
+	second := first
+	second.UploadBytes = uint64Ptr(400)
+	second.DownloadBytes = uint64Ptr(800)
+	client.active = []daeconn.Event{second}
+	resync(tracker)
+	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
+	if len(entry) != 1 || entry[0].UploadRate == nil || entry[0].DownloadRate == nil {
+		t.Fatalf("第二次看到连接应算出速度: %+v", entry)
+	}
+	back := second
+	back.UploadBytes = uint64Ptr(50)
+	back.DownloadBytes = uint64Ptr(50)
+	client.active = []daeconn.Event{back}
+	resync(tracker)
+	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
+	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
+		t.Fatalf("字节倒退时速度应未知: %+v", entry)
+	}
+	noBytes := nativeEvent("a", daeconn.StateActive, time.Minute)
+	client.active = []daeconn.Event{noBytes}
+	time.Sleep(5 * time.Millisecond)
+	resync(tracker)
+	entry = requestConnections(t, tracker, "?limit=10&state=active").Entries
+	if len(entry) != 1 || entry[0].UploadRate != nil || entry[0].DownloadRate != nil {
+		t.Fatalf("没有字节计数时速度应未知: %+v", entry)
+	}
+}
+
+func TestConnectionCollectionFeedsTraffic(t *testing.T) {
+	client := &fakeNativeClient{runtime: daeapi.Runtime{Traffic: &daeapi.Traffic{Since: "a", Rate: daeapi.Bytes{Upload: 10, Download: 20}}}}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	response := requestConnections(t, tracker, "limit=200&buckets=60")
+	if tracker.traffic.last.Since != "a" || response.Rate == nil || response.Rate.Upload != 10 || response.Rate.Download != 20 {
+		t.Fatal("采集连接时没有记录流量或页头速度")
 	}
 
 	// 流量读不到不影响连接。
 	client = &fakeNativeClient{runtimeErr: errors.New("runtime endpoint down")}
 	tracker, _ = newNativeTracker(t, client, nativeEnabledConfig)
-	response := requestConnections(t, tracker, "window=15")
-	if response.Source != connectionSourceAPI || !response.LogsOK || tracker.traffic.lastAt != 0 {
+	response = requestConnections(t, tracker, "limit=200&buckets=60")
+	if response.Source != connectionSourceAPI || !response.LogsOK || tracker.traffic.lastAt != 0 || response.Rate != nil {
 		t.Fatalf("流量读取失败影响了连接采集: %+v", response)
 	}
 }

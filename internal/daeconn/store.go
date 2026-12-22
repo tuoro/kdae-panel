@@ -21,7 +21,7 @@ type Store struct {
 
 const (
 	defaultCapacity = 2000
-	defaultTTL      = 24 * time.Hour
+	defaultTTL      = 15 * time.Minute
 )
 
 func NewStore() *Store {
@@ -34,21 +34,20 @@ func NewStore() *Store {
 }
 
 // Merge 合并新解析的事件并返回按建立时间倒序的完整窗口。journald 的同一行
-// 会被多次轮询到，dedupKey 保证它只进入一次。
+// 会被多次轮询到，Key 保证它只进入一次。
 func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	now := store.now().UTC()
 
 	for _, event := range events {
-		key := event.dedupKey()
+		key := event.Key()
 		if _, exists := store.events[key]; exists {
 			continue
 		}
 		stored := event
 		if stored.Timestamp.IsZero() {
 			stored.Timestamp = now
-			stored.ApproxTime = true
 		}
 		store.events[key] = &stored
 	}
@@ -75,7 +74,7 @@ func (store *Store) Update(events []Event) {
 	defer store.mu.Unlock()
 	for _, event := range events {
 		stored := event
-		store.events[event.dedupKey()] = &stored
+		store.events[event.Key()] = &stored
 	}
 	store.pruneLocked(store.now().UTC())
 }
@@ -84,7 +83,14 @@ func (store *Store) Update(events []Event) {
 func (store *Store) pruneLocked(now time.Time) bool {
 	for key, event := range store.events {
 		// 还在进行的连接不论建立多久都要留着，它是当前状态而不是历史。
-		if now.Sub(event.Timestamp) > store.ttl && event.State != StateActive {
+		if event.State == StateActive {
+			continue
+		}
+		endedAt := event.Timestamp
+		if event.State == StateClosed && event.EndedAt != nil {
+			endedAt = *event.EndedAt
+		}
+		if now.Sub(endedAt) > store.ttl {
 			delete(store.events, key)
 		}
 	}
@@ -100,9 +106,14 @@ func (store *Store) pruneLocked(now time.Time) bool {
 func (store *Store) CloseMissing(active map[string]bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	now := store.now().UTC()
 	for _, event := range store.events {
 		if event.State == StateActive && !active[event.ID] {
 			event.State = StateClosed
+			ended := now
+			event.EndedAt = &ended
+			event.UploadBytes, event.DownloadBytes = nil, nil
+			event.UploadRate, event.DownloadRate = nil, nil
 		}
 	}
 }

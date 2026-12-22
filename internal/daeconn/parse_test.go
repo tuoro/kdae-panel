@@ -13,7 +13,7 @@ func TestParseConnectionEvent(t *testing.T) {
 		t.Fatalf("events = %+v, dropped = %d", events, dropped)
 	}
 	event := events[0]
-	if event.Timestamp != timestamp || event.Network != "tcp4" || event.Src != "192.0.2.23:4567" || event.Target != "example.com:443" {
+	if event.Timestamp != timestamp || event.Network != "tcp" || event.Src != "192.0.2.23:4567" || event.Target != "example.com:443" {
 		t.Fatalf("基础字段解析异常: %+v", event)
 	}
 	if event.DstAddr != "203.0.113.8:443" || event.Dialer != "tokyo" || event.Outbound != "proxy" || event.Sniffed != "example.com:443" {
@@ -103,18 +103,18 @@ func TestParseV2FormatConnectionEvents(t *testing.T) {
 		t.Fatalf("events=%+v dropped=%d", events, dropped)
 	}
 	first := events[0]
-	if first.Src != "192.0.2.23:4567" || first.Target != "example.com:443" || first.Network != "tcp4" ||
+	if first.Src != "192.0.2.23:4567" || first.Target != "example.com:443" || first.Network != "tcp" ||
 		first.Outbound != "proxy" || first.Dialer != "tokyo" || first.DstAddr != "203.0.113.8:443" ||
-		first.Sniffed != "example.com" || first.Pname != "curl" || first.Policy != "min_moving_avg" {
+		first.Sniffed != "example.com" || first.Pname != "curl" {
 		t.Fatalf("v2 连接字段解析异常: %+v", first)
 	}
 	if events[1].Dialer != "香港 01 IPLC" || events[1].Pname != "" || events[1].Sniffed != "" {
 		t.Fatalf("含空格的节点名或空字段解析异常: %+v", events[1])
 	}
-	if events[2].Src != "[2001:db8::1]:1234" || events[2].Network != "tcp6" || events[2].DstAddr != "[2001:db8::8]:443" {
+	if events[2].Src != "[2001:db8::1]:1234" || events[2].Network != "tcp" || events[2].DstAddr != "[2001:db8::8]:443" {
 		t.Fatalf("IPv6 源地址未还原: %+v", events[2])
 	}
-	if events[3].Src != "203.0.113.8:4569" || events[3].Offloaded {
+	if events[3].Src != "203.0.113.8:4569" {
 		t.Fatalf("localhost 归一化或卸载标记异常: %+v", events[3])
 	}
 

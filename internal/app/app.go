@@ -23,7 +23,6 @@ import (
 	"github.com/tuoro/kdae-panel/internal/configstore"
 	"github.com/tuoro/kdae-panel/internal/dae"
 	"github.com/tuoro/kdae-panel/internal/daeapi"
-	"github.com/tuoro/kdae-panel/internal/daeconn"
 	"github.com/tuoro/kdae-panel/internal/daeinstall"
 	"github.com/tuoro/kdae-panel/internal/diagnostics"
 	"github.com/tuoro/kdae-panel/internal/geodata"
@@ -88,7 +87,6 @@ type Dependencies struct {
 	GitHub               GitHubCredentialService
 	SubscriptionNodes    SubscriptionNodeService
 	ManagedSubscriptions ManagedSubscriptionService
-	Connections          daeconn.Snapshotter
 }
 
 type SubscriptionNodeService interface {
@@ -369,7 +367,7 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 	nativeClient := daeapi.New()
 	registerServiceRoutes(router, dependencies.Dae, dependencies.Host, dependencies.Configuration, nativeClient, operations)
 	application.connections = registerConnectionRoutes(router, dependencies.Dae, dependencies.Host,
-		dependencies.Configuration, dependencies.Connections, nativeClient, dependencies.Dae)
+		dependencies.Configuration, nativeClient, dependencies.Dae)
 	registerNativeAPIRoutes(router, nativeAPIEnabler{
 		dae: dependencies.Dae, host: dependencies.Host, configuration: dependencies.Configuration, client: nativeClient,
 	}, operations)

@@ -25,7 +25,7 @@ func TestStoreUsesObservationTimeAndExpiresOldEvents(t *testing.T) {
 	store.now = func() time.Time { return now }
 	withoutTime := testEvent(time.Time{}, "192.0.2.1:1")
 	result, _ := store.Merge([]Event{withoutTime})
-	if len(result) != 1 || !result[0].ApproxTime || !result[0].Timestamp.Equal(now) {
+	if len(result) != 1 || !result[0].Timestamp.Equal(now) {
 		t.Fatalf("缺失时间未使用观测时刻: %+v", result)
 	}
 	now = now.Add(time.Hour + time.Second)
@@ -124,10 +124,52 @@ func TestStoreConcurrentMerge(t *testing.T) {
 	}
 }
 
+func TestStoreCloseMissingRecordsEndTimeAndKeepsRecentClosed(t *testing.T) {
+	now := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
+	store := NewStore()
+	store.now = func() time.Time { return now }
+	active := testEvent(now.Add(-2*time.Hour), "192.0.2.1:1")
+	active.ID, active.State = "c_a", StateActive
+	store.Update([]Event{active})
+	store.CloseMissing(nil)
+	result, _ := store.Merge(nil)
+	if len(result) != 1 || result[0].State != StateClosed || result[0].EndedAt == nil || !result[0].EndedAt.Equal(now) {
+		t.Fatalf("CloseMissing 应写 EndedAt: %+v", result)
+	}
+	now = now.Add(14 * time.Minute)
+	if result, _ := store.Merge(nil); len(result) != 1 {
+		t.Fatalf("结束未满 15 分钟不应过期: %+v", result)
+	}
+	now = now.Add(2 * time.Minute)
+	if result, _ := store.Merge(nil); len(result) != 0 {
+		t.Fatalf("结束后超过 15 分钟应过期: %+v", result)
+	}
+}
+
+func TestEventKey(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		a, b Event
+		same bool
+	}{
+		{"API 直接用 dae 编号，不加 id: 前缀", Event{ID: "c_1"}, Event{ID: "c_1"}, true},
+		{"日志按内容区分", testEvent(time.Now().UTC(), "192.0.2.1:1"), testEvent(time.Now().UTC(), "192.0.2.1:2"), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.a.ID == "c_1" && test.a.Key() != "c_1" {
+				t.Fatalf("Key = %q", test.a.Key())
+			}
+			if (test.a.Key() == test.b.Key()) != test.same {
+				t.Fatalf("Key 比较结果不对: %q vs %q", test.a.Key(), test.b.Key())
+			}
+		})
+	}
+}
+
 func testEvent(timestamp time.Time, source string) Event {
 	return Event{
 		Timestamp: timestamp,
-		Network:   "tcp4",
+		Network:   "tcp",
 		Src:       source,
 		Target:    "example.com:443",
 		Outbound:  "proxy",

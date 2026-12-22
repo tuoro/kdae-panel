@@ -1,651 +1,361 @@
 package app
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/tuoro/kdae-panel/internal/auth"
-	"github.com/tuoro/kdae-panel/internal/configstore"
-	"github.com/tuoro/kdae-panel/internal/dae"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
-	"github.com/tuoro/kdae-panel/internal/host"
 )
 
-type stubConnectionSnapshotter struct {
-	snapshot daeconn.Snapshot
-	err      error
-	pid      int
+func connectionEvent(overrides daeconn.Event) daeconn.Event {
+	at := time.Now().UTC().Add(-time.Minute)
+	event := daeconn.Event{
+		ID: "c_a", State: daeconn.StateActive, Timestamp: at,
+		Network: "tcp", Src: "[2001:db8::2]:5000",
+		Target: "[2001:db8::1]:443", DstAddr: "[2001:db8::1]:443",
+		Sniffed: "Example.COM.", Outbound: "代理", Dialer: "香港 01", Pname: "curl",
+	}
+	if overrides.ID != "" {
+		event.ID = overrides.ID
+	}
+	if overrides.State != "" {
+		event.State = overrides.State
+	}
+	if !overrides.Timestamp.IsZero() {
+		event.Timestamp = overrides.Timestamp
+	}
+	if overrides.Network != "" {
+		event.Network = overrides.Network
+	}
+	if overrides.Src != "" {
+		event.Src = overrides.Src
+	}
+	if overrides.Target != "" {
+		event.Target = overrides.Target
+	}
+	if overrides.DstAddr != "" {
+		event.DstAddr = overrides.DstAddr
+	}
+	if overrides.Sniffed != "" {
+		event.Sniffed = overrides.Sniffed
+	}
+	if overrides.Outbound != "" {
+		event.Outbound = overrides.Outbound
+	}
+	if overrides.Dialer != "" {
+		event.Dialer = overrides.Dialer
+	}
+	if overrides.Pname != "" {
+		event.Pname = overrides.Pname
+	}
+	event.UploadBytes = overrides.UploadBytes
+	event.DownloadBytes = overrides.DownloadBytes
+	event.EndedAt = overrides.EndedAt
+	event.UploadRate = overrides.UploadRate
+	event.DownloadRate = overrides.DownloadRate
+	return event
 }
 
-func (snapshotter *stubConnectionSnapshotter) Snapshot(_ context.Context, pid int) (daeconn.Snapshot, error) {
-	snapshotter.pid = pid
-	return snapshotter.snapshot, snapshotter.err
-}
-
-func TestConnectionsEndpoint(t *testing.T) {
-	timestamp := time.Now().UTC().Add(-time.Minute)
-	hostService := &stubHostService{
-		status: host.Status{MainPID: 42, ActiveState: "active"},
-		logs: []host.LogEntry{
-			{
-				Timestamp: timestamp,
-				Message:   `level=info msg="192.0.2.2:1234 <-> example.com:443" ip=203.0.113.1:443 sniffed=Example.COM. network=tcp4 outbound=proxy dialer=tokyo mac=02:00:00:00:00:01`,
+func TestConnectionEntryAddresses(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		event daeconn.Event
+		check func(t *testing.T, entry connectionEntry)
+	}{
+		{
+			name: "IPv4 映射地址还原，IPv6 目标保持规范化",
+			event: daeconn.Event{
+				ID: "c_v6", State: daeconn.StateActive, Network: "tcp6", Timestamp: time.Now().UTC(),
+				Src: "[::ffff:192.0.2.10]:1234", Target: "[2001:db8::1]:443", DstAddr: "[2001:db8::1]:443", Sniffed: "Example.COM.",
 			},
-			{
-				Timestamp: timestamp.Add(-time.Minute),
-				Message:   `level=info msg="192.0.2.1:1235 <-> example.com:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy dialer=tokyo mac=02:00:00:00:00:01`,
+			check: func(t *testing.T, entry connectionEntry) {
+				if entry.Client != "192.0.2.10" || entry.Network != "tcp" || entry.Host != "example.com" ||
+					entry.Port != 443 || entry.Address != "[2001:db8::1]:443" {
+					t.Fatalf("entry = %+v", entry)
+				}
 			},
 		},
-	}
-	snapshotter := &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{
-		TakenAt:        timestamp.Add(time.Second),
-		OutboundTCP:    2,
-		UDPSockets:     1,
-		SampledTCPPeak: 4,
-		SampledUDPPeak: 2,
-		Endpoints:      map[string]int{"203.0.113.9:443": 1, "203.0.113.8:443": 3},
-	}}
-	application, err := NewWithDependencies(Config{Version: "test"}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:           stubDaeService{},
-		Host:          hostService,
-		Configuration: stubConfigurationService{document: configstore.Document{Content: "global { log_level: warn }"}},
-		Connections:   snapshotter,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/connections?limit=100&window=15", nil)
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if snapshotter.pid != 42 || !response.SnapshotOK || !response.ServiceRunning ||
-		response.SocketWindowSeconds != int(daeconn.RecentSampleWindow/time.Second) || !response.LogsOK || response.LogLevel != "warn" ||
-		response.RequiredLogLevel != connectionDebugLogLevel ||
-		response.Summary.OutboundTCP != 2 || response.Summary.UDPSockets != 1 ||
-		response.Summary.SampledTCPPeak != 4 || response.Summary.SampledUDPPeak != 2 || response.Summary.WindowEvents != 2 ||
-		response.Summary.WindowClients != 1 || response.Summary.WindowTargets != 1 {
-		t.Fatalf("响应概况异常: %+v, pid=%d", response, snapshotter.pid)
-	}
-	if len(response.Endpoints) != 2 || response.Endpoints[0].Address != "203.0.113.8:443" || response.Endpoints[0].Count != 3 {
-		t.Fatalf("端点分布异常: %+v", response.Endpoints)
-	}
-	if len(response.Entries) != 2 || response.Entries[0].Outbound != "proxy" {
-		t.Fatalf("响应记录异常: %+v", response.Entries)
-	}
-	if len(response.Facets.Targets) != 1 || response.Facets.Targets[0].Label != "example.com" || response.Facets.Targets[0].Count != 2 {
-		t.Fatalf("目标分布异常: %+v", response.Facets.Targets)
-	}
-	if len(response.Facets.Clients) != 1 || response.Facets.Clients[0].Label != "192.0.2.2" ||
-		response.Facets.Clients[0].Note != "02:00:00:00:00:01" || response.Facets.Clients[0].Count != 2 {
-		t.Fatalf("客户端未按 MAC 合并或没有保留最新 IP: %+v", response.Facets.Clients)
-	}
-	if len(response.Facets.Nodes) != 1 || response.Facets.Nodes[0].Label != "tokyo" || response.Facets.Nodes[0].Count != 2 ||
-		len(response.Facets.Groups) != 1 || response.Facets.Groups[0].Label != "proxy" || response.Facets.Groups[0].Count != 2 {
-		t.Fatalf("路由分布异常: nodes=%+v groups=%+v", response.Facets.Nodes, response.Facets.Groups)
-	}
-}
-
-func TestConnectionsEndpointAcceptsCurrentKdaeDebugEvents(t *testing.T) {
-	timestamp := time.Now().UTC().Add(-time.Minute)
-	hostService := &stubHostService{
-		status: host.Status{MainPID: 42, ActiveState: "active"},
-		logs: []host.LogEntry{
-			{
-				Timestamp: timestamp,
-				PID:       "42",
-				Message:   `level=debug msg="192.0.2.2:1234 <-> example.com:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy dialer=tokyo`,
+		{
+			name: "没有单一目标的 UDP 只保留 ID/客户端，不写 invalid AddrPort",
+			event: daeconn.Event{
+				ID: "c_udp", State: daeconn.StateActive, Network: "udp", Timestamp: time.Now().UTC(),
+				Src: "192.0.2.10:5000", Target: "invalid AddrPort", DstAddr: "invalid AddrPort", Outbound: "direct",
 			},
-			{
-				Timestamp: timestamp.Add(-time.Second),
-				PID:       "41",
-				Message:   `level=debug msg="192.0.2.3:1235 <-> stale.example:443" ip=203.0.113.2:443 network=tcp4 outbound=proxy dialer=tokyo`,
+			check: func(t *testing.T, entry connectionEntry) {
+				if entry.ID != "c_udp" || entry.Network != "udp" || entry.Client != "192.0.2.10" ||
+					entry.Host != "" || entry.Port != 0 || entry.Address != "" {
+					t.Fatalf("entry = %+v", entry)
+				}
 			},
 		},
-	}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{report: dae.Report{
-			Available: true,
-			Version:   "dae version unstable-20260825.r1148.502d97",
-		}},
-		Host:          hostService,
-		Configuration: stubConfigurationService{document: configstore.Document{Content: "global { log_level: info }"}},
-		Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.RequiredLogLevel != connectionDebugLogLevel || len(response.Entries) != 1 ||
-		response.Entries[0].Target != "example.com:443" {
-		t.Fatalf("新版 kdae debug 连接流水处理异常: %+v", response)
-	}
-}
-
-func TestConnectionsEndpointReportsInterfaceBinding(t *testing.T) {
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:           stubDaeService{},
-		Host:          &stubHostService{status: host.Status{MainPID: 42, ActiveState: "active"}},
-		Configuration: stubConfigurationService{document: configstore.Document{Path: "/etc/dae/config.dae", Content: "global { log_level: info }"}},
-		Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	var body struct {
-		InterfaceBound *bool `json:"interfaceBound"`
-	}
-	if err := json.NewDecoder(recorder.Body).Decode(&body); err != nil {
-		t.Fatal(err)
-	}
-	if body.InterfaceBound == nil || *body.InterfaceBound {
-		t.Fatalf("没有 lan/wan_interface 时应报告 interfaceBound=false，得到 %v", body.InterfaceBound)
-	}
-}
-
-func TestConnectionsEndpointReportsIncludedInterfaceBinding(t *testing.T) {
-	root := t.TempDir()
-	entry := filepath.Join(root, "config.dae")
-	content := "include { global.dae }\nglobal { log_level: info }"
-	if err := os.WriteFile(entry, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "global.dae"), []byte("global { wan_interface: auto }"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:           stubDaeService{},
-		Host:          &stubHostService{status: host.Status{MainPID: 42, ActiveState: "active"}},
-		Configuration: stubConfigurationService{document: configstore.Document{Path: entry, Content: content}},
-		Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	var body struct {
-		InterfaceBound *bool `json:"interfaceBound"`
-	}
-	if err := json.NewDecoder(recorder.Body).Decode(&body); err != nil {
-		t.Fatal(err)
-	}
-	if body.InterfaceBound == nil || !*body.InterfaceBound {
-		t.Fatalf("include 里绑定了 wan_interface 时应报告 interfaceBound=true，得到 %v", body.InterfaceBound)
-	}
-}
-
-func TestConnectionsEndpointAcceptsCurrentDebugWithoutInstallRecord(t *testing.T) {
-	timestamp := time.Now().UTC().Add(-time.Minute)
-	tests := []struct {
-		name    string
-		version string
-	}{
-		{name: "kdae dd083f", version: "dae version unstable-20261218.r1635.dd083f"},
-		{name: "官方 v2.1.3", version: "dae version v2.1.3"},
-		{name: "认不出版本默认 debug", version: "dae version dev"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			hostService := &stubHostService{
-				status: host.Status{MainPID: 42, ActiveState: "active"},
-				logs: []host.LogEntry{
-					{
-						Timestamp: timestamp,
-						PID:       "42",
-						Message:   "DEBUG 192.0.2.23:4567 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com",
-					},
-					{
-						Timestamp: timestamp.Add(time.Second),
-						PID:       "42",
-						Message:   "DEBUG 192.0.2.23:4568 <-> 203.0.113.8:53 dialer=tokyo dscp=0 mac=00:11:22:33:44:55 network=udp4 outbound=proxy pname=curl policy=min_moving_avg _qname=example.com qtype=A",
-					},
-					{
-						Timestamp: timestamp.Add(2 * time.Second),
-						PID:       "41",
-						Message:   "DEBUG 192.0.2.23:4569 <-> stale.example:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 network=tcp4 outbound=proxy",
-					},
-				},
-			}
-			application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-				Dae:           stubDaeService{report: dae.Report{Available: true, Version: test.version}},
-				Host:          hostService,
-				Configuration: stubConfigurationService{document: configstore.Document{Content: "global { log_level: debug }"}},
-				Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			recorder := httptest.NewRecorder()
-			application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-			}
-			var response connectionsResponse
-			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-				t.Fatal(err)
-			}
-			if response.RequiredLogLevel != connectionDebugLogLevel || len(response.Entries) != 1 ||
-				response.Entries[0].Target != "example.com:443" || response.Summary.WindowEvents != 1 {
-				t.Fatalf("当前进程 debug 连接流水处理异常: %+v", response)
-			}
-		})
-	}
-}
-
-func TestConnectionLogLevelFor(t *testing.T) {
-	tests := []struct {
-		name      string
-		version   string
-		wantLevel string
-	}{
-		{name: "官方 v0.10.0", version: "dae version v0.10.0", wantLevel: connectionInfoLogLevel},
-		{name: "官方 v2.0.0", version: "dae version v2.0.0", wantLevel: connectionInfoLogLevel},
-		{name: "官方 v2.1.0", version: "dae version v2.1.0", wantLevel: connectionDebugLogLevel},
-		{name: "官方 v2.1.3", version: "dae version v2.1.3", wantLevel: connectionDebugLogLevel},
-		{name: "旧版 kdae", version: "dae version unstable-20260824.r1147.bba4dca", wantLevel: connectionInfoLogLevel},
-		{name: "kdae 首个变更", version: "dae version unstable-20260825.r1148.502d97", wantLevel: connectionDebugLogLevel},
-		{name: "后续 kdae", version: "dae version unstable-20260830.r1155.ea50cdf", wantLevel: connectionDebugLogLevel},
-		{name: "认不出版本默认 debug", version: "dae version dev", wantLevel: connectionDebugLogLevel},
-		{name: "畸形版本默认 debug", version: "dae version unstable-r1155.not-hex", wantLevel: connectionDebugLogLevel},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			level := connectionLogLevelFor(test.version)
-			if level != test.wantLevel {
-				t.Fatalf("级别 = %q, want %q", level, test.wantLevel)
-			}
-		})
-	}
-}
-
-func TestConnectionsEndpointDistinguishesStoppedServiceFromEmptySnapshot(t *testing.T) {
-	snapshotter := &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{}, Host: &stubHostService{status: host.Status{}}, Connections: snapshotter,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if recorder.Code != http.StatusOK || response.ServiceRunning || !response.SnapshotOK || snapshotter.pid != 0 {
-		t.Fatalf("停止状态被误报为实时零连接: status=%d response=%+v pid=%d", recorder.Code, response, snapshotter.pid)
-	}
-}
-
-func TestConnectionsEndpointRejectsInvalidLimit(t *testing.T) {
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:  stubDaeService{},
-		Host: &stubHostService{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"0", "2001", "invalid"} {
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/connections?limit="+value, nil)
-		recorder := httptest.NewRecorder()
-		application.Handler().ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("limit=%q 状态码 = %d，响应 = %s", value, recorder.Code, recorder.Body.String())
-		}
-	}
-	for _, value := range []string{"0", "1441", "999999999999999999", "invalid"} {
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/connections?window="+value, nil)
-		recorder := httptest.NewRecorder()
-		application.Handler().ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("window=%q 状态码 = %d，响应 = %s", value, recorder.Code, recorder.Body.String())
-		}
-	}
-}
-
-func TestConnectionsEndpointAppliesWindowBeforeFacetsAndLimit(t *testing.T) {
-	now := time.Now().UTC()
-	hostService := &stubHostService{logs: []host.LogEntry{
-		{Timestamp: now.Add(-time.Minute), Message: `level=info msg="192.0.2.1:1 <-> recent.example:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy`},
-		{Timestamp: now.Add(-20 * time.Minute), Message: `level=info msg="192.0.2.2:2 <-> old.example:443" ip=203.0.113.2:443 network=tcp4 outbound=direct`},
-	}}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{}, Host: hostService,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections?window=5&limit=1", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.Summary.WindowEvents != 1 || len(response.Entries) != 1 || len(response.Facets.Targets) != 1 ||
-		response.Facets.Targets[0].Label != "recent.example" || len(response.Facets.Groups) != 1 || response.Facets.Groups[0].Label != "proxy" {
-		t.Fatalf("时间窗没有在分布和列表之前生效: %+v", response)
-	}
-}
-
-func TestConnectionHostAndMACNormalization(t *testing.T) {
-	for input, expected := range map[string]string{
-		"example.com:443":  "example.com",
-		"[2001:db8::1]:53": "2001:db8::1",
-		"2001:db8::1":      "2001:db8::1",
-		"[2001:db8::2]":    "2001:db8::2",
+		{
+			name: "日志的 sniffed 带端口时 Host 仍只有域名",
+			event: daeconn.Event{
+				ID: "logkey", Network: "tcp", Timestamp: time.Now().UTC(),
+				Src: "192.0.2.10:5000", Target: "example.com:443", Sniffed: "example.com:443",
+			},
+			check: func(t *testing.T, entry connectionEntry) {
+				if entry.Host != "example.com" || entry.Port != 443 || entry.Address != "" {
+					t.Fatalf("entry = %+v", entry)
+				}
+			},
+		},
+		{
+			name: "只有 IP 时 Host 就是 IP，目标过滤按规范化地址匹配",
+			event: daeconn.Event{
+				ID: "c_ip", State: daeconn.StateActive, Network: "tcp", Timestamp: time.Now().UTC(),
+				Src: "192.0.2.10:5000", Target: "203.0.113.1:80", DstAddr: "203.0.113.1:80",
+			},
+			check: func(t *testing.T, entry connectionEntry) {
+				if entry.Host != "203.0.113.1" || entry.Port != 80 || entry.Address != "203.0.113.1:80" {
+					t.Fatalf("entry = %+v", entry)
+				}
+			},
+		},
 	} {
-		if actual := connectionHost(input); actual != expected {
-			t.Errorf("connectionHost(%q) = %q, want %q", input, actual, expected)
-		}
-	}
-	if actual := connectionMAC("02-00-00-00-00-01"); actual != "02:00:00:00:00:01" {
-		t.Fatalf("正常 MAC = %q", actual)
-	}
-	for _, invalid := range []string{"", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "invalid"} {
-		if actual := connectionMAC(invalid); actual != "" {
-			t.Errorf("无效 MAC %q = %q", invalid, actual)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			test.check(t, connectionEntryOf(test.event))
+		})
 	}
 }
 
-func TestBuildConnectionFacetsLimitsOnlyPayload(t *testing.T) {
-	events := make([]daeconn.Event, connectionFacetLimit+1)
-	for index := range events {
-		events[index] = daeconn.Event{Target: fmt.Sprintf("target-%03d.example:443", index)}
-	}
-	facets, clientCount, targetCount, limited := buildConnectionFacets(events)
-	if !limited || len(facets.Targets) != connectionFacetLimit || targetCount != connectionFacetLimit+1 || clientCount != 0 {
-		t.Fatalf("分布上限误伤摘要计数: limited=%v targets=%d/%d clients=%d", limited, len(facets.Targets), targetCount, clientCount)
-	}
-}
-
-func TestConnectionsEndpointDegradesWhenSnapshotFails(t *testing.T) {
-	hostService := &stubHostService{
-		status: host.Status{MainPID: 42},
-		logs:   []host.LogEntry{{Message: `level=info msg="192.0.2.1:1 <-> example.com:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy`}},
-	}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:         stubDaeService{},
-		Host:        hostService,
-		Connections: &stubConnectionSnapshotter{err: errors.New("procfs 不可读")},
+func TestConnectionFilter(t *testing.T) {
+	ipv6Event := connectionEvent(daeconn.Event{ID: "c_v6"})
+	ipv6Event.Src = "[::ffff:192.0.2.10]:5000"
+	ipv6Event.Target, ipv6Event.DstAddr, ipv6Event.Sniffed = "[2001:db8::1]:443", "[2001:db8::1]:443", ""
+	ipv6 := ipv6Event
+	ipv4 := connectionEvent(daeconn.Event{
+		ID: "c_v4", Src: "192.0.2.10:1000", Target: "203.0.113.1:80", DstAddr: "203.0.113.1:80",
+		Sniffed: "API.GitHub.com.", Outbound: "流媒体", Dialer: "日本 01", Pname: "firefox",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil)
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.SnapshotOK || !response.LogsOK || len(response.Entries) != 1 || len(response.Endpoints) != 0 {
-		t.Fatalf("快照失败影响了日志流水或伪造了端点: %+v", response)
-	}
-}
-
-func TestConnectionsEndpointKeepsSnapshotWhenLogsFail(t *testing.T) {
-	timestamp := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:  stubDaeService{},
-		Host: &stubHostService{status: host.Status{MainPID: 42}, logsErr: errors.New("journald 不可读")},
-		Connections: &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{
-			TakenAt: timestamp, OutboundTCP: 4, Endpoints: map[string]int{"203.0.113.8:443": 4},
-		}},
+	noTarget := connectionEvent(daeconn.Event{
+		ID: "c_udp", Network: "udp", Src: "192.0.2.10:5000", Target: "invalid AddrPort", DstAddr: "invalid AddrPort",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.LogsOK || !response.SnapshotOK || response.Summary.OutboundTCP != 4 || len(response.Endpoints) != 1 {
-		t.Fatalf("日志失败时未保留 socket 快照: %+v", response)
-	}
-}
-
-func TestConnectionsEndpointRequiresHostService(t *testing.T) {
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{Dae: stubDaeService{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil)
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-}
-
-func TestConnectionsEndpointRequiresAuthentication(t *testing.T) {
-	session := auth.Session{
-		Token: "session", CSRFToken: "csrf", ExpiresAt: time.Now().Add(time.Hour),
-		User: auth.User{ID: 1, Username: "admin"},
-	}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae:            stubDaeService{},
-		Host:           &stubHostService{},
-		Connections:    &stubConnectionSnapshotter{},
-		Authentication: &stubAuthenticationService{initialized: true, session: session},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	anonymous := httptest.NewRecorder()
-	application.Handler().ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
-	if anonymous.Code != http.StatusUnauthorized {
-		t.Fatalf("未登录状态码 = %d", anonymous.Code)
-	}
-
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil)
-	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session.Token})
-	authorized := httptest.NewRecorder()
-	application.Handler().ServeHTTP(authorized, request)
-	if authorized.Code != http.StatusOK {
-		t.Fatalf("已登录状态码 = %d，响应 = %s", authorized.Code, authorized.Body.String())
-	}
-}
-
-func TestBuildConnectionSeriesKeepsEmptyBuckets(t *testing.T) {
-	end := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
-	window := 10 * time.Minute
-	events := []daeconn.Event{
-		{Timestamp: end.Add(-10 * time.Minute)}, // 窗口起点，落进第一个桶
-		{Timestamp: end.Add(-9 * time.Minute)},  // 同样在第一个桶
-		{Timestamp: end.Add(-time.Minute)},      // 最后一个桶
-		{Timestamp: end.Add(-11 * time.Minute)}, // 早于窗口，忽略
-		{Timestamp: end},                        // 窗口右端开区间，忽略
-	}
-	series := buildConnectionSeries(eventCounter(events), end, window, 5)
-	if len(series) != 5 {
-		t.Fatalf("桶数 = %d，want 5", len(series))
-	}
-	counts := make([]int, len(series))
-	for index, bucket := range series {
-		counts[index] = bucket.Count
-		expectedAt := end.Add(-window + time.Duration(index)*(window/5))
-		if !bucket.At.Equal(expectedAt) {
-			t.Fatalf("第 %d 个桶起点 = %s，want %s", index, bucket.At, expectedAt)
-		}
-	}
-	// 中间三个桶必须留下来且为 0：省略它们会让折线把安静期连成斜坡。
-	if counts[0] != 2 || counts[1] != 0 || counts[2] != 0 || counts[3] != 0 || counts[4] != 1 {
-		t.Fatalf("分桶计数 = %v，want [2 0 0 0 1]", counts)
-	}
-}
-
-func TestBuildConnectionSeriesClampsIndivisibleWindow(t *testing.T) {
-	end := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
-	// 7 纳秒分 3 个桶：每桶 2 纳秒，末尾 1 纳秒除不尽，必须被夹进最后一个桶。
-	series := buildConnectionSeries(eventCounter([]daeconn.Event{{Timestamp: end.Add(-1)}}), end, 7, 3)
-	if len(series) != 3 {
-		t.Fatalf("桶数 = %d，want 3", len(series))
-	}
-	if series[2].Count != 1 {
-		t.Fatalf("除不尽的尾部没有夹进最后一个桶: %+v", series)
-	}
-}
-
-func TestBuildConnectionSeriesRejectsUnusableShape(t *testing.T) {
-	end := time.Now().UTC()
-	if series := buildConnectionSeries(eventCounter(nil), end, 0, 60); series != nil {
-		t.Fatalf("零窗口应返回 nil，得到 %+v", series)
-	}
-	if series := buildConnectionSeries(eventCounter(nil), end, time.Minute, 0); series != nil {
-		t.Fatalf("零桶数应返回 nil，得到 %+v", series)
-	}
-}
-
-// eventCounter 按纳秒精度统计 [from, to) 内的事件，用来单独验证分桶边界。
-func eventCounter(events []daeconn.Event) func(from, to time.Time) int {
-	return func(from, to time.Time) int {
-		total := 0
-		for _, event := range events {
-			if !event.Timestamp.Before(from) && event.Timestamp.Before(to) {
-				total++
+	logEvent := connectionEvent(daeconn.Event{ID: ""})
+	logEvent.State = ""
+	for _, test := range []struct {
+		name   string
+		filter connectionFilter
+		event  daeconn.Event
+		want   bool
+	}{
+		{"IPv6 client 映射地址精确匹配", connectionFilter{client: "::ffff:192.0.2.10"}, ipv6, true},
+		{"IPv6 target 大小写和方括号归一", connectionFilter{target: "[2001:DB8::1]"}, ipv6, true},
+		{"映射客户端不匹配其他 IP", connectionFilter{client: "192.0.2.11"}, ipv6, false},
+		{"q 不分大小写找域名", connectionFilter{text: "api.github.com"}, ipv4, true},
+		{"q 找进程和节点", connectionFilter{text: "FIREFOX"}, ipv4, true},
+		{"q 找地址", connectionFilter{text: "203.0.113.1:80"}, ipv4, true},
+		{"q 找分组", connectionFilter{text: "流媒体"}, ipv4, true},
+		{"没有目标的 UDP 仍可按 ID 存在，但没有 Host", connectionFilter{text: "invalid"}, noTarget, false},
+		{"各条件是且", connectionFilter{group: "代理", text: "example.com"}, ipv4, false},
+		{"日志忽略 state=active", connectionFilter{state: daeconn.StateActive}, logEvent, true},
+		{"日志忽略 state=closed", connectionFilter{state: daeconn.StateClosed}, logEvent, true},
+		{"API closed 不算 active", connectionFilter{state: daeconn.StateActive}, connectionEvent(daeconn.Event{State: daeconn.StateClosed}), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.filter.matches(test.event); got != test.want {
+				t.Fatalf("matches = %v, want %v", got, test.want)
 			}
-		}
-		return total
+		})
 	}
 }
 
-func TestConnectionsEndpointReturnsSeriesCoveringWindow(t *testing.T) {
-	now := time.Now().UTC()
-	hostService := &stubHostService{logs: []host.LogEntry{
-		{Timestamp: now.Add(-time.Minute), Message: `level=info msg="192.0.2.1:1 <-> a.example:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy`},
-		{Timestamp: now.Add(-2 * time.Minute), Message: `level=info msg="192.0.2.2:2 <-> b.example:443" ip=203.0.113.2:443 network=tcp4 outbound=proxy`},
-	}}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{}, Host: hostService,
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestSortConnectionEvents(t *testing.T) {
+	at := func(minutesAgo int) time.Time { return time.Now().UTC().Add(-time.Duration(minutesAgo) * time.Minute) }
+	old := connectionEvent(daeconn.Event{ID: "old", Timestamp: at(10)})
+	newer := connectionEvent(daeconn.Event{ID: "newer", Timestamp: at(2)})
+	fast := connectionEvent(daeconn.Event{ID: "fast", Timestamp: at(5), UploadRate: uint64Ptr(10), DownloadRate: uint64Ptr(5)})
+	slow := connectionEvent(daeconn.Event{ID: "slow", Timestamp: at(1), UploadRate: uint64Ptr(2), DownloadRate: uint64Ptr(1)})
+	unknown := connectionEvent(daeconn.Event{ID: "unknown", Timestamp: at(3)})
+	heavy := connectionEvent(daeconn.Event{ID: "heavy", Timestamp: at(4), UploadBytes: uint64Ptr(100), DownloadBytes: uint64Ptr(200)})
+	light := connectionEvent(daeconn.Event{ID: "light", Timestamp: at(6), UploadBytes: uint64Ptr(1), DownloadBytes: uint64Ptr(2)})
+	closedOld := connectionEvent(daeconn.Event{ID: "closed-old", State: daeconn.StateClosed, Timestamp: at(30), EndedAt: timePtr(at(1))})
+	closedNew := connectionEvent(daeconn.Event{ID: "closed-new", State: daeconn.StateClosed, Timestamp: at(40), EndedAt: timePtr(at(2))})
+	closedFallback := connectionEvent(daeconn.Event{ID: "closed-fallback", State: daeconn.StateClosed, Timestamp: at(3)})
+	for _, test := range []struct {
+		name  string
+		sort  string
+		state string
+		input []daeconn.Event
+		want  []string
+	}{
+		{"默认按最新建立", "recent", "", []daeconn.Event{old, newer, fast}, []string{"newer", "fast", "old"}},
+		{"速度未知排最后，速度相同按建立时间", "speed", "active", []daeconn.Event{unknown, slow, fast, old}, []string{"fast", "slow", "unknown", "old"}},
+		{"流量未知排最后，流量相同按建立时间", "traffic", "active", []daeconn.Event{unknown, light, heavy, old}, []string{"heavy", "light", "unknown", "old"}},
+		{"已结束按结束时间，没有结束时间用建立时间", "traffic", "closed", []daeconn.Event{closedFallback, closedNew, closedOld}, []string{"closed-old", "closed-new", "closed-fallback"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sortConnectionEvents(test.input, test.sort, connectionSourceAPI, test.state)
+			got := make([]string, len(test.input))
+			for index, event := range test.input {
+				got[index] = event.ID
+			}
+			if !equalStrings(got, test.want) {
+				t.Fatalf("order = %v, want %v", got, test.want)
+			}
+		})
 	}
+}
+
+func TestConnectionByteRate(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		previous *uint64
+		current  *uint64
+		elapsed  float64
+		want     *uint64
+	}{
+		{"首次没有上次字节", nil, uint64Ptr(100), 2, nil},
+		{"没有计数", uint64Ptr(100), nil, 2, nil},
+		{"字节倒退", uint64Ptr(100), uint64Ptr(50), 2, nil},
+		{"正常差值", uint64Ptr(100), uint64Ptr(300), 2, uint64Ptr(100)},
+		{"零差值也是已知的 0", uint64Ptr(100), uint64Ptr(100), 2, uint64Ptr(0)},
+		{"时间没有前进", uint64Ptr(100), uint64Ptr(300), 0, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := byteRate(test.previous, test.current, test.elapsed)
+			if (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+				t.Fatalf("byteRate = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestConnectionsResponseShapesFilteringAndSelected(t *testing.T) {
+	a := nativeEvent("a", daeconn.StateActive, 5*time.Minute)
+	a.Outbound = "代理"
+	b := nativeEvent("b", daeconn.StateActive, 4*time.Minute)
+	b.Outbound = "流媒体"
+	c := nativeEvent("c", daeconn.StateActive, 3*time.Minute)
+	c.Outbound = "代理"
+	closed := nativeEvent("done", daeconn.StateClosed, time.Minute)
+	closed.Outbound = "代理"
+	ended := time.Now().UTC().Add(-30 * time.Second)
+	closed.EndedAt = &ended
+	client := &fakeNativeClient{active: []daeconn.Event{a, b, c}, closed: []daeconn.Event{closed}}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+
+	all := requestConnections(t, tracker, "?limit=1&buckets=24&state=active&group=代理&id=b")
+	if all.Matched != 2 || len(all.Entries) != 1 || all.Selected == nil || all.Selected.ID != "b" {
+		t.Fatalf("matched=%d entries=%d selected=%+v", all.Matched, len(all.Entries), all.Selected)
+	}
+	if len(all.Series) != 24 || len(all.Groups) != 2 {
+		t.Fatalf("series=%d groups=%v", len(all.Series), all.Groups)
+	}
+	group := requestConnections(t, tracker, "?limit=100&state=active&group=代理&q=EXAMPLE")
+	if group.Matched != 2 || len(group.Entries) != 2 {
+		t.Fatalf("筛选 matched=%d entries=%d", group.Matched, len(group.Entries))
+	}
+	noEntries := requestConnections(t, tracker, "?state=active")
+	if noEntries.Entries != nil || noEntries.Series != nil {
+		t.Fatalf("未带 limit/buckets 不应返回 entries/series: entries=%d series=%d", len(noEntries.Entries), len(noEntries.Series))
+	}
+	closedOnly := requestConnections(t, tracker, "?limit=100&state=closed")
+	if closedOnly.Matched != 1 || len(closedOnly.Entries) != 1 || closedOnly.Entries[0].State != daeconn.StateClosed {
+		t.Fatalf("closed = %+v", closedOnly.Entries)
+	}
+}
+
+func TestDisconnectMatchingStopsAndOnlyMatchesActive(t *testing.T) {
+	a := nativeEvent("a", daeconn.StateActive, time.Minute)
+	a.Outbound = "代理"
+	b := nativeEvent("b", daeconn.StateActive, time.Minute)
+	b.Outbound = "流媒体"
+	closed := nativeEvent("c", daeconn.StateClosed, time.Minute)
+	closed.Outbound = "代理"
+	for _, test := range []struct {
+		name      string
+		query     string
+		closeErr  error
+		wantCode  int
+		wantCalls []string
+	}{
+		{"只断开匹配的进行中", "?state=active&group=代理", nil, http.StatusNoContent, []string{"a"}},
+		{"流媒体只断开自己的进行中", "?state=active&group=流媒体", nil, http.StatusNoContent, []string{"b"}},
+		{"遇到第一个错误就停下来", "?state=active", errors.New("dae stopped"), http.StatusBadGateway, nil},
+		{"state=closed 没有可断开的", "?state=closed", nil, http.StatusNoContent, []string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &fakeNativeClient{active: []daeconn.Event{a, b}, closed: []daeconn.Event{closed}, closeErr: test.closeErr}
+			tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodDelete, "/api/v1/connections"+test.query, nil)
+			tracker.handleDisconnectMatching(recorder, request)
+			if recorder.Code != test.wantCode {
+				t.Fatalf("code = %d, body = %s", recorder.Code, recorder.Body.String())
+			}
+			if test.wantCalls != nil && !equalStrings(client.closeCalls, test.wantCalls) {
+				t.Fatalf("close calls = %v, want %v", client.closeCalls, test.wantCalls)
+			}
+			if test.closeErr != nil && len(client.closeCalls) != 1 {
+				t.Fatalf("遇错应立即停止，calls=%v", client.closeCalls)
+			}
+			if test.name == "只断开匹配的进行中" || test.name == "流媒体只断开自己的进行中" {
+				merged, _ := tracker.store.Merge(nil)
+				states := map[string]string{}
+				for _, event := range merged {
+					states[event.ID] = event.State
+				}
+				if test.wantCalls[0] == "a" {
+					if states["a"] != daeconn.StateClosed || states["b"] != daeconn.StateActive {
+						t.Fatalf("只应关闭 a: %v", states)
+					}
+				} else if states["b"] != daeconn.StateClosed || states["a"] != daeconn.StateActive {
+					t.Fatalf("只应关闭 b: %v", states)
+				}
+			}
+		})
+	}
+}
+
+func TestDisconnectOneRefreshesAfterDelete(t *testing.T) {
+	client := &fakeNativeClient{active: []daeconn.Event{nativeEvent("a", daeconn.StateActive, time.Minute)}}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	requestConnections(t, tracker, "?limit=10")
 	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections?window=15&buckets=15", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+	request := httptest.NewRequest(http.MethodDelete, "/api/v1/connections/a", nil)
+	request.SetPathValue("id", "a")
+	tracker.handleDisconnectOne(recorder, request)
+	if recorder.Code != http.StatusNoContent || len(client.closeCalls) != 1 || client.closeCalls[0] != "a" {
+		t.Fatalf("code=%d calls=%v body=%s", recorder.Code, client.closeCalls, recorder.Body.String())
 	}
-	var response connectionsResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if len(response.Series) != 15 {
-		t.Fatalf("桶数 = %d，want 15", len(response.Series))
-	}
-	total := 0
-	for _, bucket := range response.Series {
-		total += bucket.Count
-	}
-	// 曲线的总量必须和摘要一致，否则页面上两个数会互相打架。
-	if total != response.Summary.WindowEvents {
-		t.Fatalf("曲线总量 %d 与 windowEvents %d 不一致", total, response.Summary.WindowEvents)
-	}
-	if response.SeriesSince == nil {
-		t.Fatal("有事件时必须给出覆盖起点，否则前端无法区分未覆盖与真的没流量")
+	merged, _ := tracker.store.Merge(nil)
+	if len(merged) != 1 || merged[0].State != daeconn.StateClosed || merged[0].EndedAt == nil {
+		t.Fatalf("断开后没有立即重采关闭状态: %+v", merged)
 	}
 }
 
-func TestConnectionsEndpointRejectsInvalidBuckets(t *testing.T) {
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{}, Host: &stubHostService{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"0", "241", "-1", "invalid"} {
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/connections?buckets="+value, nil)
-		recorder := httptest.NewRecorder()
-		application.Handler().ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("buckets=%q 状态码 = %d，响应 = %s", value, recorder.Code, recorder.Body.String())
-		}
-	}
-}
-
-// 快照端点必须只做快照：完整端点每次都要跑 systemctl、拉 journald、解析日志
-// 并读配置，按秒轮询跑一遍不可接受。
-func TestConnectionsSnapshotEndpointSkipsLogsAndConfig(t *testing.T) {
-	hostService := &stubHostService{logs: []host.LogEntry{
-		{Timestamp: time.Now().UTC(), Message: `level=info msg="192.0.2.1:1 <-> a.example:443" ip=203.0.113.1:443 network=tcp4 outbound=proxy`},
-	}}
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{}, Host: hostService,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestConnectionsHostNilAndInvalidQuery(t *testing.T) {
+	tracker := &connectionTracker{}
 	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections/snapshot", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	body := recorder.Body.String()
-	for _, field := range []string{"entries", "facets", "series", "logLevel"} {
-		if strings.Contains(body, `"`+field+`"`) {
-			t.Fatalf("快照端点带上了 %s，日志与曲线不随秒级采样变化，重复传输没有意义: %s", field, body)
-		}
-	}
-	var response connectionSnapshotResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.SocketWindowSeconds != int(daeconn.RecentSampleWindow/time.Second) {
-		t.Fatalf("采样窗口 = %d", response.SocketWindowSeconds)
-	}
-}
-
-func TestConnectionsSnapshotEndpointRequiresHostService(t *testing.T) {
-	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
-		Dae: stubDaeService{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections/snapshot", nil))
+	tracker.handleList(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
 	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("状态码 = %d", recorder.Code)
+		t.Fatalf("host nil code = %d", recorder.Code)
 	}
+	client := &fakeNativeClient{active: []daeconn.Event{nativeEvent("a", daeconn.StateActive, time.Minute)}}
+	withHost, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	for query, code := range map[string]int{"?limit=0": 400, "?limit=2001": 400, "?buckets=0": 400, "?sort=nope": 400, "?limit=x": 400} {
+		recorder := httptest.NewRecorder()
+		withHost.handleList(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections"+query, nil))
+		if recorder.Code != code {
+			t.Fatalf("%s code = %d, want %d", query, recorder.Code, code)
+		}
+	}
+}
+
+func uint64Ptr(value uint64) *uint64     { return &value }
+func timePtr(value time.Time) *time.Time { return &value }
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }

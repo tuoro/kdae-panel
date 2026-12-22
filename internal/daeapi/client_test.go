@@ -151,8 +151,9 @@ func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 			"tcp":[{"id":"c_f_a","flow_id":"f_a","pname":"curl","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
 				"domain":"github.com","outbound":"proxy","chain":["g_1","n_1"],"started_at":%q,"upload_bytes":"111","download_bytes":"0"}],
 			"udp":[{"id":"c_f_b","flow_id":"f_b","pname":null,"state":"active","src":"[2001:db8::2]:5000","dst":"[2001:db8::1]:443",
-				"domain":null,"outbound":"direct","chain":["g_9","n_unknown"],"started_at":%q,"upload_bytes":null,"download_bytes":null}]}`,
-			now.Format(time.RFC3339), now.Format(time.RFC3339)),
+				"domain":null,"outbound":"direct","chain":["g_9","n_unknown"],"started_at":%q,"upload_bytes":null,"download_bytes":null},
+				{"id":"c_f_d","flow_id":"f_d","state":"active","src":"192.0.2.10:5001","dst":"invalid AddrPort","outbound":"direct","chain":[],"started_at":%q}]}`,
+			now.Format(time.RFC3339), now.Format(time.RFC3339), now.Format(time.RFC3339)),
 		flows: []string{flow("f_c", "tcp", "203.0.113.2:443", "www.example.com.", now)},
 		nodes: `{"nodes":[{"id":"n_1","name":"测试节点 A","group_ids":["g_1"]}],"next_cursor":null}`,
 	}
@@ -165,28 +166,60 @@ func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.ActiveTruncated || len(batch.Active) != 2 || len(batch.Closed) != 1 {
+	if batch.ActiveTruncated || len(batch.Active) != 3 || len(batch.Closed) != 1 {
 		t.Fatalf("批次异常: %+v", batch)
 	}
 	byID := map[string]daeconn.Event{}
 	for _, event := range append(batch.Active, batch.Closed...) {
 		byID[event.ID] = event
 	}
-	tcp := byID["f_a"]
-	if tcp.Network != "tcp4" || tcp.Target != "github.com:443" || tcp.DstAddr != "203.0.113.1:443" || tcp.Sniffed != "github.com" ||
+	tcp := byID["c_f_a"]
+	if tcp.Network != "tcp" || tcp.Target != "203.0.113.1:443" || tcp.DstAddr != "203.0.113.1:443" || tcp.Sniffed != "github.com" ||
 		tcp.Dialer != "测试节点 A" || tcp.Outbound != "proxy" || tcp.Pname != "curl" || tcp.State != daeconn.StateActive ||
 		tcp.UploadBytes == nil || *tcp.UploadBytes != 111 || tcp.DownloadBytes == nil || *tcp.DownloadBytes != 0 || !tcp.Timestamp.Equal(now) {
 		t.Errorf("进行中的 TCP 连接映射不对: %+v", tcp)
 	}
 	// 没有域名时目标就是地址；没有计数的 UDP 流量要留空，不能变成 0。
-	udp := byID["f_b"]
-	if udp.Network != "udp6" || udp.Target != "[2001:db8::1]:443" || udp.Dialer != "" || udp.UploadBytes != nil {
+	udp := byID["c_f_b"]
+	if udp.Network != "udp" || udp.Target != "[2001:db8::1]:443" || udp.Dialer != "" || udp.UploadBytes != nil {
 		t.Errorf("UDP 连接映射不对: %+v", udp)
 	}
-	closed := byID["f_c"]
+	closed := byID["c_f_c"]
 	if closed.State != daeconn.StateClosed || closed.EndedAt == nil || !closed.EndedAt.Equal(now) ||
-		closed.Target != "www.example.com:443" || closed.Src != "192.0.2.10:60616" {
+		closed.Target != "203.0.113.2:443" || closed.Sniffed != "www.example.com" || closed.Src != "192.0.2.10:60616" {
 		t.Errorf("已结束的连接映射不对: %+v", closed)
+	}
+	// kdae 的多目标 UDP 会话 dst 是 invalid AddrPort，也必须保留下来。
+	invalid := byID["c_f_d"]
+	if invalid.State != daeconn.StateActive || invalid.Target != "" || invalid.DstAddr != "" || invalid.Src != "192.0.2.10:5001" {
+		t.Errorf("无单一目标的 UDP 连接映射不对: %+v", invalid)
+	}
+}
+
+func TestCloseConnectionMapsMissingAndErrors(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status int
+		want   bool
+	}{
+		{name: "204", status: http.StatusNoContent},
+		{name: "404 是已经断开", status: http.StatusNotFound},
+		{name: "500 仍报错", status: http.StatusInternalServerError, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dae := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method != http.MethodDelete || request.URL.Path != "/api/v1/connections/c_f_a" {
+					t.Errorf("请求 = %s %s", request.Method, request.URL.Path)
+				}
+				writer.WriteHeader(test.status)
+			}))
+			defer dae.Close()
+			settings := daeconfig.APISettings{Listen: strings.TrimPrefix(dae.URL, "http://"), Secret: secret}
+			err := New().CloseConnection(context.Background(), settings, "c_f_a")
+			if (err != nil) != test.want {
+				t.Fatalf("CloseConnection 错误 = %v, wantError=%v", err, test.want)
+			}
+		})
 	}
 }
 
@@ -198,7 +231,7 @@ func TestCollectStopsAtKnownFlows(t *testing.T) {
 	}
 	settings := start(t, dae)
 	client := New()
-	batch, err := client.Collect(context.Background(), settings, func(id string) bool { return id == "f_230" })
+	batch, err := client.Collect(context.Background(), settings, func(id string) bool { return id == "c_f_230" })
 	if err != nil || len(batch.Closed) != 230 || !batch.CoveredSince.IsZero() {
 		t.Fatalf("应恰好读到上次为止: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
 	}
@@ -288,7 +321,7 @@ func TestCollectNormalTrafficUsesOneShortPage(t *testing.T) {
 		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "", now.Add(-time.Duration(index)*time.Second)))
 	}
 	settings := start(t, dae)
-	batch, err := New().Collect(context.Background(), settings, func(id string) bool { return id == "f_50" })
+	batch, err := New().Collect(context.Background(), settings, func(id string) bool { return id == "c_f_50" })
 	if err != nil || len(batch.Closed) != 50 || !batch.CoveredSince.IsZero() {
 		t.Fatalf("应恰好读到上次为止: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
 	}

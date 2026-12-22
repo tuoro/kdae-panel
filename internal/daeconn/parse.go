@@ -1,8 +1,6 @@
 // Package daeconn 从 dae 的公开输出推导连接活动。
 //
-// 日志提供连接建立流水；procfs 只提供 dae 进程当前持有的出站 socket。
-// dae 的客户端侧连接留在 eBPF 数据面，没有可用于逐条存活判定的 userspace
-// socket，因此本包不猜测每条连接是否仍然存活。
+// 日志提供连接建立流水；API 提供进行中与最近结束的连接。
 package daeconn
 
 import (
@@ -29,19 +27,16 @@ type ParseOptions struct {
 
 // Event 是 dae 在连接建立时输出的元数据。
 type Event struct {
-	Timestamp  time.Time `json:"at"`
-	Network    string    `json:"network"`
-	Src        string    `json:"src"`
-	Target     string    `json:"dst"`
-	DstAddr    string    `json:"dstAddr,omitempty"`
-	Sniffed    string    `json:"sniffed,omitempty"`
-	Outbound   string    `json:"outbound,omitempty"`
-	Dialer     string    `json:"dialer,omitempty"`
-	Policy     string    `json:"policy,omitempty"`
-	Pname      string    `json:"pname,omitempty"`
-	Mac        string    `json:"mac,omitempty"`
-	Offloaded  bool      `json:"offloaded,omitempty"`
-	ApproxTime bool      `json:"approxTime,omitempty"`
+	Timestamp time.Time `json:"at"`
+	Network   string    `json:"network"`
+	Src       string    `json:"src"`
+	Target    string    `json:"dst"`
+	DstAddr   string    `json:"dstAddr,omitempty"`
+	Sniffed   string    `json:"sniffed,omitempty"`
+	Outbound  string    `json:"outbound,omitempty"`
+	Dialer    string    `json:"dialer,omitempty"`
+	Pname     string    `json:"pname,omitempty"`
+	Mac       string    `json:"mac,omitempty"`
 
 	// 以下字段只有从 dae 的 API 读取时才有；日志只在建立时写一行，给不出后续状态。
 	ID            string     `json:"id,omitempty"`
@@ -49,6 +44,8 @@ type Event struct {
 	EndedAt       *time.Time `json:"endedAt,omitempty"`
 	UploadBytes   *uint64    `json:"uploadBytes,omitempty"`
 	DownloadBytes *uint64    `json:"downloadBytes,omitempty"`
+	UploadRate    *uint64    `json:"uploadRate,omitempty"`
+	DownloadRate  *uint64    `json:"downloadRate,omitempty"`
 }
 
 const (
@@ -131,8 +128,8 @@ const (
 )
 
 func parseEvent(timestamp time.Time, fields map[string]string) (Event, parseOutcome) {
-	network := fields["network"]
-	if !validNetwork(network) || fields["outbound"] == "" {
+	network, valid := normalizeNetwork(fields["network"])
+	if !valid || fields["outbound"] == "" {
 		return Event{}, parseFailed
 	}
 	source, target, found := strings.Cut(fields["msg"], connectionMarker)
@@ -149,10 +146,8 @@ func parseEvent(timestamp time.Time, fields map[string]string) (Event, parseOutc
 		Sniffed:   fields["sniffed"],
 		Outbound:  fields["outbound"],
 		Dialer:    fields["dialer"],
-		Policy:    fields["policy"],
 		Pname:     fields["pname"],
 		Mac:       fields["mac"],
-		Offloaded: fields["ebpf_offload"] == "true",
 	}
 	destination, destinationValid := parseAddrPort(event.DstAddr)
 	if destinationValid {
@@ -168,21 +163,24 @@ func parseEvent(timestamp time.Time, fields map[string]string) (Event, parseOutc
 	return event, parseOK
 }
 
-func (event Event) dedupKey() string {
+// Key 是连接的唯一标识：API 用 dae 的编号，日志用内容拼成。
+func (event Event) Key() string {
 	if event.ID != "" {
-		return "id:" + event.ID
+		return event.ID
 	}
 	return strconv.Quote(event.Network) + strconv.Quote(event.Src) + strconv.Quote(event.Target) +
 		strconv.Quote(event.Outbound) + strconv.Quote(event.Dialer) + "|" +
 		event.Timestamp.UTC().Format(time.RFC3339Nano)
 }
 
-func validNetwork(value string) bool {
+func normalizeNetwork(value string) (string, bool) {
 	switch value {
-	case "tcp4", "tcp6", "udp4", "udp6":
-		return true
+	case "tcp", "tcp4", "tcp6":
+		return "tcp", true
+	case "udp", "udp4", "udp6":
+		return "udp", true
 	default:
-		return false
+		return "", false
 	}
 }
 

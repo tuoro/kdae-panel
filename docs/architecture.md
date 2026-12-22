@@ -11,7 +11,7 @@ kdae-panel
   ├── 配置事务：validate、备份、原子替换、回滚
   ├── dae 适配：调用公开 CLI
   ├── 服务管理：systemctl
-  ├── 日志与连接活动：dae 原生 API、journalctl JSON、/proc socket 表
+  ├── 日志与连接活动：dae 原生 API、journalctl JSON
   ├── 版本与 Geo 管理：GitHub Release / Actions
   ├── 网络探测：ICMP / TCP
   └── 定时任务：订阅刷新、Geo 更新
@@ -34,7 +34,6 @@ kdae-panel
 | `dae reload` / `suspend` / `sysdump` | 应用配置、暂停、诊断 | 低 |
 | `.dae` 入口配置 | 配置的唯一真实来源 | 中 |
 | systemd 单元、journald JSON | 生命周期、日志 | 低 |
-| Linux procfs socket 表 | dae 出站 socket | 中 |
 | dae 原生 HTTP API（可选） | 连接活动、节点健康、分组选择、测速和流量统计 | 中 |
 
 dae 版本管理另外依赖：
@@ -175,7 +174,7 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 
 ### 连接活动
 
-连接活动有两个独立来源，不能合并：连接记录（dae 的 API，或 journald）与 socket 快照（procfs）。
+连接活动有两个来源：dae 的 API（进行中与最近结束）和 journald（连接建立流水）。页面只展示连接记录，不再读取 procfs socket 表。
 
 **连接记录：dae 的 API**
 
@@ -193,7 +192,7 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 **连接记录：journald**
 
 - 面板启动后在后台持续采集，不依赖有人打开页面：先回填 journald 里最近一批（至多 1 万条），之后每 10 秒按 journald 游标接着读，不重不漏；积压超过一批时分批追上。页面请求时若数据超过 2 秒，会先补采一次。
-- 曲线与总数用按秒计数（保留 24 小时，约 340 KB），明细与分布另存最多 2000 条。两者分开，曲线不会被明细上限截短；明细被挤掉一部分时响应带 `truncated`。
+- 曲线与总数用按秒计数（只保留最近 15 分钟），明细另存最多 2000 条、同样只保留 15 分钟。两者分开，曲线不会被明细上限截短；明细被挤掉一部分时响应带 `truncated`。
 - 只读 `--output-fields` 指定的四个字段：命令输出上限 8 MiB，完整记录约 1 KB，单批一万条会超限。回填刻意不用 `--since`——它与 `--lines` 组合时的语义因 systemd 版本而异，积压时会留下察觉不到的缺口。
 - 连接日志级别随版本变化：官方 dae v2.1.0 起、kdae 从 `unstable-20260825.r1148.502d97` 起把新建连接写到 `debug`，更早版本是 `info`。接收端不看版本和安装记录，当前 MainPID 的 `info` 与 `debug` 连接行都收；`debug` 行必须带目标 `ip`——kdae 的 DNS 路由调试行（`control/dns_controller_forwarder.go`）虽然也含 `<->`、`network`、`outbound`，但没有 `ip`，不算连接。版本判断只用于 `requiredLogLevel` 提示：确认是更早版本才返回 `info`，认不出版本默认 `debug`。
 - debug 级日志量很大，Debian 系又默认让 rsyslog 把它再抄进没有大小上限的 `/var/log/syslog`。面板启动后会补一条 rsyslog 规则，让 dae 的日志只留在 journald（`internal/syslogrule`）。规则由 systemd 的一次性任务写入，不放宽面板单元的沙箱，因此只替换二进制的自升级也能生效。
@@ -201,14 +200,16 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 - 认不出格式、但原文明显是连接日志的行计入 `dropped`，页面会提示「日志格式可能已经变化」。
 - 曲线把时间窗切成等长的桶（默认 60 个），空桶保留：曲线上的零表示"确实没有新建连接"。`seriesSince` 标出可信数据的起点，更早的部分是"不知道"，不是"没有流量"。起点取回填到的最早日志时间——journald 可能只保留了这么久，也可能是这一批读满了；收 debug 级连接日志时还不早于 dae 本次启动（旧进程的 debug 行不收）。
 
-**socket 快照（procfs）**
+**连接列表与速度**
 
-- 通过 `/proc/<pid>/fd` 的 socket inode 过滤 `/proc/net/tcp{,6}`、`udp{,6}`，只统计 dae 进程自己持有的 socket。
-- 连接活动页可见时每秒请求一次轻量的 `/connections/snapshot`。结果缓存 800ms，多个标签页每秒也基本只扫描一次 `/proc`；MainPID 缓存 5 秒，避免每秒调用 systemctl。运行概览不轮询 socket 快照，只每 10 秒读一次 `/connections?window=15&buckets=24&limit=1`，用于新建连接曲线和客户端/目标前五项。
-- 同一 dae PID 保留最近 30 秒的样本：峰值取样本最大值，远端端点取样本的并集。PID 变化立即清空。
-- 这仍然是离散采样，两次采样之间出现又消失的短连接看不到。
-
-**为什么不能与 socket 快照合并**：dae 透明代理的客户端侧留在 eBPF 数据面，没有 userspace socket；直连流量可能完全不产生 dae 的出站 socket；代理出站 socket 又会被多个客户端连接复用。procfs 只能回答"dae 现在连着哪些远端"，回答不了"某条连接是否还活着"。
+- 面板在固定 15 分钟窗口内整理连接；进行中的连接不论建立多久都保留，已结束的连接按结束时间判断是否仍在窗口内。`CloseMissing` 会把消失的进行中连接标为已结束并写入当时的 `EndedAt`。
+- API 连接的唯一标识使用 dae 的连接编号（`c_` 加 `flow_id`）；日志连接用内容拼成 `Event.Key()`。dae 重启后编号作废；断开和详情都用这个编号。
+- 速度在采集器里用同一条连接前后两次的字节差除以实际间隔计算，保存在 `nativeSeen` 中，不请求 dae 的 `window_seconds`，也不使用空的 `*_bytes_per_second`。首次看到、字节倒退、UDP 或没有计数时速度未知，不能当成 0。
+- kdae 的普通 UDP 会话可以有多个目标，`/connections` 的 `dst` 可能是 `invalid AddrPort`、`/flows` 可能为 `null`；这类记录保留，连接行的目标字段为空。官方 dae 同样按此处理。
+- 页头「现在」的速度直接复用采集时读取 `/runtime` 得到的 `Rate`；dae 停止或读不到时省略。响应不带 socket 快照、峰值或远端端点。
+- 筛选（状态、搜索、分组、客户端 IP、目标 host、排序）由后端完成；日志来源没有连接状态，筛选时忽略 `state`。列表不带 `limit` 时只返回统计和分布，不带 `buckets` 时不返回曲线。
+- 断开只走逐条 `DELETE /connections/{id}`（或按同一组筛选条件由后端找出进行中编号后逐条调用）；404 当已断开，遇到其他错误立即停止并返回，成功后强制重采一次。面板不使用 dae 的 `DELETE ?all=true`，因此没有 1000 条特殊分支。
+- 删除连接页旧的 socket 快照后，面板不再读取 `/proc/<pid>/fd`；其它 `/proc` 读取（诊断、平台探测和 dae sysdump 的间接依赖）仍需要现有 unit 的 `ProcSubset=all`，不需要新增权限。
 
 ### 流量统计
 
