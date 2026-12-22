@@ -19,8 +19,6 @@ export interface ProbeState {
   total: number
 }
 
-type Action = () => Promise<void>
-
 function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : '请求失败，请稍后重试'
 }
@@ -37,17 +35,17 @@ export function useNodeGroups() {
   const actionPending = ref(false)
   const probeControllers = new Map<string, AbortController>()
 
-  async function fetchGroups(signal?: AbortSignal): Promise<void> {
+  async function fetchGroups(signal: AbortSignal): Promise<void> {
     try {
       const data = await getJSON<DaeGroupsResponse>('/api/v1/dae/groups', { signal, timeoutMs: POLL_TIMEOUT_MS })
-      if (signal?.aborted) return
+      if (signal.aborted) return
       nodesById.value = mergeHealthNodes(nodesById.value, data.nodes ?? [])
       groups.value = data.groups ?? []
       loaded.value = true
       failure.value = null
       notice.value = ''
     } catch (caught) {
-      if (signal?.aborted) return
+      if (signal.aborted) return
       const message = errorMessage(caught)
       if (!loaded.value) {
         failure.value = { code: caught instanceof APIError ? caught.code : '', message }
@@ -57,35 +55,19 @@ export function useNodeGroups() {
     }
   }
 
-  const polling = useVisiblePolling({
-    intervalMs: POLL_INTERVAL_MS,
-    refresh: async (signal) => {
-      await fetchGroups(signal)
-    },
-  })
-
-  function start(): void {
-    polling.start()
-  }
+  const polling = useVisiblePolling({ refresh: fetchGroups, intervalMs: POLL_INTERVAL_MS })
 
   function setProbeState(groupID: string, patch: Partial<ProbeState>): void {
     const current = probeStates.value[groupID] ?? { running: false, done: 0, total: 0 }
     probeStates.value = { ...probeStates.value, [groupID]: { ...current, ...patch } }
   }
 
-  function abortProbes(): void {
-    for (const [groupID, controller] of probeControllers) {
-      controller.abort()
-      setProbeState(groupID, { running: false })
-    }
-    probeControllers.clear()
-  }
-
   function stop(): void {
     polling.stop()
-    abortProbes()
+    for (const controller of probeControllers.values()) controller.abort()
   }
 
+  /** 丢掉在途的读取再读一次：动作之前发出的旧响应不能盖住动作的结果。 */
   async function reload(): Promise<void> {
     polling.cancel()
     await polling.poll()
@@ -102,39 +84,26 @@ export function useNodeGroups() {
     groupErrors.value = { ...groupErrors.value, [groupID]: message }
   }
 
-  async function mutate(groupID: string, action: Action): Promise<void> {
+  /** 成功失败都重读：超时的请求也可能已经生效。 */
+  async function mutate(groupID: string, action: (path: string) => Promise<void>): Promise<void> {
     if (actionPending.value) return
     actionPending.value = true
     clearGroupError(groupID)
     try {
-      await action()
-      await reload()
+      await action(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`)
     } catch (caught) {
       setGroupError(groupID, errorMessage(caught))
-      if (caught instanceof APIError && caught.code === 'group_changed') {
-        await reload()
-      }
-    } finally {
-      actionPending.value = false
     }
+    await reload()
+    actionPending.value = false
   }
 
-  async function selectNode(groupID: string, nodeID: string): Promise<void> {
-    if (actionPending.value) return
-    await mutate(groupID, async () => {
-      await putJSON<void>(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`, { member: nodeID })
-    })
-  }
-
-  async function unpinGroup(groupID: string): Promise<void> {
-    if (actionPending.value) return
-    await mutate(groupID, async () => {
-      await deleteJSON<void>(`/api/v1/dae/groups/${encodeURIComponent(groupID)}/selection`)
-    })
-  }
+  const selectNode = (groupID: string, nodeID: string) =>
+    mutate(groupID, (path) => putJSON<void>(path, { member: nodeID }))
+  const unpinGroup = (groupID: string) => mutate(groupID, (path) => deleteJSON<void>(path))
 
   async function probeGroup(groupID: string, memberIDs: readonly string[]): Promise<void> {
-    if (probeControllers.has(groupID) || probeStates.value[groupID]?.running || memberIDs.length === 0) return
+    if (probeControllers.has(groupID) || memberIDs.length === 0) return
     clearGroupError(groupID)
     const controller = new AbortController()
     probeControllers.set(groupID, controller)
@@ -184,9 +153,7 @@ export function useNodeGroups() {
     setProbeState(groupID, { running: false, done })
   }
 
-  if (getCurrentInstance()) {
-    onBeforeUnmount(stop)
-  }
+  if (getCurrentInstance()) onBeforeUnmount(stop)
 
   return {
     groups,
@@ -198,7 +165,7 @@ export function useNodeGroups() {
     failure,
     notice,
     actionPending,
-    start,
+    start: polling.start,
     stop,
     reload,
     selectNode,

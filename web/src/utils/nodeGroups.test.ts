@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectionsResponse, DaeGroup, DaeNode, DaeProbeResult } from '../types/api'
 import {
   applyProbeResults,
-  groupCurrent,
   groupKindLabel,
   groupStatusParts,
   isRandomGroup,
@@ -108,13 +107,6 @@ describe('分组摘要与顺序', () => {
     expect(isRandomGroup(random)).toBe(true)
     expect(groupStatusParts(random, [node('a', 'A')])).toEqual(['每条连接随机用一个节点', '1 个节点'])
     expect(isRandomGroup({ ...random, pinned: true })).toBe(false)
-  })
-
-  it('TCP/UDP 不同时写两段当前节点', () => {
-    const nodes = new Map([['a', node('a', '节点 A')], ['b', node('b', '节点 B')]])
-    expect(groupCurrent(group({ tcp: 'a', udp: 'b' }), nodes)).toMatchObject({
-      different: true, tcpName: '节点 A', udpName: '节点 B',
-    })
   })
 
   it('刷新时保留已有顺序、追加新节点、移除消失的节点', () => {

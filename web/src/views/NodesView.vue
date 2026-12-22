@@ -32,13 +32,8 @@ const connections = ref<ConnectionsResponse | null>(null)
 const connectionsReading = ref(false)
 const expandedIDs = ref<string[]>([])
 let defaultExpanded = false
-let connectionsReadFor = ''
 
-const api = useNativeAPI(connections, async () => {
-  await readConnections()
-  await state.reload()
-})
-const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable } = api
+const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable } = useNativeAPI(connections, state.reload)
 
 const loading = computed(() => !loaded.value && !failure.value)
 const facts = computed<UiFact[]>(() => {
@@ -100,14 +95,10 @@ async function readConnections(): Promise<void> {
   }
 }
 
-watch(() => failure.value?.code ?? '', (code) => {
-  if ((code === 'dae_api_disabled' || code === 'dae_api_unreachable') && code !== connectionsReadFor) {
-    connectionsReadFor = code
-    void readConnections()
-  } else if (!code) {
-    connectionsReadFor = ''
-  }
-}, { immediate: true })
+// 每次读失败都重新问一次 dae 的状态，说明文字跟着变，不用手动刷新。
+watch(failure, (problem) => {
+  if (problem?.code === 'dae_api_disabled' || problem?.code === 'dae_api_unreachable') void readConnections()
+})
 
 watch(groups, (list) => {
   if (!defaultExpanded && list.length > 0) {
@@ -115,12 +106,9 @@ watch(groups, (list) => {
     const first = list.find((group) => group.kind === 'select') ?? list[0]
     expandedIDs.value = [first.id]
   }
-  expandedIDs.value = expandedIDs.value.filter((id) => list.some((group) => group.id === id))
-}, { immediate: true })
-
-onMounted(() => {
-  state.start()
 })
+
+onMounted(state.start)
 </script>
 
 <template>
@@ -167,7 +155,7 @@ onMounted(() => {
         </div>
 
         <UiCard v-else class="nd-empty-card">
-          <UiEmpty :icon="Server" title="还没有分组" desc="dae 配置里还没有分组；配置好后刷新本页。" />
+          <UiEmpty :icon="Server" title="还没有分组" desc="dae 配置里还没有分组，加好后这里会自动更新。" />
         </UiCard>
       </template>
     </template>

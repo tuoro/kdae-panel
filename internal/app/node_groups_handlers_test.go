@@ -329,7 +329,7 @@ func TestNodeGroupsSelectionAndPinnedLifecycle(t *testing.T) {
 	if recorder := requestNodeGroups(handler, http.MethodDelete, "/api/v1/dae/groups/g_random/selection", ""); recorder.Code != http.StatusNoContent {
 		t.Fatalf("random 取消固定失败: %d", recorder.Code)
 	}
-	const unprocessable = "节点已不在这个分组里，或这个分组固定使用一个节点，请刷新后重试"
+	const unprocessable = "节点已不在这个分组里，或这个分组固定使用一个节点，请重新选择"
 	if recorder := requestNodeGroups(handler, http.MethodDelete, "/api/v1/dae/groups/g_fixed/selection", ""); recorder.Code != http.StatusUnprocessableEntity || errorCode(t, recorder) != "group_changed" || errorMessage(t, recorder) != unprocessable {
 		t.Fatalf("fixed 取消固定应 422: %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -411,7 +411,7 @@ func TestNodeGroupsProbeFailedAndBusy(t *testing.T) {
 		fake.probeStatus, fake.probeCode = http.StatusUnprocessableEntity, "invalid_request"
 		handler, _ := newNodeGroupsRouter(t, fake, true)
 		recorder := requestNodeGroups(handler, http.MethodPost, "/api/v1/dae/groups/g_selector/probe", `{"members":["n1"]}`)
-		if recorder.Code != http.StatusUnprocessableEntity || errorCode(t, recorder) != "group_changed" || errorMessage(t, recorder) != "节点已不在这个分组里，或这个分组固定使用一个节点，请刷新后重试" {
+		if recorder.Code != http.StatusUnprocessableEntity || errorCode(t, recorder) != "group_changed" || errorMessage(t, recorder) != "节点已不在这个分组里，或这个分组固定使用一个节点，请重新选择" {
 			t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 		}
 	})

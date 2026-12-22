@@ -179,7 +179,7 @@
   .ui-expand::details-content, .diag-chevron, .confirm__dialog { transition: none; }
 }
 .ui-dots { --dots-gap: calc(var(--s-2) * 2 + .3em); display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--dots-gap); clip-path: inset(calc(var(--h-touch) / -2) -1em calc(var(--h-touch) / -2) calc(var(--s-1) * -1)); }
-.ui-dots > *::before { content: "·"; display: inline-block; width: var(--dots-gap); margin-inline-start: calc(var(--dots-gap) * -1); color: var(--l-line-strong); text-align: center; }
+.ui-dots > *::before { content: "·"; display: inline-block; width: var(--dots-gap); margin-inline-start: calc(var(--dots-gap) * -1); color: var(--l-ink-3); text-align: center; }
 .ui-dots > :first-child::before { content: none; }
 .ui-tag { min-height: var(--h-tag); display: inline-flex; align-items: center; padding: 0 var(--s-2); border: 0; border-radius: var(--r-1); background: var(--l-sunk); color: var(--l-ink-2); font-size: var(--t-1); font-weight: var(--w-medium); line-height: var(--lh-tight); white-space: nowrap; }
 .ui-tag--ok { color: var(--ok-l); background: var(--ok-tint-l); }

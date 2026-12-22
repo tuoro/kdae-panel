@@ -4,7 +4,6 @@ import { Check, ChevronDown, Search, X } from '@lucide/vue'
 import type { DaeGroup, DaeNode } from '../../types/api'
 import type { ProbeState } from '../../composables/useNodeGroups'
 import {
-  groupCurrent,
   groupKindLabel,
   groupStatusParts,
   isRandomGroup,
@@ -58,7 +57,10 @@ const probeDisabled = computed(() => probing.value || visibleNodes.value.length 
 const memberNodes = computed(() => props.group.members
   .map((id) => props.nodesById.get(id))
   .filter((node): node is DaeNode => Boolean(node)))
-const current = computed(() => groupCurrent(props.group, props.nodesById))
+const tcpNode = computed(() => props.nodesById.get(props.group.tcp ?? ''))
+const udpNode = computed(() => props.nodesById.get(props.group.udp ?? ''))
+const current = computed(() => tcpNode.value ?? udpNode.value)
+const split = computed(() => props.group.tcp && props.group.udp && props.group.tcp !== props.group.udp)
 const statusParts = computed(() => groupStatusParts(props.group, memberNodes.value))
 const visibleNodes = computed(() => visibleNodeIds(orderedIDs.value, props.nodesById, query.value)
   .map((id) => props.nodesById.get(id))
@@ -131,8 +133,9 @@ function startProbe(): void {
           </span>
           <span class="nd-sub ui-dots">
             <template v-if="!randomGroup">
-              <span v-if="current.different">TCP 走 <b>{{ current.tcpName }}</b>，UDP 走 <b>{{ current.udpName }}</b></span>
-              <span v-else><b>{{ current.name }}</b><span v-if="current.latency" class="nd-current-ms">{{ current.latency }}</span></span>
+              <span v-if="split">TCP 走 <b>{{ tcpNode?.name ?? '未知节点' }}</b>，UDP 走 <b>{{ udpNode?.name ?? '未知节点' }}</b></span>
+              <span v-else-if="current"><b>{{ current.name }}</b> <span class="nd-current-ms">{{ msText(current) }}</span></span>
+              <span v-else>还没有选中节点</span>
             </template>
             <span v-for="(part, index) in statusParts" :key="index">{{ part }}</span>
           </span>
@@ -145,6 +148,8 @@ function startProbe(): void {
       >取消固定</button>
     </header>
 
+    <p v-if="error" class="nd-note nd-note--error" role="status">{{ error }}</p>
+
     <Transition name="nd-collapse">
       <div v-if="expanded" class="nd-collapse-wrap">
         <div :id="contentID" class="nd-collapse-inner nd-body" :aria-busy="busy || probing ? 'true' : undefined">
@@ -156,18 +161,18 @@ function startProbe(): void {
                 <X :size="16" aria-hidden="true" />
               </button>
             </div>
-            <UiTabs
-              variant="segment" size="sm" :model-value="sortMode" :items="sortItems"
-              :label="`${group.name} 排序方式`" @update:model-value="changeSort"
-            />
-            <button
-              class="ui-btn ui-btn--secondary nd-probe" type="button"
-              :disabled="probeDisabled" :aria-busy="probing || undefined" :aria-label="probeAria"
-              @click="startProbe"
-            >{{ probeLabel }}</button>
+            <div class="nd-tools">
+              <UiTabs
+                variant="segment" size="sm" :model-value="sortMode" :items="sortItems"
+                :label="`${group.name} 排序方式`" @update:model-value="changeSort"
+              />
+              <button
+                class="ui-btn ui-btn--secondary nd-probe" type="button"
+                :disabled="probeDisabled" :aria-busy="probing || undefined" :aria-label="probeAria"
+                @click="startProbe"
+              >{{ probeLabel }}</button>
+            </div>
           </div>
-
-          <p v-if="error" class="nd-note nd-note--error" role="status">{{ error }}</p>
 
           <div v-if="visibleNodes.length" class="nd-list">
             <button

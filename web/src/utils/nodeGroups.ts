@@ -2,14 +2,6 @@ import type { ConnectionsResponse, DaeGroup, DaeNode, DaeNodeHealth, DaeProbeRes
 
 export type NodeSortMode = 'name' | 'latency'
 
-export interface GroupCurrent {
-  different: boolean
-  tcpName: string
-  udpName: string
-  name: string
-  latency: string
-}
-
 export interface NodePageProblem {
   code: string
   message: string
@@ -144,31 +136,6 @@ export function groupKindLabel(group: DaeGroup): string {
   return '固定节点'
 }
 
-export function groupCurrent(group: DaeGroup, nodesById: ReadonlyMap<string, DaeNode>): GroupCurrent {
-  const tcp = group.tcp ? nodesById.get(group.tcp) : undefined
-  const udp = group.udp ? nodesById.get(group.udp) : undefined
-  if (group.tcp && group.udp && group.tcp !== group.udp) {
-    return {
-      different: true,
-      tcpName: tcp?.name ?? '未知节点',
-      udpName: udp?.name ?? '未知节点',
-      name: '',
-      latency: '',
-    }
-  }
-  const node = tcp ?? udp
-  if (!node) {
-    return { different: false, tcpName: '', udpName: '', name: '未选择节点', latency: '' }
-  }
-  return {
-    different: false,
-    tcpName: tcp?.name ?? '',
-    udpName: udp?.name ?? '',
-    name: node.name,
-    latency: latencyText(node.tcp),
-  }
-}
-
 export function groupStatusParts(group: DaeGroup, nodes: readonly DaeNode[]): string[] {
   if (group.pinned) return ['重载后恢复自动选择']
   if (group.kind === 'none') return ['在配置里指定']
@@ -192,7 +159,7 @@ export function nodePageEmptyState(
       return { title: '正在检查 dae API', desc: '稍等，面板正在确认 dae 的 API 状态。' }
     }
     if (connections && !connections.serviceRunning) {
-      return { title: '连不上 dae API', desc: 'dae 没有在运行；请先启动 dae，再刷新本页。', retry: true }
+      return { title: '连不上 dae API', desc: 'dae 没有在运行；请先启动 dae，这里会自动更新。', retry: true }
     }
     if (prompt === 'offer') {
       return { title: 'dae API 没有开启', desc: '节点页需要 dae 原生 API 才能读取和切换节点。', action: true }
