@@ -112,6 +112,24 @@ func TestRuntimeStateReadsLifecycle(t *testing.T) {
 	}
 }
 
+func TestCollectReportsActiveTotals(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dae := &fakeDae{
+		connections: fmt.Sprintf(`{"truncated":false,"total_tcp":1000,"total_udp":25,
+			"tcp":[{"id":"c_f_a","flow_id":"f_a","state":"active","src":"192.0.2.10:58878","dst":"203.0.113.1:443",
+				"outbound":"proxy","chain":["g_1","n_1"],"started_at":%q}],
+			"udp":[]}`, now.Format(time.RFC3339)),
+		nodes: `{"nodes":[]}`,
+	}
+	batch, err := New().Collect(context.Background(), start(t, dae), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.ActiveTotal != 1025 || !batch.ActiveTruncated || len(batch.Active) != 1 {
+		t.Fatalf("进行中连接总数或截断标记不对: %+v", batch)
+	}
+}
+
 func TestCollectMapsActiveAndClosedConnections(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{

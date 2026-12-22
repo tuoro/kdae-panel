@@ -43,7 +43,10 @@ const (
 // Batch 是一次读取的结果。
 type Batch struct {
 	Active []daeconn.Event
-	// ActiveTruncated 为真表示进行中的连接超过单次上限，缺席的不能当成已结束。
+	// ActiveTotal 是 kdae 在截断前报告的进行中连接总数（total_tcp + total_udp）。
+	// 官方 dae 行为不同时这些字段按缺省 0 处理，其余字段照常解析，不报错。
+	ActiveTotal int
+	// ActiveTruncated 为真表示 kdae 的进行中连接超过单页上限，缺席的不能当成已结束。
 	ActiveTruncated bool
 	// Closed 只含上次之后新结束的连接。
 	Closed []daeconn.Event
@@ -224,6 +227,8 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 	// 先读进行中再读已结束：两次读取之间结束的连接会落在后一份里，不会两边都漏。
 	var connections struct {
 		Truncated bool               `json:"truncated"`
+		TotalTCP  int                `json:"total_tcp"`
+		TotalUDP  int                `json:"total_udp"`
 		TCP       []connectionRecord `json:"tcp"`
 		UDP       []connectionRecord `json:"udp"`
 	}
@@ -235,7 +240,10 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 	if err != nil {
 		return Batch{}, err
 	}
-	batch := Batch{ActiveTruncated: connections.Truncated}
+	batch := Batch{
+		ActiveTotal:     connections.TotalTCP + connections.TotalUDP,
+		ActiveTruncated: connections.Truncated || connections.TotalTCP > len(connections.TCP) || connections.TotalUDP > len(connections.UDP),
+	}
 	if !reachedKnown {
 		batch.CoveredSince = c.coveredSince(ctx, settings, closed)
 	}

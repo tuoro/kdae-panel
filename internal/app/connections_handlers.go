@@ -374,7 +374,7 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		LogLevel:            logLevel,
 		RequiredLogLevel:    requiredLogLevel,
 		Dropped:             dropped,
-		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated,
+		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated || current.activeTruncated,
 		FacetLimited:        facetLimited,
 		Summary: connectionsSummary{
 			OutboundTCP:    snapshot.OutboundTCP,
@@ -385,7 +385,7 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 			WindowClients:  clientCount,
 			WindowTargets:  targetCount,
 
-			ActiveConnections: activeConnections(current.source, windowed),
+			ActiveConnections: activeConnections(current.source, current.activeTotal),
 		},
 		Series:      series,
 		SeriesSince: seriesSince,
@@ -501,17 +501,11 @@ func connectionWindow(request *http.Request) (time.Duration, error) {
 	return time.Duration(minutes) * time.Minute, nil
 }
 
-func activeConnections(source string, events []daeconn.Event) *int {
+func activeConnections(source string, total int) *int {
 	if source != connectionSourceAPI {
 		return nil
 	}
-	count := 0
-	for _, event := range events {
-		if event.State == daeconn.StateActive {
-			count++
-		}
-	}
-	return &count
+	return &total
 }
 
 func connectionEventsSince(events []daeconn.Event, cutoff time.Time) []daeconn.Event {
@@ -677,10 +671,12 @@ func buildConnectionSeries(count func(from, to time.Time) int, end time.Time, wi
 
 // connectionState 是某一刻采集状态的只读副本。
 type connectionState struct {
-	source    string
-	nativeAPI nativeAPIStatus
-	logsOK    bool
-	coverage  time.Time
+	source          string
+	nativeAPI       nativeAPIStatus
+	logsOK          bool
+	coverage        time.Time
+	activeTotal     int
+	activeTruncated bool
 }
 
 // refresh 在数据比 connectionFreshness 旧时补采一次，返回采集状态。
@@ -696,8 +692,10 @@ func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
 			Enabled:   tracker.nativeState.enabled,
 			Reachable: tracker.nativeState.reachable,
 		},
-		logsOK:   tracker.logsOK,
-		coverage: tracker.coverage,
+		logsOK:          tracker.logsOK,
+		coverage:        tracker.coverage,
+		activeTotal:     tracker.nativeState.activeTotal,
+		activeTruncated: tracker.nativeState.activeTruncated,
 	}
 }
 

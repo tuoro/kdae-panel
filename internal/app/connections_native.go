@@ -48,6 +48,9 @@ type nativeState struct {
 	countFrom time.Time
 	reachable bool
 	enabled   bool
+	// activeTotal 与 activeTruncated 直接采用 kdae 报告的进行中连接状态。
+	activeTotal     int
+	activeTruncated bool
 }
 
 type nativeSupportCache struct {
@@ -85,6 +88,7 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 		}
 		// dae 停了：没有进行中的连接，已有记录照常保留。
 		tracker.store.CloseMissing(nil)
+		tracker.nativeState.activeTotal, tracker.nativeState.activeTruncated = 0, false
 		tracker.logsOK, tracker.syncedAt = true, time.Now()
 		return true
 	}
@@ -131,10 +135,13 @@ func (tracker *connectionTracker) leaveNativeLocked() {
 	// 从头回填，但跳过已经从 API 计过的时段。
 	tracker.cursor, tracker.watermark = "", time.Now().UTC()
 	tracker.nativeState.seen = nil
+	tracker.nativeState.activeTotal, tracker.nativeState.activeTruncated = 0, false
 }
 
 func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch daeapi.Batch, status host.Status) {
 	now := time.Now().UTC()
+	tracker.nativeState.activeTotal = batch.ActiveTotal
+	tracker.nativeState.activeTruncated = batch.ActiveTruncated
 	tracker.updateNativeCoverage(ctx, batch, status)
 
 	active := make(map[string]bool, len(batch.Active))
