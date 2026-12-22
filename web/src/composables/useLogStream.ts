@@ -1,163 +1,102 @@
 import { getCurrentInstance, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { getJSON } from '../api/client'
+import { APIError, getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type { LogEntry } from '../types/api'
-import { prepareLogRow, type LogRow } from '../utils/logs'
+import { toLogRow, type LogRow } from '../utils/logs'
 
 export const LOG_FETCH_LIMIT = 500
+const POLL_INTERVAL_MS = 5000
 
-export interface LogStreamOptions {
-  fetchLogs?: (after: string | undefined, limit: number, signal: AbortSignal) => Promise<LogEntry[]>
-  intervalMs?: number
-  prepare?: (entry: LogEntry, now?: Date) => LogRow
-  isAtTop?: () => boolean
-  visibility?: { isVisible: () => boolean; subscribe: (listener: () => void) => () => void }
-}
-
-function defaultVisibility(): { isVisible: () => boolean; subscribe: (listener: () => void) => () => void } {
-  if (typeof document === 'undefined') return { isVisible: () => true, subscribe: () => () => {} }
-  return {
-    isVisible: () => document.visibilityState === 'visible',
-    subscribe: (listener) => {
-      document.addEventListener('visibilitychange', listener)
-      return () => document.removeEventListener('visibilitychange', listener)
-    },
-  }
-}
-
-export function useLogStream(options: LogStreamOptions = {}) {
-  const limit = LOG_FETCH_LIMIT
-  const intervalMs = options.intervalMs ?? 5000
-  const prepare = options.prepare ?? ((entry: LogEntry, now?: Date) => prepareLogRow(entry, now))
-  const isAtTop = options.isAtTop ?? (() => true)
-  const visibility = options.visibility ?? defaultVisibility()
-  const fetchLogs = options.fetchLogs ?? ((after: string | undefined, count: number, signal: AbortSignal) =>
-    getJSON<LogEntry[]>(`/api/v1/logs?limit=${count}${after ? `&after=${encodeURIComponent(after)}` : ''}`, { signal }))
-
-  const entries = shallowRef<LogRow[]>([])
+export function useLogStream(isAtTop: () => boolean) {
+  const rows = shallowRef<LogRow[]>([])
   const waiting = shallowRef<LogRow[]>([])
-  const loading = ref(false)
   const loaded = ref(false)
-  const errorMessage = ref('')
-  let cursor = ''
+  const error = ref('')
+  let current: AbortController | undefined
   let timer: ReturnType<typeof setInterval> | undefined
-  let unsubscribe: (() => void) | undefined
-  let controller: AbortController | undefined
-  let requestSeq = 0
-  let inFlight = false
 
-  function toNewestRows(raw: LogEntry[]): LogRow[] {
-    return [...raw].reverse().map((entry) => prepare(entry))
-  }
-
-  function newestCursor(raw: LogEntry[]): string {
-    return raw.length ? raw[raw.length - 1]!.cursor : cursor
-  }
-
-  function applyRecent(raw: LogEntry[]): void {
-    entries.value = toNewestRows(raw).slice(0, limit)
-    waiting.value = []
-    cursor = newestCursor(raw)
-  }
-
-  function appendNew(raw: LogEntry[]): void {
-    if (!raw.length) return
-    const rows = toNewestRows(raw)
-    cursor = newestCursor(raw)
-    if (isAtTop()) {
-      entries.value = [...rows, ...entries.value].slice(0, limit)
-      return
-    }
-    const room = Math.max(0, limit - entries.value.length)
-    waiting.value = [...rows, ...waiting.value].slice(0, room)
-  }
-
-  async function fetchPage(after: string | undefined, signal: AbortSignal): Promise<LogEntry[]> {
-    return fetchLogs(after, limit, signal)
-  }
-
-  async function poll(options: { abort?: boolean } = {}): Promise<void> {
-    if (inFlight) {
-      if (!options.abort) return
-      controller?.abort()
-    }
-    const seq = ++requestSeq
-    const ac = new AbortController()
-    controller = ac
-    inFlight = true
-    // 只有首屏显示 loading；后续轮询不改任何会影响列表渲染的状态。
-    if (!loaded.value) loading.value = true
-    try {
-      let raw: LogEntry[]
-      if (!cursor) {
-        raw = await fetchPage(undefined, ac.signal)
-        if (seq !== requestSeq) return
-        applyRecent(raw)
-      } else {
-        try {
-          raw = await fetchPage(cursor, ac.signal)
-        } catch (error) {
-          if (ac.signal.aborted || seq !== requestSeq) return
-          const fallback = await fetchPage(undefined, ac.signal)
-          if (seq !== requestSeq) return
-          applyRecent(fallback)
-          loaded.value = true
-          errorMessage.value = ''
-          return
-        }
-        if (seq !== requestSeq) return
-        if (raw.length >= limit) {
-          const recent = await fetchPage(undefined, ac.signal)
-          if (seq !== requestSeq) return
-          applyRecent(recent)
-        } else {
-          appendNew(raw)
-        }
-      }
-      loaded.value = true
-      errorMessage.value = ''
-    } catch (error) {
-      if (seq !== requestSeq || ac.signal.aborted) return
-      loaded.value = true
-      errorMessage.value = error instanceof Error ? error.message : '读取日志失败'
-    } finally {
-      if (seq === requestSeq) {
-        inFlight = false
-        controller = undefined
-        loading.value = false
-      }
-    }
+  async function read(signal: AbortSignal, after?: string): Promise<LogRow[]> {
+    const query = `limit=${LOG_FETCH_LIMIT}${after ? `&after=${encodeURIComponent(after)}` : ''}`
+    const entries = await getJSON<LogEntry[]>(`/api/v1/logs?${query}`, { signal, timeoutMs: SLOW_POLL_TIMEOUT_MS })
+    return [...entries].reverse().map((entry) => toLogRow(entry)).slice(0, LOG_FETCH_LIMIT)
   }
 
   function applyWaiting(): void {
     if (!waiting.value.length) return
-    entries.value = [...waiting.value, ...entries.value].slice(0, limit)
+    rows.value = [...waiting.value, ...rows.value].slice(0, LOG_FETCH_LIMIT)
     waiting.value = []
+  }
+
+  async function poll(): Promise<void> {
+    if (current) return
+    const own = new AbortController()
+    current = own
+    try {
+      const cursor = (waiting.value[0] ?? rows.value[0])?.cursor
+      let fresh: LogRow[] | null = null
+      if (cursor) {
+        try {
+          fresh = await read(own.signal, cursor)
+        } catch (caught) {
+          if (own !== current) return
+          // 只有面板答了错误才可能是游标失效；网络超时直接报错，不再多打一次接口。
+          if (!(caught instanceof APIError)) throw caught
+          fresh = null
+        }
+      }
+      if (own !== current) return
+      if (!fresh) {
+        const recent = await read(own.signal)
+        if (own !== current) return
+        rows.value = recent
+        waiting.value = []
+      } else if (fresh.length === LOG_FETCH_LIMIT) {
+        const recent = await read(own.signal)
+        if (own !== current) return
+        // 落后太多：最近 500 条先放进 waiting，别把正在往下看的人带走。
+        waiting.value = recent
+      } else if (fresh.length) {
+        waiting.value = [...fresh, ...waiting.value].slice(0, LOG_FETCH_LIMIT)
+      }
+      if (own !== current) return
+      if (isAtTop()) applyWaiting()
+      error.value = ''
+    } catch (caught) {
+      if (own !== current) return
+      error.value = caught instanceof Error ? caught.message : '读取日志失败'
+    } finally {
+      if (own === current) {
+        current = undefined
+        loaded.value = true
+      }
+    }
+  }
+
+  function onVisibility(): void {
+    if (document.visibilityState !== 'visible') return
+    const old = current
+    current = undefined
+    old?.abort()
+    void poll()
   }
 
   function start(): void {
     if (timer) return
     timer = globalThis.setInterval(() => {
-      if (!visibility.isVisible() || inFlight) return
-      void poll()
-    }, intervalMs)
-    unsubscribe = visibility.subscribe(() => {
-      if (visibility.isVisible()) void poll({ abort: true })
-    })
+      if (document.visibilityState === 'visible') void poll()
+    }, POLL_INTERVAL_MS)
+    document.addEventListener('visibilitychange', onVisibility)
     void poll()
   }
 
   function stop(): void {
     globalThis.clearInterval(timer)
     timer = undefined
-    unsubscribe?.()
-    unsubscribe = undefined
-    requestSeq++
-    controller?.abort()
-    controller = undefined
-    inFlight = false
-    loading.value = false
+    document.removeEventListener('visibilitychange', onVisibility)
+    const old = current
+    current = undefined
+    old?.abort()
   }
 
   if (getCurrentInstance()) onBeforeUnmount(stop)
-  return { entries, waiting, loading, loaded, errorMessage, start, stop, poll, applyWaiting }
+  return { rows, waiting, loaded, error, start, stop, poll, applyWaiting }
 }

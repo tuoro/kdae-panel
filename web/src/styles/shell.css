@@ -66,6 +66,7 @@
 .shell-section-tabs .ui-tabs { padding-inline: var(--s-3); }
 @media (max-width: 860px) {
   :root { --app-header-height: 52px; }
+  .workspace { min-height: calc(100dvh - var(--app-header-height)); }
   .app-popover { top: calc(var(--app-header-height) + var(--s-2)); right: var(--s-3); }
   .app-popover::backdrop { background: var(--scrim); }
   .notification-popover { left: var(--s-3); width: auto; max-height: calc(100dvh - var(--app-header-height) - var(--mobile-nav-height) - var(--s-4)); overflow: auto; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LogEntry } from '../types/api'
-import { formatLogTime, normalizeLogLevel, prepareLogRow, segmentLogMessage, stripLogLevelPrefix } from './logs'
+import { formatLogTime, normalizeLogLevel, toLogRow, segmentLogMessage, stripLogLevelPrefix } from './logs'
 
 const entry = (overrides: Partial<LogEntry> = {}): LogEntry => ({
   timestamp: '2026-10-13T07:53:07.000Z', priority: 6, level: 'info', message: 'INFO Started dae',
@@ -55,10 +55,9 @@ describe('消息去前缀和键值拆分', () => {
   })
 
   it('行在 prepare 时确定 key、时间、级别与分段', () => {
-    const row = prepareLogRow(entry({ level: 'warning', message: 'WARN pname= policy=fixed' }), new Date(2026, 9, 13, 16, 0, 0))
-    expect(row.key).toBe('c1')
+    const row = toLogRow(entry({ level: 'warning', message: 'WARN pname= policy=fixed' }), new Date(2026, 9, 13, 16, 0, 0))
+    expect(row.cursor).toBe('c1')
     expect(row.tone).toBe('warning')
-    expect(row.message).toBe('pname= policy=fixed')
     expect(row.segments.filter((part) => part.key)).toHaveLength(2)
   })
 })

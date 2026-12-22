@@ -26,37 +26,41 @@ const storedLevel = window.sessionStorage.getItem(levelStorageKey)
 const initialLevel = storedLevel === 'trace' ? 'debug' : storedLevel && levelValues.has(storedLevel as LogLevelFilter) ? storedLevel as LogLevelFilter : 'all'
 const level = ref<LogLevelFilter>(initialLevel)
 const outputLevel = ref<DaeLogLevel | null>(null)
-const outputLevelLoading = ref(true)
+const outputLevelState = ref<'loading' | 'error' | 'ready'>('loading')
 const outputLevelSaving = ref(false)
 const {
-  entries, waiting, loading, loaded, errorMessage, start, stop, poll, applyWaiting,
-} = useLogStream({ isAtTop: () => !stream.value || stream.value.scrollTop <= 2 })
+  rows, waiting, loaded, error: errorMessage, start, stop, poll, applyWaiting,
+} = useLogStream(() => !stream.value || stream.value.scrollTop <= 2)
 
 const levelItems: UiTabItem[] = [
   { value: 'all', label: '全部' }, { value: 'error', label: '错误' }, { value: 'warning', label: '警告' },
   { value: 'info', label: '信息' }, { value: 'debug', label: '调试' },
 ]
-const outputOptions = computed(() => outputLevel.value === null
-  ? [{ label: '无法识别', value: '', disabled: true }, ...DAE_LOG_LEVEL_OPTIONS]
-  : DAE_LOG_LEVEL_OPTIONS)
+const outputOptions = computed(() => {
+  if (outputLevelState.value !== 'ready') return [{ label: '—', value: '', disabled: true }]
+  if (outputLevel.value === null) return [{ label: '无法识别', value: '', disabled: true }, ...DAE_LOG_LEVEL_OPTIONS]
+  return DAE_LOG_LEVEL_OPTIONS
+})
 
 function matches(row: LogRow): boolean {
   if (level.value !== 'all' && row.tone !== level.value) return false
   const query = search.value.trim().toLowerCase()
   return !query || row.search.includes(query)
 }
-const filteredRows = computed(() => entries.value.filter(matches))
+const filteredRows = computed(() => rows.value.filter(matches))
 const filteredWaitingCount = computed(() => waiting.value.filter(matches).length)
-const errorCount = computed(() => entries.value.filter((row) => row.tone === 'error').length)
-const warningCount = computed(() => entries.value.filter((row) => row.tone === 'warning').length)
+const errorCount = computed(() => rows.value.filter((row) => row.tone === 'error').length)
+const warningCount = computed(() => rows.value.filter((row) => row.tone === 'warning').length)
 const facts = computed<UiFact[]>(() => {
-  const items: UiFact[] = []
-  if (entries.value[0]) items.push({ label: '最近一条', value: entries.value[0].time })
-  if (errorCount.value) items.push({ label: '错误', value: `${errorCount.value} 条`, dot: 'err' })
-  if (warningCount.value) items.push({ label: '警告', value: `${warningCount.value} 条`, dot: 'warn' })
-  return items
+  const counts: string[] = []
+  if (errorCount.value) counts.push(`${errorCount.value} 条错误`)
+  if (warningCount.value) counts.push(`${warningCount.value} 条警告`)
+  return [
+    { label: '最近一条', value: rows.value[0]?.time ?? '—', lead: '最近一条' },
+    { label: '级别', value: counts.length ? counts.join(' · ') : '无' },
+  ]
 })
-const showPid = computed(() => new Set(entries.value.map((row) => row.pid).filter(Boolean)).size > 1)
+const showPid = computed(() => new Set(rows.value.map((row) => row.pid).filter(Boolean)).size > 1)
 
 function setLevel(value: string): void { level.value = value as LogLevelFilter }
 watch(level, (value) => sessionStorage.setItem(levelStorageKey, value))
@@ -78,16 +82,18 @@ function showWaiting(): void {
 }
 
 async function loadOutputLevel(): Promise<void> {
-  outputLevelLoading.value = true
+  outputLevelState.value = 'loading'
   try {
     outputLevel.value = await loadDaeLogLevel()
+    outputLevelState.value = 'ready'
   } catch (error) {
+    outputLevel.value = null
+    outputLevelState.value = 'error'
     message.error(error instanceof Error ? error.message : '读取 dae 输出级别失败')
-  } finally {
-    outputLevelLoading.value = false
   }
 }
 async function requestOutputLevel(value: string): Promise<void> {
+  if (outputLevelState.value !== 'ready') return
   const next = value as DaeLogLevel
   if (!next || next === outputLevel.value) return
   const ok = await confirm.ask({
@@ -121,15 +127,15 @@ onBeforeUnmount(stop)
   <div class="observe-page logs-page">
     <UiPageHeader title="日志">
       <template #meta>
-        <span v-if="loading && !loaded" class="sk ui-ph__sk" role="status" aria-label="读取日志" />
-        <UiFacts v-else-if="facts.length" :facts="facts" />
+        <span v-if="!loaded" class="sk ui-ph__sk" role="status" aria-label="读取日志" />
+        <UiFacts v-else :facts="facts" />
       </template>
       <template #actions>
         <div class="logs-output">
           <span class="logs-output__label">输出级别</span>
           <UiSelect
-            :model-value="outputLevel ?? ''" :options="outputOptions" label="输出级别"
-            :disabled="outputLevelLoading || outputLevelSaving" @update:model-value="requestOutputLevel"
+            :model-value="outputLevelState === 'ready' ? outputLevel ?? '' : ''" :options="outputOptions" label="输出级别"
+            :disabled="outputLevelState !== 'ready' || outputLevelSaving" @update:model-value="requestOutputLevel"
           />
         </div>
       </template>
@@ -141,27 +147,25 @@ onBeforeUnmount(stop)
           <Search :size="16" aria-hidden="true" />
           <input v-model="search" type="search" placeholder="搜索消息或来源" aria-label="搜索日志" />
         </label>
-        <div class="log-toolbar__end">
-          <UiTabs :model-value="level" :items="levelItems" label="日志级别" variant="segment" class="log-levels" @update:model-value="setLevel" />
-        </div>
+        <UiTabs :model-value="level" :items="levelItems" label="日志级别" variant="segment" class="log-levels" @update:model-value="setLevel" />
       </div>
       <p v-if="errorMessage" class="ui-notice ui-notice--err log-notice" role="alert">
         <TriangleAlert :size="16" aria-hidden="true" /><span>{{ errorMessage }}</span>
       </p>
-      <UiSkeleton v-if="loading && !loaded" :lines="8" label="正在读取日志" />
+      <UiSkeleton v-if="!loaded" :lines="8" label="正在读取日志" />
       <UiEmpty
-        v-else-if="!entries.length" :icon="ScrollText" :title="errorMessage ? '暂时读不到日志' : '还没有日志'"
+        v-else-if="!rows.length" :icon="ScrollText" :title="errorMessage ? '暂时读不到日志' : '还没有日志'"
         :desc="errorMessage ? '已有的内容会保留，稍后自动重试。' : '服务产生日志后会显示在这里。'"
       />
       <UiEmpty v-else-if="!filteredRows.length" :icon="ScrollText" title="没有符合条件的日志" desc="试试换个搜索词或级别。" />
       <div v-else ref="stream" class="log-stream" tabindex="0" @scroll.passive="onScroll">
         <UiNewItemsBanner v-if="filteredWaitingCount" class="log-banner" :label="`${filteredWaitingCount} 条新日志`" @show="showWaiting" />
-        <div v-if="showPid" class="log-head log-head--runtime">
-          <span>时间</span><span>来源</span><span>消息</span>
+        <div class="log-head" :class="{ 'has-source': showPid }">
+          <span>时间</span><span v-if="showPid">来源</span><span>消息</span>
         </div>
         <div class="log-rows" role="list" aria-label="日志列表">
           <div
-            v-for="row in filteredRows" :key="row.key" v-memo="[row, showPid]" class="log-row"
+            v-for="row in filteredRows" :key="row.cursor" v-memo="[row, showPid]" class="log-row"
             :class="[`log-tone--${row.tone}`, { 'has-source': showPid }]" role="listitem"
           >
             <i class="ui-dot log-row__dot" :class="dotClass(row.tone)" aria-hidden="true" />

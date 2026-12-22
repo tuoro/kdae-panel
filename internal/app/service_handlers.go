@@ -195,9 +195,7 @@ func registerServiceRoutes(router *http.ServeMux, daeService DaeService, hostSer
 			}
 			limit = parsed
 		}
-		if limit > host.MaxLogLines {
-			limit = host.MaxLogLines
-		}
+		limit = min(limit, host.MaxLogLines)
 		entries, err := hostService.ReadLogs(request.Context(), host.LogQuery{
 			After: request.URL.Query().Get("after"),
 			Limit: limit,

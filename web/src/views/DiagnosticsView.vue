@@ -32,7 +32,7 @@ const facts = computed<UiFact[]>(() => report.value ? [
     label: '状态', value: overallCopy[report.value.overall],
     dot: report.value.overall === 'error' ? 'err' : report.value.overall === 'warning' ? 'warn' : report.value.overall === 'unknown' ? 'off' : 'ok',
   },
-  { label: '检查于', value: checkedAt.value },
+  { label: '检查时间', value: checkedAt.value, lead: '检查于' },
 ] : [])
 
 async function load(): Promise<void> {

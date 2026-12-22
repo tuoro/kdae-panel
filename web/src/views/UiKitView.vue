@@ -11,7 +11,6 @@ import UiFacts from '../components/ui/UiFacts.vue'
 import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
-import UiExpand from '../components/ui/UiExpand.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
@@ -131,12 +130,11 @@ async function openConfirm() {
       </UiCard>
     </section>
     <section class="ui-kit__section">
-      <h2>空状态 / 骨架 / 折叠</h2>
+      <h2>空状态 / 骨架</h2>
       <div class="ui-kit__grid">
         <UiEmpty :icon="ScrollText" title="没有符合条件的日志" desc="试试换个搜索词或级别。" />
         <div class="ui-kit__stack">
           <UiSkeleton :lines="3" label="骨架示例" />
-          <UiExpand summary="2 项正常"><p class="ui-kit__hint">展开后可看到正常项。</p></UiExpand>
         </div>
       </div>
     </section>

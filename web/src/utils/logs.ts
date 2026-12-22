@@ -9,11 +9,9 @@ export interface LogSegment {
 }
 
 export interface LogRow {
-  key: string
   cursor: string
   tone: LogTone
   time: string
-  message: string
   segments: LogSegment[]
   unit: string
   pid: string
@@ -63,14 +61,12 @@ export function formatLogTime(value: string, now = new Date()): string {
 }
 
 // 行在收到时一次算好，模板只渲染结果；cursor 是 journald 游标，也是稳定的列表 key。
-export function prepareLogRow(entry: LogEntry, now = new Date()): LogRow {
+export function toLogRow(entry: LogEntry, now = new Date()): LogRow {
   const message = stripLogLevelPrefix(entry.message)
   return {
-    key: entry.cursor,
     cursor: entry.cursor,
     tone: normalizeLogLevel(entry.level),
     time: formatLogTime(entry.timestamp, now),
-    message,
     segments: segmentLogMessage(message),
     unit: entry.unit ?? '',
     pid: entry.pid ?? '',

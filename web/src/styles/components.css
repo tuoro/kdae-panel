@@ -98,11 +98,6 @@
 .ui-expand { interpolate-size: allow-keywords; }
 .ui-expand::details-content { block-size: 0; overflow-x: visible; overflow-y: clip; transition: block-size var(--m-quick) var(--ease-spring), content-visibility var(--m-quick) allow-discrete; }
 .ui-expand[open]::details-content { block-size: auto; transition-duration: var(--m-slow); }
-.ui-expand > summary { min-height: var(--h-md); display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-5); color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-medium); cursor: pointer; list-style: none; }
-.ui-expand > summary::-webkit-details-marker { display: none; }
-.ui-expand > summary .ui-expand__label { flex: 1 1 auto; }
-.ui-expand__chevron { flex: 0 0 auto; margin-left: auto; transition: transform var(--m-quick) var(--ease-spring); }
-.ui-expand[open] > summary .ui-expand__chevron { transform: rotate(90deg); }
 .ui-banner { position: sticky; top: 0; left: 0; z-index: 1; width: 100%; min-height: var(--h-md); display: flex; align-items: center; justify-content: center; gap: var(--s-1); padding: 0 var(--s-3); border: 0; border-bottom: 1px solid var(--l-hair); background: var(--l-surface); color: var(--l-ink); font-family: var(--f-body); font-size: var(--t-1); font-weight: var(--w-bold); cursor: pointer; animation: ui-drop var(--m-base) var(--ease-spring); }
 .ui-banner:disabled { cursor: progress; }
 .ui-empty { display: grid; justify-items: center; gap: var(--s-2); padding: var(--s-7) var(--s-4); text-align: center; }
@@ -152,18 +147,30 @@
 .ui-facts { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); margin-top: var(--s-1); }
 .ui-fact { display: grid; gap: var(--s-1); min-width: 0; }
 .ui-lbl { color: var(--l-ink-3); font-size: var(--t-1); font-weight: var(--w-bold); letter-spacing: .06em; text-transform: uppercase; }
-.ui-fact b { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-normal); }
-.ui-facts .ui-dot--ok { background: var(--ok-mark-l); }
+.ui-fact__lead { display: none; }
+.ui-fact b { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-bold); }
+.ui-dot--ok { background: var(--ok-mark-l); }
 @media (max-width: 640px) {
-  .ui-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); }
+  .ui-facts { --dots-gap: calc(var(--s-2) + .3em); display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--dots-gap); row-gap: var(--s-1); clip-path: inset(calc(var(--h-touch) / -2) -1em calc(var(--h-touch) / -2) calc(var(--s-1) * -1)); }
   .ui-fact { display: inline-flex; align-items: baseline; gap: var(--s-1); }
-  .ui-fact .ui-lbl { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-normal); letter-spacing: 0; text-transform: none; }
-  .ui-fact + .ui-fact::before { color: var(--l-ink-3); content: '·'; }
+  .ui-fact .ui-lbl { display: none; }
+  .ui-fact__lead { display: inline; color: var(--l-ink-2); font-size: var(--t-2); }
+  .ui-fact b { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-normal); }
+  .ui-fact::before { content: '·'; display: inline-block; width: var(--dots-gap); margin-inline-start: calc(var(--dots-gap) * -1); color: var(--l-ink-3); text-align: center; }
+  .ui-fact:first-child::before { content: none; }
+  .ui-ph { grid-template-columns: minmax(0, 1fr) auto; }
+  .ui-ph > div:first-child { display: contents; }
+  .ui-ph__title { grid-column: 1; grid-row: 1; }
+  .ui-ph__meta { grid-column: 1 / -1; grid-row: 2; }
+  .ui-ph__actions { grid-column: 2; grid-row: 1; justify-content: flex-end; }
+  .ui-ph--stack { grid-template-columns: minmax(0, 1fr); }
+  .ui-ph--stack .ui-ph__meta { grid-column: 1; grid-row: 2; }
+  .ui-ph--stack .ui-ph__actions { grid-column: 1; grid-row: 3; justify-content: stretch; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-tabs__ind, .ui-seg__ind { transition: none; }
   .ui-btn:active:not(:disabled) { transform: none; }
   .ui-spin { animation-duration: calc(var(--m-spin) * 3); }
   .ui-banner, .sk::after { animation: none; }
-  .ui-expand::details-content, .ui-expand__chevron, .diag-chevron, .confirm__dialog { transition: none; }
+  .ui-expand::details-content, .diag-chevron, .confirm__dialog { transition: none; }
 }
