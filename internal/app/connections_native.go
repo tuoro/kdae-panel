@@ -23,6 +23,7 @@ type connectionNativeClient interface {
 	Ping(context.Context, daeconfig.APISettings) error
 	Collect(context.Context, daeconfig.APISettings, func(id string) bool) (daeapi.Batch, error)
 	Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error)
+	CloseConnection(context.Context, daeconfig.APISettings, string) error
 }
 
 type connectionOutlineReader interface {
@@ -38,8 +39,9 @@ type nativeAPIStatus struct {
 }
 
 type nativeSeen struct {
-	closed bool
-	at     time.Time
+	closed           bool
+	at               time.Time
+	upload, download *uint64
 }
 
 // nativeState 是从 API 采集时的状态，由 tracker.syncMu 保护。
@@ -52,6 +54,8 @@ type nativeState struct {
 	// activeTotal 与 activeTruncated 直接采用 kdae 报告的进行中连接状态。
 	activeTotal     int
 	activeTruncated bool
+	// rate 是 dae 最近一秒的总速度，读不到时为 nil。
+	rate *daeapi.Bytes
 }
 
 type nativeSupportCache struct {
@@ -78,7 +82,7 @@ func (tracker *connectionTracker) nativeSettings(ctx context.Context) (daeconfig
 func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status host.Status) bool {
 	settings, content := tracker.nativeSettings(ctx)
 	tracker.nativeState.enabled = settings.Enabled
-	tracker.nativeState.reachable = false
+	tracker.nativeState.reachable, tracker.nativeState.rate = false, nil
 	if !settings.Enabled {
 		tracker.leaveNativeLocked()
 		return false
@@ -115,6 +119,7 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 	tracker.syncedAt = time.Now()
 	if runtime, runtimeErr := tracker.native.Runtime(ctx, settings); runtimeErr == nil && runtime.Traffic != nil {
 		tracker.traffic.observe(time.Now(), *runtime.Traffic)
+		tracker.nativeState.rate = &runtime.Traffic.Rate
 	}
 	return true
 }
@@ -155,9 +160,13 @@ func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch 
 	fresh := make([]daeconn.Event, 0, len(batch.Active)+len(batch.Closed))
 	for _, group := range [][]daeconn.Event{batch.Active, batch.Closed} {
 		for _, event := range group {
-			_, seen := tracker.nativeState.seen[event.ID]
-			closed := event.State == daeconn.StateClosed
-			tracker.nativeState.seen[event.ID] = nativeSeen{closed: closed, at: now}
+			previous, seen := tracker.nativeState.seen[event.ID]
+			elapsed := now.Sub(previous.at)
+			event.UploadRate = byteRate(previous.upload, event.UploadBytes, elapsed)
+			event.DownloadRate = byteRate(previous.download, event.DownloadBytes, elapsed)
+			tracker.nativeState.seen[event.ID] = nativeSeen{
+				closed: event.State == daeconn.StateClosed, at: now, upload: event.UploadBytes, download: event.DownloadBytes,
+			}
 			if !seen && !event.Timestamp.After(tracker.nativeState.countFrom) {
 				// 切换来源之前建立的连接：日志已经记过一行，再写就成了两行。
 				continue
@@ -177,6 +186,15 @@ func (tracker *connectionTracker) ingestNativeLocked(ctx context.Context, batch 
 			delete(tracker.nativeState.seen, id)
 		}
 	}
+}
+
+// byteRate 用前后两次的累计字节算出每秒字节。第一次见到、没有计数或计数倒退时不知道。
+func byteRate(previous, current *uint64, elapsed time.Duration) *uint64 {
+	if previous == nil || current == nil || *current < *previous || elapsed <= 0 {
+		return nil
+	}
+	rate := uint64(float64(*current-*previous) / elapsed.Seconds())
+	return &rate
 }
 
 // updateNativeCoverage 维护曲线可信区间的起点，口径与日志一致：宁可少声称知道。

@@ -1,13 +1,14 @@
 package daeconn
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 )
 
-// Store 在面板进程内累积连接建立事件，把可视窗口从系统日志缓冲区延长到
-// 面板运行期。容量和 TTL 都有硬上限，面板重启后重新开始积累。
+// Store 在面板进程内累积连接记录。容量和 TTL 都有硬上限，面板重启后重新开始积累。
 type Store struct {
 	mu       sync.Mutex
 	events   map[string]*Event
@@ -19,38 +20,36 @@ type Store struct {
 	evictedThrough time.Time
 }
 
-const (
-	defaultCapacity = 2000
-	defaultTTL      = 24 * time.Hour
-)
+// Window 是面板保留连接记录的时长，明细、计数和页面都以它为准。
+const Window = 15 * time.Minute
+
+const defaultCapacity = 2000
 
 func NewStore() *Store {
 	return &Store{
 		events:   make(map[string]*Event),
 		capacity: defaultCapacity,
-		ttl:      defaultTTL,
+		ttl:      Window,
 		now:      time.Now,
 	}
 }
 
 // Merge 合并新解析的事件并返回按建立时间倒序的完整窗口。journald 的同一行
-// 会被多次轮询到，dedupKey 保证它只进入一次。
+// 会被多次轮询到，ID 保证它只进入一次。
 func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	now := store.now().UTC()
 
 	for _, event := range events {
-		key := event.dedupKey()
-		if _, exists := store.events[key]; exists {
+		if _, exists := store.events[event.ID]; exists {
 			continue
 		}
 		stored := event
 		if stored.Timestamp.IsZero() {
 			stored.Timestamp = now
-			stored.ApproxTime = true
 		}
-		store.events[key] = &stored
+		store.events[event.ID] = &stored
 	}
 
 	truncated = store.pruneLocked(now)
@@ -59,11 +58,8 @@ func (store *Store) Merge(events []Event) (result []Event, truncated bool) {
 	for _, event := range store.events {
 		result = append(result, *event)
 	}
-	sort.Slice(result, func(left, right int) bool {
-		if !result[left].Timestamp.Equal(result[right].Timestamp) {
-			return result[left].Timestamp.After(result[right].Timestamp)
-		}
-		return result[left].Src < result[right].Src
+	slices.SortFunc(result, func(a, b Event) int {
+		return cmp.Or(b.Timestamp.Compare(a.Timestamp), cmp.Compare(a.ID, b.ID))
 	})
 	return result, truncated
 }
@@ -75,7 +71,7 @@ func (store *Store) Update(events []Event) {
 	defer store.mu.Unlock()
 	for _, event := range events {
 		stored := event
-		store.events[event.dedupKey()] = &stored
+		store.events[event.ID] = &stored
 	}
 	store.pruneLocked(store.now().UTC())
 }
@@ -84,7 +80,7 @@ func (store *Store) Update(events []Event) {
 func (store *Store) pruneLocked(now time.Time) bool {
 	for key, event := range store.events {
 		// 还在进行的连接不论建立多久都要留着，它是当前状态而不是历史。
-		if now.Sub(event.Timestamp) > store.ttl && event.State != StateActive {
+		if event.State != StateActive && now.Sub(event.LastAt()) > store.ttl {
 			delete(store.events, key)
 		}
 	}
@@ -100,9 +96,12 @@ func (store *Store) pruneLocked(now time.Time) bool {
 func (store *Store) CloseMissing(active map[string]bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	now := store.now().UTC()
 	for _, event := range store.events {
 		if event.State == StateActive && !active[event.ID] {
-			event.State = StateClosed
+			event.State, event.EndedAt = StateClosed, &now
+			event.UploadBytes, event.DownloadBytes = nil, nil
+			event.UploadRate, event.DownloadRate = nil, nil
 		}
 	}
 }

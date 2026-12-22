@@ -15,7 +15,7 @@ export interface ConnectionNotice {
 export function emptyConnectionNotice(data: ConnectionsResponse | null): ConnectionNotice | null {
   if (!data || !data.serviceRunning || !data.logsOk) return null
   if (data.source === 'log' && logLevelBelow(data.logLevel, data.requiredLogLevel)) return null
-  if (data.summary.windowEvents > 0 || (data.summary.activeConnections ?? 0) > 0 || data.entries.length > 0) return null
+  if (data.summary.windowEvents > 0 || (data.summary.activeConnections ?? 0) > 0 || (data.entries?.length ?? 0) > 0) return null
   if (data.interfaceBound === false) {
     return {
       type: 'warning',

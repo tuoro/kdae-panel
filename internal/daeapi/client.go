@@ -17,7 +17,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -196,6 +195,15 @@ func StatusOf(err error) (status int, code string) {
 	return 0, ""
 }
 
+// CloseConnection 断开一条连接。已经不在了也算成功。
+func (c *Client) CloseConnection(ctx context.Context, settings daeconfig.APISettings, id string) error {
+	err := c.do(ctx, settings, http.MethodDelete, "/api/v1/connections/"+url.PathEscape(id), nil, nil, nil)
+	if status, _ := StatusOf(err); status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
 // Ping 确认 API 已经在监听，并且接受配置里的密钥。
 func (c *Client) Ping(ctx context.Context, settings daeconfig.APISettings) error {
 	var version struct {
@@ -237,7 +245,6 @@ type flowRecord struct {
 		Src    *string `json:"src"`
 		Dst    *string `json:"dst"`
 		Domain *string `json:"domain"`
-		SrcMAC *string `json:"src_mac"`
 	} `json:"input"`
 }
 
@@ -457,29 +464,21 @@ func (c *Client) closedEvent(record flowRecord) (daeconn.Event, bool) {
 	event.State = daeconn.StateClosed
 	event.EndedAt = parseTime(record.EndedAt)
 	event.Outbound, event.Dialer, event.Pname = value(record.Outbound), c.nodes[nodeID(record.Chain)], value(record.Pname)
-	event.Mac = value(record.Input.SrcMAC)
 	return event, true
 }
 
-// event 填充两种记录共有的部分，字段口径与日志解析的结果一致：目标优先用域名。
+// event 填充两种记录共有的部分。
 func (c *Client) event(network, id, src, dst, domain string, startedAt *string) (daeconn.Event, bool) {
 	started := parseTime(startedAt)
-	address, err := netip.ParseAddrPort(dst)
-	if id == "" || src == "" || started == nil || err != nil || (network != "tcp" && network != "udp") {
+	source, err := netip.ParseAddrPort(src)
+	if id == "" || err != nil || started == nil || (network != "tcp" && network != "udp") {
 		return daeconn.Event{}, false
 	}
-	family := "4"
-	if address.Addr().Is6() && !address.Addr().Is4In6() {
-		family = "6"
-	}
-	target := dst
-	if domain = strings.TrimSuffix(domain, "."); domain != "" {
-		target = net.JoinHostPort(domain, strconv.Itoa(int(address.Port())))
-	}
-	return daeconn.Event{
-		ID: id, Timestamp: *started, Network: network + family,
-		Src: src, Target: target, DstAddr: dst, Sniffed: domain,
-	}, true
+	// QUIC 以外的 UDP 按来源建会话，没有单一目标，dae 给的是空或 "invalid AddrPort"。
+	destination, _ := netip.ParseAddrPort(dst)
+	event := daeconn.Event{ID: id, Timestamp: *started, Network: network}
+	event.SetEndpoints(source, destination, domain)
+	return event, true
 }
 
 func value(pointer *string) string {

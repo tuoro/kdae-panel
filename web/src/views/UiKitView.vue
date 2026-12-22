@@ -13,6 +13,8 @@ import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
 import UiNumber from '../components/ui/UiNumber.vue'
+import UiChip from '../components/ui/UiChip.vue'
+import UiSheet from '../components/ui/UiSheet.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
@@ -52,6 +54,9 @@ const menuItems: UiMenuItem[] = [
   { value: 'stop', label: '停止', danger: true },
 ]
 const menuPicked = ref('')
+const chips = ref(['192.0.2.10', 'github.com'])
+const sheetOpen = ref(false)
+function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
 const numberValue = ref('12,847')
 function changeNumber(): void {
   numberValue.value = numberValue.value === '12,847' ? '12,848' : '12,847'
@@ -199,6 +204,22 @@ async function openConfirm() {
         <p class="ui-kit__hint">当前分段：{{ segments.find((item) => item.value === segment)?.label }}</p>
       </div>
     </section>
+    <section class="ui-kit__section">
+      <h2>筛选标签与底部面板</h2>
+      <div class="ui-kit__stack">
+        <div class="ui-kit__row">
+          <UiChip v-for="chip in chips" :key="chip" :label="`客户端 ${chip}`" @remove="removeChip(chip)" />
+          <span v-if="!chips.length" class="ui-kit__hint">标签已全部去掉</span>
+        </div>
+        <div class="ui-kit__row">
+          <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="sheetOpen = true">打开底部面板</button>
+          <span class="ui-kit__hint">从底部升起；Esc、点背景或关闭按钮都能退出。</span>
+        </div>
+      </div>
+      <UiSheet :open="sheetOpen" label="示例底部面板" @close="sheetOpen = false">
+        <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
+      </UiSheet>
+    </section>
   </main>
 </template>
 <style scoped>
@@ -214,6 +235,7 @@ async function openConfirm() {
 .ui-kit__field > label { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-medium); }
 .ui-kit__stack { display: grid; gap: var(--s-4); }
 .ui-kit__hint { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); }
+.ui-kit__sheet { padding: var(--s-4); }
 @media (max-width: 640px) {
   .ui-kit { padding: var(--s-4); }
   .ui-kit__section { padding: var(--s-4); }

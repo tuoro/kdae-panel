@@ -30,11 +30,8 @@ export function formatBytes(value?: number, precision?: number): string {
   return `${current.toFixed(precision ?? (current >= 100 ? 0 : 1))} ${unit}`
 }
 
-export function formatElapsedSince(value?: string, now = Date.now()): string {
-  if (!value || !Number.isFinite(now)) return '—'
-  const startedAt = Date.parse(value)
-  if (!Number.isFinite(startedAt) || startedAt > now) return '—'
-  const seconds = Math.floor((now - startedAt) / 1000)
+/** 把已经算好的非负秒数写成「天/小时/分/秒」；分和秒不补零。 */
+export function formatElapsedSeconds(seconds: number): string {
   const days = Math.floor(seconds / 86400)
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
@@ -43,6 +40,13 @@ export function formatElapsedSince(value?: string, now = Date.now()): string {
   if (hours > 0) return `${hours} 小时 ${minutes} 分`
   if (minutes > 0) return `${minutes} 分 ${remaining} 秒`
   return `${remaining} 秒`
+}
+
+export function formatElapsedSince(value?: string, now = Date.now()): string {
+  if (!value || !Number.isFinite(now)) return '—'
+  const startedAt = Date.parse(value)
+  if (!Number.isFinite(startedAt) || startedAt > now) return '—'
+  return formatElapsedSeconds(Math.floor((now - startedAt) / 1000))
 }
 
 export function formatDateTime(value?: string): string {

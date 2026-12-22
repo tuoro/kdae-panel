@@ -1,10 +1,8 @@
 import { onBeforeUnmount, onMounted, readonly, ref, type Ref } from 'vue'
 
-const mobileMedia = '(max-width: 860px)'
-
-/** 与 style.css 使用同一个断点，只挂载当前设备真正需要的视图。 */
-export function useMobileViewport(): Readonly<Ref<boolean>> {
-  const query = window.matchMedia(mobileMedia)
+/** 与 style.css 使用同一个断点默认值；可以传自己的断点宽度。 */
+export function useMobileViewport(maxWidth = 860): Readonly<Ref<boolean>> {
+  const query = window.matchMedia(`(max-width: ${maxWidth}px)`)
   const mobile = ref(query.matches)
   const update = (event: MediaQueryListEvent) => { mobile.value = event.matches }
 

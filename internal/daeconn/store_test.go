@@ -13,7 +13,7 @@ func TestStoreMergesDeduplicatesAndSortsEvents(t *testing.T) {
 	older := testEvent(now.Add(-time.Minute), "192.0.2.1:1")
 	newer := testEvent(now, "192.0.2.1:2")
 	result, truncated := store.Merge([]Event{older, newer, older})
-	if truncated || len(result) != 2 || result[0].Src != newer.Src || result[1].Src != older.Src {
+	if truncated || len(result) != 2 || result[0].Client != newer.Client || result[1].Client != older.Client {
 		t.Fatalf("合并结果异常: %+v, truncated=%v", result, truncated)
 	}
 }
@@ -25,7 +25,7 @@ func TestStoreUsesObservationTimeAndExpiresOldEvents(t *testing.T) {
 	store.now = func() time.Time { return now }
 	withoutTime := testEvent(time.Time{}, "192.0.2.1:1")
 	result, _ := store.Merge([]Event{withoutTime})
-	if len(result) != 1 || !result[0].ApproxTime || !result[0].Timestamp.Equal(now) {
+	if len(result) != 1 || !result[0].Timestamp.Equal(now) {
 		t.Fatalf("缺失时间未使用观测时刻: %+v", result)
 	}
 	now = now.Add(time.Hour + time.Second)
@@ -46,7 +46,7 @@ func TestStoreCapacityIsHardLimit(t *testing.T) {
 		testEvent(now.Add(-time.Minute), "192.0.2.1:3"),
 	}
 	result, truncated := store.Merge(events)
-	if len(result) != 2 || !truncated || result[1].Src != "192.0.2.1:2" {
+	if len(result) != 2 || !truncated || result[1].Client != "192.0.2.1:2" {
 		t.Fatalf("容量上限异常: %+v, truncated=%v", result, truncated)
 	}
 }
@@ -65,12 +65,12 @@ func TestStoreUpdateExpiresOldEventsButKeepsActive(t *testing.T) {
 	fresh := testEvent(now, "192.0.2.1:3")
 	store.Update([]Event{fresh})
 	result, _ := store.Merge(nil)
-	if len(result) != 2 || result[0].Src != fresh.Src {
+	if len(result) != 2 || result[0].Client != fresh.Client {
 		t.Fatalf("Update 后过期清理异常: %+v", result)
 	}
 	keptActive := false
 	for _, event := range result {
-		if event.Src == closed.Src {
+		if event.Client == closed.Client {
 			t.Fatalf("过期记录未清理: %+v", result)
 		}
 		if event.ID == "active" && event.State == StateActive {
@@ -97,7 +97,7 @@ func TestStoreUpdateEvictsOldestClosedAtCapacity(t *testing.T) {
 		t.Fatalf("Update 后容量上限异常: %+v", result)
 	}
 	for _, event := range result {
-		if event.Src == middle.Src {
+		if event.Client == middle.Client {
 			t.Fatalf("应先淘汰最旧的已结束连接: %+v", result)
 		}
 	}
@@ -124,12 +124,35 @@ func TestStoreConcurrentMerge(t *testing.T) {
 	}
 }
 
+func TestStoreCloseMissingRecordsEndTimeAndKeepsRecentClosed(t *testing.T) {
+	now := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
+	store := NewStore()
+	store.now = func() time.Time { return now }
+	active := testEvent(now.Add(-2*time.Hour), "192.0.2.1:1")
+	active.ID, active.State = "c_a", StateActive
+	store.Update([]Event{active})
+	store.CloseMissing(nil)
+	result, _ := store.Merge(nil)
+	if len(result) != 1 || result[0].State != StateClosed || result[0].EndedAt == nil || !result[0].EndedAt.Equal(now) {
+		t.Fatalf("CloseMissing 应写 EndedAt: %+v", result)
+	}
+	now = now.Add(14 * time.Minute)
+	if result, _ := store.Merge(nil); len(result) != 1 {
+		t.Fatalf("结束未满 15 分钟不应过期: %+v", result)
+	}
+	now = now.Add(2 * time.Minute)
+	if result, _ := store.Merge(nil); len(result) != 0 {
+		t.Fatalf("结束后超过 15 分钟应过期: %+v", result)
+	}
+}
+
 func testEvent(timestamp time.Time, source string) Event {
 	return Event{
+		ID:        source + timestamp.String(),
 		Timestamp: timestamp,
-		Network:   "tcp4",
-		Src:       source,
-		Target:    "example.com:443",
+		Network:   "tcp",
+		Client:    source,
+		Host:      "example.com",
 		Outbound:  "proxy",
 		Dialer:    "tokyo",
 	}

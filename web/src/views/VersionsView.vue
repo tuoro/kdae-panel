@@ -594,7 +594,7 @@ onBeforeUnmount(() => {
 
       <NCard class="panel-card" content-style="padding: 0;">
         <template #header>
-          <!-- 与连接活动的维度切换同一套写法，见 style.css 的 .tab-switch -->
+          <!-- 与连接页的维度切换同一套写法，见 style.css 的 .tab-switch -->
           <div class="tab-switch" role="tablist" aria-label="版本来源">
             <button
               v-for="item in SOURCES"

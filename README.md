@@ -9,7 +9,7 @@
 <table>
   <tr>
     <td colspan="2" width="33%" align="center"><strong>运行概览</strong><br><img width="100%" src="docs/screenshots/dashboard.png" alt="运行概览"></td>
-    <td colspan="2" width="33%" align="center"><strong>连接活动</strong><br><img width="100%" src="docs/screenshots/connections.png" alt="连接活动"></td>
+    <td colspan="2" width="33%" align="center"><strong>连接</strong><br><img width="100%" src="docs/screenshots/connections.png" alt="连接"></td>
     <td colspan="2" width="33%" align="center"><strong>代理配置</strong><br><img width="100%" src="docs/screenshots/orchestration.png" alt="代理配置"></td>
   </tr>
   <tr>
@@ -40,7 +40,7 @@
 - **dae 版本管理**：在 kdae CI 构建与官方发布之间安装、切换、回滚、卸载，失败自动恢复。
 - **Geo 数据**：一键或定时更新，内置 Loyalsoldier 与 v2fly，支持自定义来源。
 - **订阅**：离线缓存、立即刷新、定时刷新，支持自定义 User-Agent。
-- **连接活动**：进行中与已结束的连接、按目标/客户端/节点聚合，以及 dae 的 socket 采样；优先读取 dae 的 API，旧版本读取日志。
+- **连接**：进行中与最近结束的连接，带速度和流量，可以筛选、排序和断开；优先读取 dae 的 API，旧版本读取日志。
 - **节点延迟**：公网用 ICMP、内网用 TCP，结果不经过当前代理。
 - **故障诊断**：汇总服务、配置、Geo、网络、内核与近期异常日志，可导出 sysdump。
 - **面板自升级**：校验后替换自身并重启。

@@ -11,6 +11,7 @@ import './styles/nodes.css'
 import './styles/shell.css'
 import './styles/auth.css'
 import './styles/overview.css'
+import './styles/connections.css'
 import { stopIosFocusZoom } from './ios-zoom'
 
 stopIosFocusZoom(document.querySelector<HTMLMetaElement>('meta[name="viewport"]'), navigator)

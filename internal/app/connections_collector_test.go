@@ -9,12 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/dae"
-	"github.com/tuoro/kdae-panel/internal/daeconn"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
 
@@ -76,14 +76,16 @@ func newCollectorTracker(t *testing.T, journal *fakeJournal, daeService DaeServi
 	if daeService == nil {
 		daeService = stubDaeService{}
 	}
-	return registerConnectionRoutes(http.NewServeMux(), daeService, journal, nil,
-		&stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}, nil, nil)
+	return registerConnectionRoutes(http.NewServeMux(), daeService, journal, nil, nil, nil)
 }
 
 func requestConnections(t *testing.T, tracker *connectionTracker, query string) connectionsResponse {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	tracker.handle(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections"+query, nil))
+	if query != "" && !strings.HasPrefix(query, "?") {
+		query = "?" + query
+	}
+	tracker.handleList(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections"+query, nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
 	}
@@ -139,7 +141,7 @@ func TestConnectionCurveIncludesHistoryOnFirstView(t *testing.T) {
 	}
 	tracker := newCollectorTracker(t, journal, nil)
 
-	response := requestConnections(t, tracker, "?window=15&buckets=15")
+	response := requestConnections(t, tracker, "?limit=200&buckets=15")
 	if response.Summary.WindowEvents != 4 || seriesTotal(response.Series) != 4 {
 		t.Fatalf("首次打开应看到 4 条历史连接: windowEvents=%d series=%d", response.Summary.WindowEvents, seriesTotal(response.Series))
 	}
@@ -191,8 +193,8 @@ func TestConnectionCollectorCatchesUpBacklogInBatches(t *testing.T) {
 	tracker.syncMu.Lock()
 	tracker.syncLocked(context.Background())
 	tracker.syncMu.Unlock()
-	if got := tracker.accepted.Count(now.Add(-2*time.Hour), now.Add(time.Minute)); got != 11 {
-		t.Fatalf("计数 = %d，期望 11（积压 10 条、每批 3 条应分批读完）", got)
+	if got := tracker.accepted.Count(now.Add(-2*time.Hour), now.Add(time.Minute)); got != 10 {
+		t.Fatalf("计数 = %d，期望 10（15 分钟窗口只保留积压中的 10 条，首批每批 3 条应读完）", got)
 	}
 }
 
@@ -206,7 +208,7 @@ func TestConnectionCurveIsNotCappedByStoreCapacity(t *testing.T) {
 	}
 	tracker := newCollectorTracker(t, journal, nil)
 
-	response := requestConnections(t, tracker, "?window=15&buckets=60")
+	response := requestConnections(t, tracker, "?limit=200&buckets=60")
 	if response.Summary.WindowEvents != total || seriesTotal(response.Series) != total {
 		t.Fatalf("曲线被明细上限截短: windowEvents=%d series=%d，期望 %d",
 			response.Summary.WindowEvents, seriesTotal(response.Series), total)
@@ -227,7 +229,7 @@ func TestConnectionCoverageStartsAtProcessStartForDebug(t *testing.T) {
 		Available: true, Version: "dae version unstable-20260825.r1148.502d97",
 	}})
 
-	response := requestConnections(t, tracker, "?window=15")
+	response := requestConnections(t, tracker, "?limit=200&buckets=60")
 	if response.SeriesSince == nil || !response.SeriesSince.Equal(started) {
 		t.Fatalf("debug 模式的覆盖起点应为进程启动时间 %s，得到 %v", started, response.SeriesSince)
 	}
@@ -277,7 +279,7 @@ func TestConnectionTrackerCloseWithoutStart(t *testing.T) {
 func TestConnectionCoverageStaysUnsetUntilFirstLog(t *testing.T) {
 	journal := &fakeJournal{status: host.Status{MainPID: 42, ActiveState: "active"}}
 	tracker := newCollectorTracker(t, journal, nil)
-	if response := requestConnections(t, tracker, "?window=15"); response.SeriesSince != nil || !response.LogsOK {
+	if response := requestConnections(t, tracker, "?limit=200&buckets=60"); response.SeriesSince != nil || !response.LogsOK {
 		t.Fatalf("空日志时不应给出覆盖起点: seriesSince=%v logsOk=%v", response.SeriesSince, response.LogsOK)
 	}
 

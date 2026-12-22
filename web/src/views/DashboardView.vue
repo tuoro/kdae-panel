@@ -98,7 +98,7 @@ async function readAll(signal?: AbortSignal): Promise<ReadResult> {
   }
   await Promise.all([
     read('service', '/api/v1/service', POLL_TIMEOUT_MS),
-    read('connections', '/api/v1/connections?window=15&buckets=24&limit=1', SLOW_POLL_TIMEOUT_MS),
+    read('connections', '/api/v1/connections?buckets=24', SLOW_POLL_TIMEOUT_MS),
     read('traffic', '/api/v1/dae/traffic', POLL_TIMEOUT_MS),
     read('groups', '/api/v1/dae/groups', SLOW_POLL_TIMEOUT_MS),
   ])

@@ -21,7 +21,7 @@ export interface NativeAPIOptions {
   onError?: (message: string) => void
 }
 
-/** 连接活动页、概览页和节点页共用同一套说明和确认流程。 */
+/** 连接页、概览页和节点页共用同一套说明和确认流程。 */
 export function useNativeAPI(
   data: Ref<ConnectionsResponse | null | undefined>,
   reload: () => Promise<void>,

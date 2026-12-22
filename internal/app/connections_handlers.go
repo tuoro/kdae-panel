@@ -2,12 +2,8 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,26 +11,15 @@ import (
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
 	"github.com/tuoro/kdae-panel/internal/daeapi"
-	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
 
 const (
-	connectionsMaxEntries    = 2000
-	connectionsDefaultWindow = 15 * time.Minute
-	connectionsMaxWindow     = 24 * time.Hour
-	// 曲线分桶：默认 60 个桶，15 分钟窗口即每桶 15 秒。上限挡住把窗口切碎到
-	// 每桶不足一秒的请求——那种精度日志时间戳本身也给不出。
-	connectionsDefaultBuckets = 60
-	connectionsMaxBuckets     = 240
-	connectionFacetLimit      = 200
-	kdaeDebugLogRevision      = 1148
-	connectionLogLevelRetry   = 30 * time.Second
-	minimumCommitIDLength     = 6
-	// 快照端点按秒轮询，但 MainPID 只在 dae 重启时才变。每次都跑一遍
-	// systemctl show 等于每秒 fork 一个进程，对小机器不划算；缓存过期的
-	// PID 会让 /proc 读取失败并如实报 snapshotOk=false，下一轮自动纠正。
+	kdaeDebugLogRevision    = 1148
+	connectionLogLevelRetry = 30 * time.Second
+	minimumCommitIDLength   = 6
+	// 连接采集会用这个短缓存取 MainPID；同步轮询与后台采集共用，避免频繁 fork systemctl。
 	connectionPIDCacheTTL = 5 * time.Second
 	// 后台采集间隔。面板启动后就持续读 journald，不再等页面打开才读——
 	// 否则没人看的时候什么都不记，曲线只能从打开页面那一刻开始。
@@ -51,87 +36,6 @@ const (
 	connectionInfoLogLevel  = "info"
 	connectionDebugLogLevel = "debug"
 )
-
-type connectionsSummary struct {
-	OutboundTCP    int `json:"outboundTcp"`
-	UDPSockets     int `json:"udpSockets"`
-	SampledTCPPeak int `json:"sampledTcpPeak"`
-	SampledUDPPeak int `json:"sampledUdpPeak"`
-	WindowEvents   int `json:"windowEvents"`
-	WindowClients  int `json:"windowClients"`
-	WindowTargets  int `json:"windowTargets"`
-	// ActiveConnections 只有从 API 读取时才有：日志只记建立，不知道连接还在不在。
-	ActiveConnections *int `json:"activeConnections,omitempty"`
-}
-
-type connectionEndpoint struct {
-	Address string `json:"address"`
-	Count   int    `json:"count"`
-}
-
-// connectionBucket 是一段等长时间区间内的新建连接数。At 是区间的起点，
-// 区间长度由窗口除以桶数得到，最后一个桶的终点就是本次响应的 now。
-type connectionBucket struct {
-	At    time.Time `json:"at"`
-	Count int       `json:"count"`
-}
-
-type connectionFacet struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Count int    `json:"count"`
-	Note  string `json:"note,omitempty"`
-}
-
-type connectionFacets struct {
-	Targets []connectionFacet `json:"targets"`
-	Clients []connectionFacet `json:"clients"`
-	Nodes   []connectionFacet `json:"nodes"`
-	Groups  []connectionFacet `json:"groups"`
-}
-
-type connectionSocketSummary struct {
-	OutboundTCP    int `json:"outboundTcp"`
-	UDPSockets     int `json:"udpSockets"`
-	SampledTCPPeak int `json:"sampledTcpPeak"`
-	SampledUDPPeak int `json:"sampledUdpPeak"`
-}
-
-// connectionSnapshotResponse 只带 socket 相关字段：日志流水、分面与曲线
-// 都不随秒级采样变化，重复传输没有意义。
-type connectionSnapshotResponse struct {
-	SnapshotAt          time.Time               `json:"snapshotAt"`
-	SnapshotOK          bool                    `json:"snapshotOk"`
-	ServiceRunning      bool                    `json:"serviceRunning"`
-	SocketWindowSeconds int                     `json:"socketWindowSeconds"`
-	Truncated           bool                    `json:"truncated,omitempty"`
-	Summary             connectionSocketSummary `json:"summary"`
-	Endpoints           []connectionEndpoint    `json:"endpoints"`
-}
-
-type connectionsResponse struct {
-	SnapshotAt          time.Time `json:"snapshotAt"`
-	SnapshotOK          bool      `json:"snapshotOk"`
-	ServiceRunning      bool      `json:"serviceRunning"`
-	SocketWindowSeconds int       `json:"socketWindowSeconds"`
-	// Source 是连接记录的来源：dae 的 API，或 dae 的日志。LogsOK 表示该来源当前可读。
-	Source           string          `json:"source"`
-	NativeAPI        nativeAPIStatus `json:"nativeApi"`
-	LogsOK           bool            `json:"logsOk"`
-	LogLevel         string          `json:"logLevel,omitempty"`
-	RequiredLogLevel string          `json:"requiredLogLevel"`
-	// InterfaceBound 为假表示配置里没有绑定局域网/广域网接口；配置读不到时为 nil。
-	InterfaceBound *bool                `json:"interfaceBound,omitempty"`
-	Dropped        int                  `json:"dropped,omitempty"`
-	Truncated      bool                 `json:"truncated,omitempty"`
-	FacetLimited   bool                 `json:"facetLimited,omitempty"`
-	Summary        connectionsSummary   `json:"summary"`
-	Series         []connectionBucket   `json:"series"`
-	SeriesSince    *time.Time           `json:"seriesSince,omitempty"`
-	Facets         connectionFacets     `json:"facets"`
-	Endpoints      []connectionEndpoint `json:"endpoints"`
-	Entries        []daeconn.Event      `json:"entries"`
-}
 
 type connectionDaeVersionReader interface {
 	Version(context.Context) (string, error)
@@ -157,7 +61,6 @@ type connectionTracker struct {
 	dae           connectionDaeVersionReader
 	host          connectionHostReader
 	configuration configReader
-	snapshotter   daeconn.Snapshotter
 	store         *daeconn.Store
 	levelMu       sync.Mutex
 	levelCache    connectionLogLevelCache
@@ -204,193 +107,36 @@ func registerConnectionRoutes(
 	daeService connectionDaeVersionReader,
 	hostService connectionHostReader,
 	configuration configReader,
-	snapshotter daeconn.Snapshotter,
 	native connectionNativeClient,
 	outline connectionOutlineReader,
 ) *connectionTracker {
-	if snapshotter == nil {
-		snapshotter = daeconn.NewProcSnapshotter()
-	}
 	tracker := &connectionTracker{
 		dae: daeService, host: hostService, configuration: configuration,
-		snapshotter: snapshotter, store: daeconn.NewStore(),
+		store:  daeconn.NewStore(),
 		native: native, outline: outline, source: connectionSourceLog,
-		accepted: daeconn.NewTimeline(connectionsMaxWindow),
-		dropped:  daeconn.NewTimeline(connectionsMaxWindow),
-
+		accepted:        daeconn.NewTimeline(daeconn.Window),
+		dropped:         daeconn.NewTimeline(daeconn.Window),
 		collectInterval: connectionCollectInterval,
 		batchSize:       host.MaxLogBatch,
 	}
-	router.HandleFunc("GET /api/v1/connections", tracker.handle)
-	router.HandleFunc("GET /api/v1/connections/snapshot", tracker.handleSnapshot)
+	router.HandleFunc("GET /api/v1/connections", tracker.handleList)
+	disconnect := daeRouteHandler(configuration, tracker.handleDisconnect)
+	router.HandleFunc("DELETE /api/v1/connections", disconnect)
+	router.HandleFunc("DELETE /api/v1/connections/{id}", disconnect)
 	return tracker
 }
 
-// handleSnapshot 只采集 socket 快照，供页面按秒轮询。完整端点每次都要跑
-// systemctl、拉 journald、解析日志并读配置，按秒跑一遍不可接受。
-//
-// 拆出来是为了让采样窗口有意义：峰值与端点都取自 RecentSampleWindow 内的
-// 离散采样，五秒一次只能凑出六个样本，而 dae 的 socket 本就难在单次采样里
-// 抓到——直连走 eBPF 不产生 userspace socket，代理短连接在两次采样之间生灭。
-func (tracker *connectionTracker) handleSnapshot(writer http.ResponseWriter, request *http.Request) {
-	if tracker.host == nil {
-		writeAPIError(writer, http.StatusServiceUnavailable, "host_service_unavailable", "主机服务管理尚未初始化")
-		return
-	}
-	status, statusOK := tracker.serviceStatus(request.Context())
-
-	var snapshot daeconn.Snapshot
-	snapshotOK := false
-	if statusOK {
-		if taken, err := tracker.snapshotter.Snapshot(request.Context(), status.MainPID); err == nil {
-			snapshot, snapshotOK = taken, true
-		}
-	}
-	snapshotAt := snapshot.TakenAt
-	if snapshotAt.IsZero() {
-		snapshotAt = time.Now().UTC()
-	}
-	writeJSON(writer, http.StatusOK, connectionSnapshotResponse{
-		SnapshotAt:          snapshotAt,
-		SnapshotOK:          snapshotOK,
-		ServiceRunning:      statusOK && status.MainPID > 0,
-		SocketWindowSeconds: int(daeconn.RecentSampleWindow / time.Second),
-		Truncated:           snapshot.Truncated,
-		Summary: connectionSocketSummary{
-			OutboundTCP:    snapshot.OutboundTCP,
-			UDPSockets:     snapshot.UDPSockets,
-			SampledTCPPeak: snapshot.SampledTCPPeak,
-			SampledUDPPeak: snapshot.SampledUDPPeak,
-		},
-		Endpoints: sortedConnectionEndpoints(snapshot.Endpoints),
-	})
-}
-
-// serviceStatus 给快照端点用的短时缓存；完整端点仍然每次读最新状态。
+// serviceStatus 给采集轮询用的短时缓存；HTTP 服务状态仍每次读最新值。
 func (tracker *connectionTracker) serviceStatus(ctx context.Context) (host.Status, bool) {
 	tracker.pidMu.Lock()
 	defer tracker.pidMu.Unlock()
 	now := time.Now()
-	if !tracker.pidCache.fetchedAt.IsZero() && now.Sub(tracker.pidCache.fetchedAt) < connectionPIDCacheTTL {
-		return tracker.pidCache.status, tracker.pidCache.ok
+	if tracker.pidCache.fetchedAt.IsZero() || now.Sub(tracker.pidCache.fetchedAt) >= connectionPIDCacheTTL {
+		status, err := tracker.host.Status(ctx)
+		tracker.pidCache = connectionPIDCache{status: status, ok: err == nil, fetchedAt: now}
+		return status, err == nil
 	}
-	status, err := tracker.host.Status(ctx)
-	tracker.pidCache = connectionPIDCache{status: status, ok: err == nil, fetchedAt: now}
-	return status, err == nil
-}
-
-// handle 分别采集历史流水和实时出站端点。任一来源临时不可用时保留另一边，
-// 由 LogsOK / SnapshotOK 明确告诉前端，避免一处故障让整页失效。
-func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *http.Request) {
-	if tracker.host == nil {
-		writeAPIError(writer, http.StatusServiceUnavailable, "host_service_unavailable", "主机服务管理尚未初始化")
-		return
-	}
-	limit, err := connectionLimit(request)
-	if err != nil {
-		writeAPIError(writer, http.StatusBadRequest, "invalid_connection_limit", err.Error())
-		return
-	}
-	window, err := connectionWindow(request)
-	if err != nil {
-		writeAPIError(writer, http.StatusBadRequest, "invalid_connection_window", err.Error())
-		return
-	}
-	buckets, err := connectionBucketCount(request)
-	if err != nil {
-		writeAPIError(writer, http.StatusBadRequest, "invalid_connection_buckets", err.Error())
-		return
-	}
-
-	var status host.Status
-	statusOK := false
-	if latest, statusErr := tracker.host.Status(request.Context()); statusErr == nil {
-		status, statusOK = latest, true
-	}
-	requiredLogLevel := tracker.connectionLogLevel(request.Context(), status.MainPID)
-
-	// 日志由后台持续采集；这里只在数据稍旧时补一次，打开页面看到的总是最新的。
-	current := tracker.refresh(request.Context())
-	coverage := current.coverage
-	if !current.nativeAPI.Enabled {
-		current.nativeAPI.Supported = tracker.nativeSupported(request.Context(), status.MainPID)
-	}
-	merged, _ := tracker.store.Merge(nil)
-	now := time.Now().UTC()
-	windowStart := now.Add(-window)
-	windowed := connectionEventsSince(merged, windowStart)
-	facets, clientCount, targetCount, facetLimited := buildConnectionFacets(windowed)
-	// 曲线与总数都从按秒计数里取，不受明细 2000 条上限影响，两者天然一致。
-	series := buildConnectionSeries(tracker.accepted.Count, now, window, buckets)
-	windowEvents := tracker.accepted.Count(windowStart, now)
-	dropped := tracker.dropped.Count(windowStart, now)
-	// 明细被容量上限挤掉过、且挤掉的事件落在窗口内，列表与分布就只覆盖了窗口的一部分。
-	evicted := tracker.store.EvictedThrough()
-	storeTruncated := !evicted.IsZero() && !evicted.Before(windowStart)
-	var seriesSince *time.Time
-	if !coverage.IsZero() {
-		since := coverage
-		seriesSince = &since
-	}
-
-	var snapshot daeconn.Snapshot
-	snapshotOK := false
-	serviceRunning := statusOK && status.MainPID > 0
-	if statusOK {
-		if taken, snapshotErr := tracker.snapshotter.Snapshot(request.Context(), status.MainPID); snapshotErr == nil {
-			snapshot, snapshotOK = taken, true
-		}
-	}
-
-	listed, responseTruncated := windowed, false
-	if len(listed) > limit {
-		listed, responseTruncated = listed[:limit], true
-	}
-	snapshotAt := snapshot.TakenAt
-	if snapshotAt.IsZero() {
-		snapshotAt = now
-	}
-	logLevel := ""
-	var interfaceBound *bool
-	if tracker.configuration != nil {
-		if document, configErr := tracker.configuration.Read(request.Context()); configErr == nil {
-			logLevel = daeconfig.LogLevel(document.Content)
-			if bound, known := daeapi.GlobalInterfaces(document.Path, document.Content); known {
-				interfaceBound = &bound
-			}
-		}
-	}
-	writeJSON(writer, http.StatusOK, connectionsResponse{
-		SnapshotAt:          snapshotAt,
-		SnapshotOK:          snapshotOK,
-		ServiceRunning:      serviceRunning,
-		SocketWindowSeconds: int(daeconn.RecentSampleWindow / time.Second),
-		Source:              current.source,
-		NativeAPI:           current.nativeAPI,
-		LogsOK:              current.logsOK,
-		LogLevel:            logLevel,
-		RequiredLogLevel:    requiredLogLevel,
-		InterfaceBound:      interfaceBound,
-		Dropped:             dropped,
-		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated || current.activeTruncated,
-		FacetLimited:        facetLimited,
-		Summary: connectionsSummary{
-			OutboundTCP:    snapshot.OutboundTCP,
-			UDPSockets:     snapshot.UDPSockets,
-			SampledTCPPeak: snapshot.SampledTCPPeak,
-			SampledUDPPeak: snapshot.SampledUDPPeak,
-			WindowEvents:   windowEvents,
-			WindowClients:  clientCount,
-			WindowTargets:  targetCount,
-
-			ActiveConnections: activeConnections(current.source, current.activeTotal),
-		},
-		Series:      series,
-		SeriesSince: seriesSince,
-		Facets:      facets,
-		Endpoints:   sortedConnectionEndpoints(snapshot.Endpoints),
-		Entries:     listed,
-	})
+	return tracker.pidCache.status, tracker.pidCache.ok
 }
 
 // connectionLogLevel 每个 dae PID 只探测一次运行版本，只决定提示里的
@@ -472,186 +218,6 @@ func validCommitID(value string) bool {
 	return true
 }
 
-func connectionWindow(request *http.Request) (time.Duration, error) {
-	raw := request.URL.Query().Get("window")
-	if raw == "" {
-		return connectionsDefaultWindow, nil
-	}
-	minutes, err := strconv.Atoi(raw)
-	if err != nil || minutes < 1 || minutes > int(connectionsMaxWindow/time.Minute) {
-		return 0, errors.New("连接时间窗必须是 1 到 1440 之间的分钟数")
-	}
-	return time.Duration(minutes) * time.Minute, nil
-}
-
-func activeConnections(source string, total int) *int {
-	if source != connectionSourceAPI {
-		return nil
-	}
-	return &total
-}
-
-func connectionEventsSince(events []daeconn.Event, cutoff time.Time) []daeconn.Event {
-	filtered := make([]daeconn.Event, 0, len(events))
-	for _, event := range events {
-		// 进行中的连接不论何时建立都算在内：它是此刻的状态。日志来源没有这个状态。
-		if !event.Timestamp.Before(cutoff) || event.State == daeconn.StateActive {
-			filtered = append(filtered, event)
-		}
-	}
-	return filtered
-}
-
-func buildConnectionFacets(events []daeconn.Event) (connectionFacets, int, int, bool) {
-	targets := countConnectionFacets(events, targetFacet)
-	clients := countConnectionFacets(events, clientFacet)
-	nodes := countConnectionFacets(events, func(event daeconn.Event) (string, string, string) {
-		return event.Dialer, event.Dialer, ""
-	})
-	groups := countConnectionFacets(events, func(event daeconn.Event) (string, string, string) {
-		return event.Outbound, event.Outbound, ""
-	})
-	limited := len(targets) > connectionFacetLimit || len(clients) > connectionFacetLimit ||
-		len(nodes) > connectionFacetLimit || len(groups) > connectionFacetLimit
-	return connectionFacets{
-		Targets: limitConnectionFacets(targets),
-		Clients: limitConnectionFacets(clients),
-		Nodes:   limitConnectionFacets(nodes),
-		Groups:  limitConnectionFacets(groups),
-	}, len(clients), len(targets), limited
-}
-
-func countConnectionFacets(events []daeconn.Event, identify func(daeconn.Event) (string, string, string)) []connectionFacet {
-	counts := make(map[string]*connectionFacet)
-	for _, event := range events {
-		id, label, note := identify(event)
-		if id == "" || label == "" {
-			continue
-		}
-		facet, exists := counts[id]
-		if !exists {
-			// Store 按时间倒序返回事件，因此首次出现的标签就是这个身份的最新地址。
-			facet = &connectionFacet{ID: id, Label: label, Note: note}
-			counts[id] = facet
-		}
-		facet.Count++
-	}
-	facets := make([]connectionFacet, 0, len(counts))
-	for _, facet := range counts {
-		facets = append(facets, *facet)
-	}
-	sort.Slice(facets, func(left, right int) bool {
-		if facets[left].Count != facets[right].Count {
-			return facets[left].Count > facets[right].Count
-		}
-		return facets[left].Label < facets[right].Label
-	})
-	return facets
-}
-
-func targetFacet(event daeconn.Event) (string, string, string) {
-	target := event.Sniffed
-	if target == "" {
-		target = event.Target
-	}
-	target = strings.ToLower(strings.TrimSuffix(connectionHost(target), "."))
-	return target, target, ""
-}
-
-func clientFacet(event daeconn.Event) (string, string, string) {
-	host := connectionHost(event.Src)
-	if host == "" {
-		return "", "", ""
-	}
-	if mac := connectionMAC(event.Mac); mac != "" {
-		return "mac:" + mac, host, mac
-	}
-	return "ip:" + strings.ToLower(host), host, ""
-}
-
-func connectionHost(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	if host, _, err := net.SplitHostPort(value); err == nil {
-		return strings.Trim(host, "[]")
-	}
-	trimmed := strings.Trim(value, "[]")
-	if address, err := netip.ParseAddr(trimmed); err == nil {
-		return address.Unmap().String()
-	}
-	return value
-}
-
-func connectionMAC(value string) string {
-	hardware, err := net.ParseMAC(strings.TrimSpace(value))
-	if err != nil || len(hardware) == 0 || hardware[0]&1 != 0 {
-		return ""
-	}
-	for _, octet := range hardware {
-		if octet != 0 {
-			return hardware.String()
-		}
-	}
-	return ""
-}
-
-func limitConnectionFacets(facets []connectionFacet) []connectionFacet {
-	if len(facets) > connectionFacetLimit {
-		return facets[:connectionFacetLimit]
-	}
-	return facets
-}
-
-func connectionLimit(request *http.Request) (int, error) {
-	raw := request.URL.Query().Get("limit")
-	if raw == "" {
-		return host.MaxLogLines, nil
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > connectionsMaxEntries {
-		return 0, errors.New("连接条数必须是 1 到 2000 之间的整数")
-	}
-	return limit, nil
-}
-
-func connectionBucketCount(request *http.Request) (int, error) {
-	raw := request.URL.Query().Get("buckets")
-	if raw == "" {
-		return connectionsDefaultBuckets, nil
-	}
-	buckets, err := strconv.Atoi(raw)
-	if err != nil || buckets < 1 || buckets > connectionsMaxBuckets {
-		return 0, errors.New("曲线桶数必须是 1 到 240 之间的整数")
-	}
-	return buckets, nil
-}
-
-// buildConnectionSeries 把窗口切成等长的桶，每个桶的数量由 count 给出。空桶必须
-// 保留：曲线上的零代表"这段时间确实没有新建连接"，靠省略点让折线自己连过去会把
-// 安静期画成斜坡。窗口不能被桶数整除时，除不尽的尾巴并入最后一个桶。
-func buildConnectionSeries(count func(from, to time.Time) int, end time.Time, window time.Duration, buckets int) []connectionBucket {
-	if buckets < 1 || window <= 0 {
-		return nil
-	}
-	start := end.Add(-window)
-	width := window / time.Duration(buckets)
-	if width <= 0 {
-		return nil
-	}
-	series := make([]connectionBucket, buckets)
-	for index := range series {
-		from := start.Add(time.Duration(index) * width)
-		to := from.Add(width)
-		if index == buckets-1 {
-			to = end
-		}
-		series[index] = connectionBucket{At: from, Count: count(from, to)}
-	}
-	return series
-}
-
 // connectionState 是某一刻采集状态的只读副本。
 type connectionState struct {
 	source          string
@@ -660,13 +226,14 @@ type connectionState struct {
 	coverage        time.Time
 	activeTotal     int
 	activeTruncated bool
+	rate            *daeapi.Bytes
 }
 
-// refresh 在数据比 connectionFreshness 旧时补采一次，返回采集状态。
-func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
+// refresh 在上次采集早于 maxAge 之前时补采一次，返回采集状态。
+func (tracker *connectionTracker) refresh(ctx context.Context, maxAge time.Duration) connectionState {
 	tracker.syncMu.Lock()
 	defer tracker.syncMu.Unlock()
-	if tracker.syncedAt.IsZero() || time.Since(tracker.syncedAt) > connectionFreshness {
+	if time.Since(tracker.syncedAt) > maxAge {
 		tracker.syncLocked(ctx)
 	}
 	return connectionState{
@@ -679,6 +246,7 @@ func (tracker *connectionTracker) refresh(ctx context.Context) connectionState {
 		coverage:        tracker.coverage,
 		activeTotal:     tracker.nativeState.activeTotal,
 		activeTruncated: tracker.nativeState.activeTruncated,
+		rate:            tracker.nativeState.rate,
 	}
 }
 
@@ -835,18 +403,4 @@ func (tracker *connectionTracker) Close() error {
 		}
 	})
 	return nil
-}
-
-func sortedConnectionEndpoints(counts map[string]int) []connectionEndpoint {
-	endpoints := make([]connectionEndpoint, 0, len(counts))
-	for address, count := range counts {
-		endpoints = append(endpoints, connectionEndpoint{Address: address, Count: count})
-	}
-	sort.Slice(endpoints, func(left, right int) bool {
-		if endpoints[left].Count != endpoints[right].Count {
-			return endpoints[left].Count > endpoints[right].Count
-		}
-		return endpoints[left].Address < endpoints[right].Address
-	})
-	return endpoints
 }

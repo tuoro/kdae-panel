@@ -1,0 +1,1 @@
+import{Ar as e,Lr as t,Zr as n}from"./index-DOFOXb2E.js";import{t as r}from"./AuthForm-BIECZcb6.js";var i=t({__name:`LoginView`,setup(t){return(t,i)=>(n(),e(r,{mode:`login`}))}});export{i as default};
