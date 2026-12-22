@@ -27,8 +27,9 @@ type fakeDae struct {
 	settings    string
 	runtime     string
 	// gone 大于零时，带游标的请求先返回这么多次 410。
-	gone     int
-	requests []string
+	gone       int
+	flowLimits []string
+	requests   []string
 }
 
 func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -58,6 +59,7 @@ func (f *fakeDae) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		_, _ = writer.Write([]byte(f.settings))
 	case "/api/v1/flows":
+		f.flowLimits = append(f.flowLimits, request.URL.Query().Get("limit"))
 		limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
 		start, _ := strconv.Atoi(request.URL.Query().Get("cursor"))
 		if start > 0 && f.gone > 0 {
@@ -191,20 +193,125 @@ func TestCollectStopsAtKnownFlows(t *testing.T) {
 	}
 }
 
-func TestCollectRestartsWalkWhenCursorExpires(t *testing.T) {
-	now := time.Now().UTC()
+// busyFlowRing 模拟历史环已满的 kdae：每次请求前又结束一条连接，最旧一条被挤掉，
+// 带游标的翻页因此总是 410 snapshot_expired。
+type busyFlowRing struct {
+	flows  []string
+	base   time.Time
+	served int
+}
+
+func (ring *busyFlowRing) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	switch request.URL.Path {
+	case "/api/v1/connections":
+		_, _ = writer.Write([]byte(emptyConnections))
+	case "/api/v1/nodes":
+		_, _ = writer.Write([]byte(`{"nodes":[],"next_cursor":null}`))
+	case "/api/v1/flows":
+		if request.URL.Query().Get("cursor") != "" {
+			writer.WriteHeader(http.StatusGone)
+			_, _ = writer.Write([]byte(`{"error":{"code":"snapshot_expired"}}`))
+			return
+		}
+		id := fmt.Sprintf("new_%d", ring.served)
+		ended := ring.base.Add(time.Duration(ring.served) * time.Second)
+		ring.served++
+		ring.flows = append([]string{flow(id, "tcp", "203.0.113.2:443", "", ended)}, ring.flows...)
+		if len(ring.flows) > 2048 {
+			ring.flows = ring.flows[:2048]
+		}
+		limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
+		end := min(limit, len(ring.flows))
+		next := "null"
+		if end < len(ring.flows) {
+			next = `"next"`
+		}
+		_, _ = fmt.Fprintf(writer, `{"flows":[%s],"next_cursor":%s}`, strings.Join(ring.flows[:end], ","), next)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func TestCollectMakesProgressWhenHistoryKeepsChanging(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Second)
+	ring := &busyFlowRing{base: base}
+	for index := 0; index < 2048; index++ {
+		ended := base.Add(-time.Duration(index/40) * time.Second)
+		ring.flows = append(ring.flows, flow(fmt.Sprintf("old_%d", index), "tcp", "203.0.113.2:443", "", ended))
+	}
+	settings := start(t, ring)
+	client := New()
+	seen := map[string]bool{}
+	for round := 0; round < 5; round++ {
+		batch, err := client.Collect(context.Background(), settings, func(id string) bool { return seen[id] })
+		if err != nil {
+			t.Fatalf("第 %d 轮采集失败: %v", round+1, err)
+		}
+		if len(batch.Closed) == 0 {
+			t.Fatalf("第 %d 轮没有拿到任何新结束的连接", round+1)
+		}
+		for _, event := range batch.Closed {
+			if seen[event.ID] {
+				t.Fatalf("第 %d 轮重复返回 %s", round+1, event.ID)
+			}
+			seen[event.ID] = true
+		}
+		if round == 0 {
+			if batch.CoveredSince.IsZero() {
+				t.Fatal("游标失效丢了部分历史，必须报告 CoveredSince")
+			}
+			oldest := batch.Closed[len(batch.Closed)-1]
+			if oldest.EndedAt == nil || !batch.CoveredSince.Equal(*oldest.EndedAt) {
+				t.Fatalf("CoveredSince = %v，期望最旧一条的结束时间 %v", batch.CoveredSince, oldest.EndedAt)
+			}
+		} else if !batch.CoveredSince.IsZero() {
+			t.Fatalf("第 %d 轮已接上已知记录，不应报告缺口: %v", round+1, batch.CoveredSince)
+		}
+	}
+}
+
+func TestCollectNormalTrafficUsesOneShortPage(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dae := &fakeDae{connections: emptyConnections, nodes: `{"nodes":[]}`}
+	for index := 0; index < 450; index++ {
+		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "", now.Add(-time.Duration(index)*time.Second)))
+	}
+	settings := start(t, dae)
+	batch, err := New().Collect(context.Background(), settings, func(id string) bool { return id == "f_50" })
+	if err != nil || len(batch.Closed) != 50 || !batch.CoveredSince.IsZero() {
+		t.Fatalf("应恰好读到上次为止: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
+	}
+	requests := 0
+	for _, path := range dae.requests {
+		if path == "/api/v1/flows" {
+			requests++
+		}
+	}
+	if requests != 1 || len(dae.flowLimits) != 1 || dae.flowLimits[0] != "200" {
+		t.Fatalf("正常流量下拉取已结束连接应只请求一次 200 条，实际请求 %d 次，limit=%v", requests, dae.flowLimits)
+	}
+}
+
+func TestCollectKeepsPartialHistoryWhenCursorExpires(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
 	dae := &fakeDae{connections: emptyConnections, nodes: `{"nodes":[]}`, gone: 1}
 	for index := 0; index < 1500; index++ {
-		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "", now))
+		dae.flows = append(dae.flows, flow("f_"+strconv.Itoa(index), "tcp", "203.0.113.2:443", "",
+			now.Add(-time.Duration(index/2)*time.Second)))
 	}
 	settings := start(t, dae)
 	batch, err := New().Collect(context.Background(), settings, none)
-	if err != nil || len(batch.Closed) != 1500 {
-		t.Fatalf("游标失效后应整体重来并取全: %d 条，err=%v", len(batch.Closed), err)
+	if err != nil || len(batch.Closed) != 1000 || batch.CoveredSince.IsZero() {
+		t.Fatalf("游标失效时应保留已取到的部分并报告缺口: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
+	}
+	oldest := batch.Closed[len(batch.Closed)-1]
+	if oldest.EndedAt == nil || !batch.CoveredSince.Equal(*oldest.EndedAt) {
+		t.Fatalf("CoveredSince = %v，期望最旧一条的结束时间 %v", batch.CoveredSince, oldest.EndedAt)
 	}
 	dae.gone = 100
-	if _, err := New().Collect(context.Background(), settings, none); err == nil {
-		t.Fatal("一直失效时应报错，而不是返回半截结果")
+	batch, err = New().Collect(context.Background(), settings, none)
+	if err != nil || len(batch.Closed) == 0 || batch.CoveredSince.IsZero() {
+		t.Fatalf("游标持续失效也不该让整轮失败: %d 条，起点 %v，err=%v", len(batch.Closed), batch.CoveredSince, err)
 	}
 }
 

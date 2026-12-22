@@ -31,8 +31,6 @@ const (
 	// dae 单页的上限。首次读取要把保留的历史取全，用最大页；之后通常几条就够。
 	fullPage  = 1000
 	shortPage = 200
-	// 翻页途中历史环被挤动时 dae 会让游标失效，重新走一遍即可。
-	walkAttempts = 3
 	// 出现没见过的节点编号时重新取节点表，但不超过这个频率。
 	nodeRefreshInterval = 30 * time.Second
 
@@ -50,7 +48,7 @@ type Batch struct {
 	ActiveTruncated bool
 	// Closed 只含上次之后新结束的连接。
 	Closed []daeconn.Event
-	// CoveredSince 为零值表示与上次读取首尾相接；否则表示这批只能保证此刻之后的完整。
+	// CoveredSince 为零值表示与上次读取首尾相接；否则表示历史只能保证从该时间起完整。
 	CoveredSince time.Time
 }
 
@@ -236,7 +234,7 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 	if err := c.get(ctx, settings, "/api/v1/connections", query, &connections); err != nil {
 		return Batch{}, err
 	}
-	closed, reachedKnown, err := c.walkFlows(ctx, settings, known)
+	closed, reachedKnown, expired, err := c.walkFlows(ctx, settings, known)
 	if err != nil {
 		return Batch{}, err
 	}
@@ -245,7 +243,7 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 		ActiveTruncated: connections.Truncated,
 	}
 	if !reachedKnown {
-		batch.CoveredSince = c.coveredSince(ctx, settings, closed)
+		batch.CoveredSince = c.coveredSince(ctx, settings, closed, expired)
 	}
 
 	c.resolveNodes(ctx, settings, connections.TCP, connections.UDP, closed)
@@ -266,53 +264,70 @@ func (c *Client) Collect(ctx context.Context, settings daeconfig.APISettings, kn
 	return batch, nil
 }
 
-// walkFlows 从最新的开始翻页，遇到认识的记录就停。翻页途中失效就整体重来：
-// 留着半截结果会让下次从半截处停下，中间那段永远补不回来。
-func (c *Client) walkFlows(ctx context.Context, settings daeconfig.APISettings, known func(string) bool) ([]flowRecord, bool, error) {
-	var lastErr error
-	limit := shortPage
-	for attempt := 0; attempt < walkAttempts; attempt++ {
-		flows, reachedKnown, err := c.walkFlowsOnce(ctx, settings, known, limit)
-		if err == nil {
-			return flows, reachedKnown, nil
-		}
-		var failure *statusError
-		if !errors.As(err, &failure) || failure.status != http.StatusGone {
-			return nil, false, err
-		}
-		// 页越大翻得越少，越不容易再次失效。
-		lastErr, limit = err, fullPage
+// readFlows 读取一页已结束的连接，遇到 known 就停下。
+func (c *Client) readFlows(ctx context.Context, settings daeconfig.APISettings, known func(string) bool, limit int, cursor string) (flows []flowRecord, reachedKnown bool, next string, err error) {
+	query := url.Values{"limit": {strconv.Itoa(limit)}}
+	if cursor != "" {
+		query.Set("cursor", cursor)
 	}
-	return nil, false, lastErr
+	var page struct {
+		Flows      []flowRecord `json:"flows"`
+		NextCursor *string      `json:"next_cursor"`
+	}
+	if err := c.get(ctx, settings, "/api/v1/flows", query, &page); err != nil {
+		return nil, false, "", err
+	}
+	for _, flow := range page.Flows {
+		if known(flow.ID) {
+			return flows, true, "", nil
+		}
+		flows = append(flows, flow)
+	}
+	if page.NextCursor != nil {
+		next = *page.NextCursor
+	}
+	return flows, false, next, nil
 }
 
-func (c *Client) walkFlowsOnce(ctx context.Context, settings daeconfig.APISettings, known func(string) bool, limit int) ([]flowRecord, bool, error) {
-	var flows []flowRecord
-	query := url.Values{"limit": {strconv.Itoa(limit)}}
-	for {
-		var page struct {
-			Flows      []flowRecord `json:"flows"`
-			NextCursor *string      `json:"next_cursor"`
+// walkFlows 从最新往旧读取已结束的连接，遇到认识的记录就停。先取小页，正常流量
+// 一次请求就够；接不上时改取最大页，避免繁忙历史环里游标刚拿到就失效；仍接不上
+// 才继续翻页。翻页失效时保留已读部分并报告缺口，不能当成完整历史。
+func (c *Client) walkFlows(ctx context.Context, settings daeconfig.APISettings, known func(string) bool) (flows []flowRecord, reachedKnown, expired bool, err error) {
+	flows, reachedKnown, next, err := c.readFlows(ctx, settings, known, shortPage, "")
+	if err != nil || reachedKnown {
+		return flows, reachedKnown, false, err
+	}
+	if next != "" {
+		flows, reachedKnown, next, err = c.readFlows(ctx, settings, known, fullPage, "")
+		if err != nil || reachedKnown {
+			return flows, reachedKnown, false, err
 		}
-		if err := c.get(ctx, settings, "/api/v1/flows", query, &page); err != nil {
-			return nil, false, err
-		}
-		for _, flow := range page.Flows {
-			if known(flow.ID) {
-				return flows, true, nil
+	}
+	for next != "" {
+		page, hitKnown, cursor, err := c.readFlows(ctx, settings, known, fullPage, next)
+		if err != nil {
+			var failure *statusError
+			if errors.As(err, &failure) && failure.status == http.StatusGone {
+				return flows, false, true, nil
 			}
-			flows = append(flows, flow)
+			return nil, false, false, err
+		}
+		flows = append(flows, page...)
+		if hitKnown {
+			return flows, true, false, nil
 		}
 		// 历史环最多 2048 条，翻过这个数仍有下一页说明对方行为异常。
-		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Flows) == 0 || len(flows) > 2*defaultHistoryCapacity {
-			return flows, false, nil
+		if len(page) == 0 || len(flows) > 2*defaultHistoryCapacity {
+			return flows, false, false, nil
 		}
-		query.Set("cursor", *page.NextCursor)
+		next = cursor
 	}
+	return flows, false, false, nil
 }
 
-// coveredSince 计算一次完整翻页能保证从何时起没有遗漏：历史按时间和条数两头受限。
-func (c *Client) coveredSince(ctx context.Context, settings daeconfig.APISettings, flows []flowRecord) time.Time {
+// coveredSince 计算本次读取能保证从何时起没有遗漏：历史按时间和条数两头受限。
+// partial 表示翻页因游标失效只拿到了最新一段，只能保证到最旧一条的结束时间。
+func (c *Client) coveredSince(ctx context.Context, settings daeconfig.APISettings, flows []flowRecord, partial bool) time.Time {
 	capacity, retention := defaultHistoryCapacity, defaultHistoryRetention
 	var limits struct {
 		Flows struct {
@@ -330,6 +345,18 @@ func (c *Client) coveredSince(ctx context.Context, settings daeconfig.APISetting
 		}
 	}
 	since := c.now().Add(-retention)
+	if partial {
+		oldest := c.now()
+		if len(flows) > 0 {
+			if ended := parseTime(flows[len(flows)-1].EndedAt); ended != nil {
+				oldest = *ended
+			}
+		}
+		if oldest.Before(since) {
+			oldest = since
+		}
+		return oldest.UTC()
+	}
 	if len(flows) >= capacity {
 		if oldest := parseTime(flows[len(flows)-1].EndedAt); oldest != nil && oldest.After(since) {
 			since = *oldest
