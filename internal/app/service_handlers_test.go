@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
@@ -21,16 +22,16 @@ type fakeRuntimeClient struct {
 	delay time.Duration
 }
 
-func (c *fakeRuntimeClient) RuntimeState(ctx context.Context, _ daeconfig.APISettings) (string, error) {
+func (c *fakeRuntimeClient) Runtime(ctx context.Context, _ daeconfig.APISettings) (daeapi.Runtime, error) {
 	c.calls++
 	if c.delay > 0 {
 		select {
 		case <-time.After(c.delay):
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return daeapi.Runtime{}, ctx.Err()
 		}
 	}
-	return c.state, c.err
+	return daeapi.Runtime{State: c.state}, c.err
 }
 
 func newServiceTestRouter(content string, hostService HostService, client serviceRuntimeClient) http.Handler {
@@ -106,13 +107,55 @@ func TestServiceSuspendedFallsBackWhenRuntimeUnavailable(t *testing.T) {
 			t.Fatalf("过渡态应退回面板记录，calls=%d", client.calls)
 		}
 	})
-	t.Run("dae 未运行", func(t *testing.T) {
+	t.Run("dae 停止后", func(t *testing.T) {
 		client := &fakeRuntimeClient{state: "suspended"}
-		handler := newServiceTestRouter(nativeEnabledConfig,
-			&stubHostService{status: host.Status{ActiveState: "inactive"}}, client)
+		hostService := &stubHostService{status: host.Status{ActiveState: "active", MainPID: 42}}
+		handler := newServiceTestRouter(nativeEnabledConfig, hostService, client)
 		suspendService(t, handler)
+		hostService.status = host.Status{ActiveState: "inactive"}
 		if serviceSuspended(t, handler) || client.calls != 0 {
-			t.Fatalf("dae 未运行时不问 API 且不应显示暂停，calls=%d", client.calls)
+			t.Fatalf("dae 停止后不问 API 且不应显示暂停，calls=%d", client.calls)
+		}
+	})
+}
+
+func TestServiceSuspendedTracksMainPID(t *testing.T) {
+	disabled := "global { log_level: info }"
+	run := func(t *testing.T, statuses ...host.Status) bool {
+		t.Helper()
+		hostService := &stubHostService{status: statuses[0]}
+		handler := newServiceTestRouter(disabled, hostService, &fakeRuntimeClient{})
+		suspendService(t, handler)
+		suspended := true
+		for _, status := range statuses {
+			hostService.status = status
+			suspended = serviceSuspended(t, handler)
+		}
+		return suspended
+	}
+	t.Run("reloading 期间读过一次，回到 active 后仍已暂停", func(t *testing.T) {
+		if !run(t,
+			host.Status{ActiveState: "active", MainPID: 42},
+			host.Status{ActiveState: "reloading", MainPID: 42},
+			host.Status{ActiveState: "active", MainPID: 42},
+		) {
+			t.Fatal("reloading 不应清掉面板的暂停记录")
+		}
+	})
+	t.Run("停止后 MainPID 为 0 清掉暂停", func(t *testing.T) {
+		if run(t,
+			host.Status{ActiveState: "active", MainPID: 42},
+			host.Status{ActiveState: "inactive", MainPID: 0},
+		) {
+			t.Fatal("停止后应清掉暂停记录")
+		}
+	})
+	t.Run("重启换了 MainPID 清掉暂停", func(t *testing.T) {
+		if run(t,
+			host.Status{ActiveState: "active", MainPID: 42},
+			host.Status{ActiveState: "active", MainPID: 43},
+		) {
+			t.Fatal("换 PID 后应清掉暂停记录")
 		}
 	})
 }

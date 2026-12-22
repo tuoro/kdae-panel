@@ -27,11 +27,17 @@ type fakeNativeClient struct {
 	history         time.Duration
 	activeTotal     int
 	activeTruncated bool
+	runtime         daeapi.Runtime
+	runtimeErr      error
 }
 
 func (c *fakeNativeClient) Ping(context.Context, daeconfig.APISettings) error {
 	c.pings++
 	return c.pingErr
+}
+
+func (c *fakeNativeClient) Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error) {
+	return c.runtime, c.runtimeErr
 }
 
 func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, known func(string) bool) (daeapi.Batch, error) {
@@ -300,5 +306,22 @@ func TestCoverageUsesTheStartTimeAfterRestart(t *testing.T) {
 	resync(tracker)
 	if !tracker.coverage.Equal(restarted) {
 		t.Fatalf("起点 = %v，期望 dae 最近一次启动的时间 %v", tracker.coverage, restarted)
+	}
+}
+
+func TestConnectionCollectionFeedsTraffic(t *testing.T) {
+	client := &fakeNativeClient{runtime: daeapi.Runtime{Traffic: &daeapi.Traffic{Since: "a"}}}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	requestConnections(t, tracker, "window=15")
+	if tracker.traffic.last.Since != "a" {
+		t.Fatal("采集连接时没有记录流量")
+	}
+
+	// 流量读不到不影响连接。
+	client = &fakeNativeClient{runtimeErr: errors.New("runtime endpoint down")}
+	tracker, _ = newNativeTracker(t, client, nativeEnabledConfig)
+	response := requestConnections(t, tracker, "window=15")
+	if response.Source != connectionSourceAPI || !response.LogsOK || tracker.traffic.lastAt != 0 {
+		t.Fatalf("流量读取失败影响了连接采集: %+v", response)
 	}
 }

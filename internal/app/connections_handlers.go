@@ -165,6 +165,7 @@ type connectionTracker struct {
 	pidCache      connectionPIDCache
 	native        connectionNativeClient
 	outline       connectionOutlineReader
+	traffic       trafficRecorder
 	supportMu     sync.Mutex
 	supportCache  nativeSupportCache
 

@@ -121,7 +121,7 @@ onMounted(state.start)
       <UiEmpty :icon="Server" :title="emptyState.title" :desc="emptyState.desc">
         <button
           v-if="emptyState.action" class="ui-btn ui-btn--primary" type="button"
-          :disabled="apiEnabling" :aria-busy="apiEnabling || undefined" @click="confirmEnable"
+          :disabled="apiEnabling" :aria-busy="apiEnabling || undefined" @click="confirmEnable()"
         >{{ apiEnabling ? '处理中…' : apiActionLabel }}</button>
         <button v-else-if="emptyState.retry" class="ui-btn ui-btn--secondary" type="button" @click="void state.reload()">重试</button>
       </UiEmpty>

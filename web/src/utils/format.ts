@@ -1,3 +1,22 @@
+/**
+ * 按 1000 进位的字节显示，概览页的内存、速度、累计流量共用一种单位。
+ * suffix 传 '/s' 表示速度。
+ */
+export function formatMetric(value?: number, suffix = ''): string {
+  if (value === undefined) return '—'
+  if (value < 1000) return `${Math.round(value)} B${suffix}`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let current = value
+  let index = -1
+  do {
+    current /= 1000
+    index += 1
+  } while (current >= 1000 && index < units.length - 1)
+  const fixed = current >= 100 ? current.toFixed(0) : current.toFixed(1)
+  const text = suffix.endsWith('/s') ? fixed.replace(/\.0$/, '') : fixed
+  return `${text} ${units[index]}${suffix}`
+}
+
 export function formatBytes(value?: number, precision?: number): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
   if (value < 1024) return `${value} B`

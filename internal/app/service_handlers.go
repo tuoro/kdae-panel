@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daediag"
 	"github.com/tuoro/kdae-panel/internal/host"
@@ -18,7 +19,7 @@ import (
 const serviceRuntimeTimeout = time.Second
 
 type serviceRuntimeClient interface {
-	RuntimeState(context.Context, daeconfig.APISettings) (string, error)
+	Runtime(context.Context, daeconfig.APISettings) (daeapi.Runtime, error)
 }
 
 type serviceActionRequest struct {
@@ -51,9 +52,9 @@ func (s *serviceControlState) clearSuspended() {
 func (s *serviceControlState) isSuspended(status host.Status) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// systemd 在面板外停止或重启 dae 时，也不能继续显示一次过期的暂停状态。
-	if s.suspended && (status.ActiveState != "active" ||
-		(s.mainPID > 0 && status.MainPID > 0 && s.mainPID != status.MainPID)) {
+	// 只看 MainPID：reloading 期间进程还在、PID 没变，不能把面板记录清掉；
+	// 停止后 PID 变成 0、重启后换了号，都会不相等。
+	if s.suspended && s.mainPID != status.MainPID {
 		s.suspended = false
 		s.mainPID = 0
 	}
@@ -241,11 +242,11 @@ func runtimeSuspended(ctx context.Context, client serviceRuntimeClient, configur
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, serviceRuntimeTimeout)
 	defer cancel()
-	state, err := client.RuntimeState(probeCtx, settings)
+	runtime, err := client.Runtime(probeCtx, settings)
 	if err != nil {
 		return false, false
 	}
-	switch state {
+	switch runtime.State {
 	case "suspended":
 		return true, true
 	case "running":

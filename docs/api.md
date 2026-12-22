@@ -360,6 +360,34 @@ X-CSRF-Token: <csrfToken>
 
 **如何解读**：socket 数为零只表示这次采样没有命中，不代表没有流量。直连流量可能完全不产生 dae 的 socket，两次采样之间的短连接也看不到。只有从 dae 的 API 读取时，才知道某条连接是否还在进行。原因见 [架构文档](architecture.md#连接活动)。
 
+## 流量统计
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/dae/traffic` | 最近一小时的流量、现在的速度和各出站的累计流量 |
+
+需要有效的面板会话，错误码与[节点分组](#节点分组)相同。
+
+```json
+{
+  "bucketSeconds": 150,
+  "buckets": [
+    { "at": 1797930900, "upload": 4096, "download": 65536, "seconds": 150 },
+    { "at": 1797931050, "upload": 0, "download": 0, "seconds": 0 }
+  ],
+  "rate": { "upload": 1024, "download": 8192 },
+  "outbounds": [
+    { "name": "proxy", "active": 2, "upload": 4096, "download": 65536 },
+    { "name": "direct", "active": 0, "upload": 0, "download": 0 }
+  ]
+}
+```
+
+- `buckets`：固定 24 个，从旧到新，最后一个是当前的。`seconds` 是其中真正观测到的秒数，平均速度 = 字节 ÷ `seconds`；为 0 表示不知道（面板刚启动、dae 重启或读取中断），不是没有流量。
+- `rate`：最近一秒的速度（字节每秒），请求时现读；dae 没有给出计数时为 `null`。
+- `outbounds`：dae 启动以来的累计字节和进行中的连接数，按流量从大到小。
+- 只含经过 dae 用户态的流量，内核直接转发的直连不在内。
+
 ## 节点分组
 
 | 方法 | 路径 | 说明 |

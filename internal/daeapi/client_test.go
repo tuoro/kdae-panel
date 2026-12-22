@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -102,14 +103,24 @@ const emptyConnections = `{"truncated":false,"tcp":[],"udp":[]}`
 
 func none(string) bool { return false }
 
-func TestRuntimeStateReadsLifecycle(t *testing.T) {
-	settings := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"suspended"}}`})
-	state, err := New().RuntimeState(context.Background(), settings)
-	if err != nil || state != "suspended" {
-		t.Fatalf("运行状态 = %q，err=%v", state, err)
+func TestRuntime(t *testing.T) {
+	settings := start(t, &fakeDae{runtime: `{"lifecycle":{"state":"suspended"},"traffic":{"counter_since":"a",
+		"bytes":{"upload":"18446744073709551615","download":"456"},
+		"rates":{"upload_bytes_per_second":"7","download_bytes_per_second":"8"}}}`})
+	runtime, err := New().Runtime(context.Background(), settings)
+	if err != nil || runtime.State != "suspended" || runtime.Traffic == nil ||
+		*runtime.Traffic != (Traffic{Since: "a", Total: Bytes{math.MaxUint64, 456}, Rate: Bytes{7, 8}}) {
+		t.Fatalf("runtime = %+v %+v，err=%v", runtime, runtime.Traffic, err)
+	}
+	// 没有流量计数时留空，不能当成零流量。
+	for _, body := range []string{`{"lifecycle":{"state":"running"}}`, `{"lifecycle":{"state":"running"},"traffic":{"counter_since":null,"bytes":{"upload":null,"download":null},"rates":null}}`} {
+		runtime, err := New().Runtime(context.Background(), start(t, &fakeDae{runtime: body}))
+		if err != nil || runtime.State != "running" || runtime.Traffic != nil {
+			t.Fatalf("%s: runtime = %+v，err=%v", body, runtime, err)
+		}
 	}
 	// 端点不可用时返回错误，由调用方退回面板记录，不能当成已暂停。
-	if _, err := New().RuntimeState(context.Background(), start(t, &fakeDae{})); err == nil {
+	if _, err := New().Runtime(context.Background(), start(t, &fakeDae{})); err == nil {
 		t.Fatal("缺少运行状态端点时应报错")
 	}
 }

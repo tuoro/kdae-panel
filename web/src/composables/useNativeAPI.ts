@@ -10,14 +10,23 @@ import { useConfirm } from './useConfirm'
  */
 export type NativeAPIPrompt = 'offer' | 'restart' | 'none'
 
-export function nativeAPIPrompt(data: ConnectionsResponse | null): NativeAPIPrompt {
+export function nativeAPIPrompt(data: ConnectionsResponse | null | undefined): NativeAPIPrompt {
   if (!data?.serviceRunning || data.source === 'api' || !data.nativeApi) return 'none'
   if (data.nativeApi.enabled) return data.nativeApi.reachable ? 'none' : 'restart'
   return data.nativeApi.supported ? 'offer' : 'none'
 }
 
+export interface NativeAPIOptions {
+  /** 需要把失败原因放到页面自己的提示位时用；给了就不再弹消息。 */
+  onError?: (message: string) => void
+}
+
 /** 连接活动页、概览页和节点页共用同一套说明和确认流程。 */
-export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () => Promise<void>) {
+export function useNativeAPI(
+  data: Ref<ConnectionsResponse | null | undefined>,
+  reload: () => Promise<void>,
+  options: NativeAPIOptions = {},
+) {
   const confirm = useConfirm()
   const message = useMessage()
   const enabling = ref(false)
@@ -28,19 +37,25 @@ export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () =
     enabling.value = true
     try {
       const result = await postJSON<NativeAPIResult>('/api/v1/connections/native-api')
-      if (result.reachable || result.deferred) message.success(result.message)
-      else message.warning(result.message)
+      if (result.reachable || result.deferred) {
+        if (!options.onError) message.success(result.message)
+      } else if (options.onError) {
+        options.onError(result.message)
+      } else {
+        message.warning(result.message)
+      }
       await reload()
     } catch (error) {
-      // 失败信息里有是否已恢复原配置，停留久一点，也允许手动关掉。
-      message.error(error instanceof Error ? error.message : '开启 dae API 失败', { duration: 15_000, closable: true })
+      const text = error instanceof Error ? error.message : '开启 dae API 失败'
+      if (options.onError) options.onError(text)
+      else message.error(text, { duration: 15_000, closable: true })
       await reload()
     } finally {
       enabling.value = false
     }
   }
 
-  function confirmEnable() {
+  function confirmEnable(run: () => Promise<void> = enable) {
     const restartOnly = prompt.value === 'restart'
     void confirm.ask({
       title: restartOnly ? '重启 dae' : '开启 dae 的 API',
@@ -50,9 +65,9 @@ export function useNativeAPI(data: Ref<ConnectionsResponse | null>, reload: () =
       confirmLabel: restartOnly ? '重启 dae' : '开启并重启 dae',
       cancelLabel: '取消',
     }).then((confirmed) => {
-      if (confirmed) void enable()
+      if (confirmed) void run()
     })
   }
 
-  return { prompt, actionLabel, enabling, confirmEnable }
+  return { prompt, actionLabel, enabling, confirmEnable, enable }
 }

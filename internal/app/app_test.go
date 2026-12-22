@@ -528,8 +528,10 @@ func TestServiceSuspendStateClearsAfterReload(t *testing.T) {
 
 	// dae 被面板外部停止时，进程内的旧标记不能把未运行服务误报成暂停。
 	hostService.status.ActiveState = "inactive"
+	hostService.status.MainPID = 0
 	assertSuspended(false)
 	hostService.status.ActiveState = "active"
+	hostService.status.MainPID = 42
 	assertSuspended(false)
 	application.Handler().ServeHTTP(httptest.NewRecorder(),
 		httptest.NewRequest(http.MethodPost, "/api/v1/service/actions/suspend", nil))

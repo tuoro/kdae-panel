@@ -374,6 +374,7 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 		dae: dependencies.Dae, host: dependencies.Host, configuration: dependencies.Configuration, client: nativeClient,
 	}, operations)
 	registerNodeGroupRoutes(router, nativeClient, dependencies.Configuration)
+	registerTrafficRoutes(router, nativeClient, &application.connections.traffic, dependencies.Configuration)
 	registerProbeRoutes(router, dependencies.Probe, logger)
 	registerSubscriptionNodeRoutes(router, dependencies.SubscriptionNodes)
 	registerManagedSubscriptionRoutes(router, dependencies.ManagedSubscriptions)
