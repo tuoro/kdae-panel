@@ -7,6 +7,8 @@ export interface UiFact {
   lead?: string
   /** 手机上接在值后面的单位；桌面仍用 label + value。 */
   tail?: string
+  /** 手机上隐藏这一项（例如连接页的最近 15 分钟计数）。 */
+  hideMobile?: boolean
 }
 
 defineProps<{ facts: readonly UiFact[] }>()
@@ -14,7 +16,7 @@ defineProps<{ facts: readonly UiFact[] }>()
 
 <template>
   <div class="ui-facts">
-    <div v-for="(fact, index) in facts" :key="`${fact.label}-${index}`" class="ui-fact">
+    <div v-for="(fact, index) in facts" :key="`${fact.label}-${index}`" class="ui-fact" :class="{ 'ui-fact--hide-mobile': fact.hideMobile }">
       <span class="ui-lbl">{{ fact.label }}</span>
       <span v-if="fact.lead" class="ui-fact__lead">{{ fact.lead }}</span>
       <b><i v-if="fact.dot" class="ui-dot" :class="`ui-dot--${fact.dot}`" aria-hidden="true" />{{ fact.value }}</b>

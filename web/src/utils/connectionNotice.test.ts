@@ -4,29 +4,18 @@ import { emptyConnectionNotice } from './connectionNotice'
 
 function response(overrides: Partial<ConnectionsResponse> = {}): ConnectionsResponse {
   return {
-    snapshotAt: '2026-08-01T00:00:00Z',
-    snapshotOk: true,
     serviceRunning: true,
-    socketWindowSeconds: 30,
     source: 'log',
     nativeApi: { supported: false, enabled: false, reachable: false },
     logsOk: true,
     logLevel: 'debug',
     requiredLogLevel: 'debug',
     interfaceBound: true,
-    summary: {
-      outboundTcp: 0,
-      udpSockets: 0,
-      sampledTcpPeak: 0,
-      sampledUdpPeak: 0,
-      windowEvents: 0,
-      windowClients: 0,
-      windowTargets: 0,
-    },
-    series: [],
-    facets: { targets: [], clients: [], nodes: [], groups: [] },
-    endpoints: [],
+    summary: { windowEvents: 0, windowClients: 0, windowTargets: 0 },
+    facets: { targets: [], clients: [] },
+    groups: [],
     entries: [],
+    matched: 0,
     ...overrides,
   }
 }
@@ -49,7 +38,7 @@ describe('emptyConnectionNotice', () => {
   it('有连接时不提示', () => {
     expect(emptyConnectionNotice(response({ interfaceBound: false, summary: { ...response().summary, windowEvents: 1 } }))).toBeNull()
     expect(emptyConnectionNotice(response({ interfaceBound: false, summary: { ...response().summary, activeConnections: 1 } }))).toBeNull()
-    expect(emptyConnectionNotice(response({ interfaceBound: true, entries: [{} as ConnectionsResponse['entries'][number]] }))).toBeNull()
+    expect(emptyConnectionNotice(response({ interfaceBound: true, entries: [{} as NonNullable<ConnectionsResponse['entries']>[number]] }))).toBeNull()
   })
   it('采集失败、dae 未运行时返回 null，优先展示已有状态', () => {
     expect(emptyConnectionNotice(response({ interfaceBound: false, logsOk: false }))).toBeNull()

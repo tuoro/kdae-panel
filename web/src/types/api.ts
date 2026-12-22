@@ -404,26 +404,30 @@ export interface LogEntry {
   cursor: string
 }
 
-export interface ConnectionEvent {
-  at: string
-  network: 'tcp4' | 'tcp6' | 'udp4' | 'udp6'
-  src: string
-  dst: string
-  dstAddr?: string
-  sniffed?: string
-  outbound?: string
-  dialer?: string
-  policy?: string
-  pname?: string
-  mac?: string
-  offloaded?: boolean
-  approxTime?: boolean
-  /** 以下字段只有从 dae 的 API 读取时才有。 */
-  id?: string
+export interface ConnectionEntry {
+  id: string
+  /** 只有从 dae API 读取时才有；日志不知道连接是否还在。 */
   state?: 'active' | 'closed'
+  at: string
   endedAt?: string
-  uploadBytes?: number
-  downloadBytes?: number
+  network: 'tcp' | 'udp'
+  client: string
+  host?: string
+  port?: number
+  address?: string
+  group?: string
+  node?: string
+  process?: string
+  /** 省略表示不知道，和 0 不同。 */
+  upload?: number
+  download?: number
+  uploadRate?: number
+  downloadRate?: number
+}
+
+export interface ConnectionRate {
+  upload: number
+  download: number
 }
 
 export interface NativeAPIResult {
@@ -432,11 +436,6 @@ export interface NativeAPIResult {
   deferred: boolean
   reachable: boolean
   message: string
-}
-
-export interface ConnectionEndpoint {
-  address: string
-  count: number
 }
 
 /** 一段等长区间内的新建连接数；at 是区间起点。空桶会被保留为 0。 */
@@ -455,35 +454,10 @@ export interface ConnectionFacet {
 export interface ConnectionFacets {
   targets: ConnectionFacet[]
   clients: ConnectionFacet[]
-  nodes: ConnectionFacet[]
-  groups: ConnectionFacet[]
-}
-
-/**
- * 只带 socket 相关字段的轻量快照，供页面按秒轮询。峰值与端点都取自采样窗口，
- * 采样越密这两个数越有意义；日志流水、分面与曲线不随秒级采样变化，因此不在
- * 这个响应里重复传输。
- */
-export interface ConnectionSnapshot {
-  snapshotAt: string
-  snapshotOk: boolean
-  serviceRunning: boolean
-  socketWindowSeconds: number
-  truncated?: boolean
-  summary: {
-    outboundTcp: number
-    udpSockets: number
-    sampledTcpPeak: number
-    sampledUdpPeak: number
-  }
-  endpoints: ConnectionEndpoint[]
 }
 
 export interface ConnectionsResponse {
-  snapshotAt: string
-  snapshotOk: boolean
   serviceRunning: boolean
-  socketWindowSeconds: number
   /** 连接记录的来源；logsOk 表示这个来源当前可读。 */
   source: 'api' | 'log'
   nativeApi: {
@@ -498,19 +472,16 @@ export interface ConnectionsResponse {
   interfaceBound?: boolean
   dropped?: number
   truncated?: boolean
-  facetLimited?: boolean
+  /** 采集时读到的当前上下行速度；dae 停止或读不到时缺省。 */
+  rate?: ConnectionRate
   summary: {
-    outboundTcp: number
-    udpSockets: number
-    sampledTcpPeak: number
-    sampledUdpPeak: number
     windowEvents: number
     windowClients: number
     windowTargets: number
     /** 此刻进行中的连接数，只有来源是 API 时才有。 */
     activeConnections?: number
   }
-  series: ConnectionBucket[]
+  series?: ConnectionBucket[]
   /**
    * 曲线可信区间的起点。事件存储只从面板开始轮询才积累，早于这个时刻的桶
    * 是"面板不知道"而非"当时没有流量"，必须画成空白而不是零。
@@ -518,8 +489,12 @@ export interface ConnectionsResponse {
    */
   seriesSince?: string
   facets: ConnectionFacets
-  endpoints: ConnectionEndpoint[]
-  entries: ConnectionEvent[]
+  groups: string[]
+  entries?: ConnectionEntry[]
+  /** 符合筛选条件的总数，不受 limit 影响。 */
+  matched: number
+  /** id 对应的连接，不受筛选和 limit 影响；找不到时缺省。 */
+  selected?: ConnectionEntry
 }
 
 export type DaeGroupKind = 'select' | 'pin' | 'none'

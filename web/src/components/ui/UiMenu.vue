@@ -169,7 +169,7 @@ defineExpose({ close: () => hide(false) })
       <slot><MoreHorizontal :size="size === 'sm' ? 14 : 16" aria-hidden="true" /></slot>
     </button>
     <UiLeave>
-      <div v-if="open" :id="id" ref="list" popover="manual" class="ui-menu ui-menu--pop" role="menu" tabindex="-1" :aria-label="label" @keydown="onKey" @click="onSheetClick">
+      <div v-if="open" :id="id" ref="list" popover="manual" class="ui-menu ui-menu--pop ui-bottom-panel" role="menu" tabindex="-1" :aria-label="label" @keydown="onKey" @click="onSheetClick">
         <p class="ui-menu__title" aria-hidden="true">{{ label }}</p>
         <template v-for="(item, index) in items" :key="item.value">
           <div v-if="item.danger && index > 0 && !items[index - 1]?.danger" class="ui-menu__sep" role="separator"></div>

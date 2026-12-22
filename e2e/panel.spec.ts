@@ -1187,295 +1187,320 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/dae/cache')
   })
 
-  await test.step('连接活动分别展示历史流水与实时出站端点', async () => {
+  await test.step('连接页展示列表、筛选、页签、详情、单条与按条件批量断开', async () => {
     const reference = Date.now()
     const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
-    // 秒级快照端点也要受控：否则它会用真实（全零）数据覆盖上面 mock 的
-    // socket 峰值与端点，让断言时灵时不灵。
-    await page.route('**/api/v1/connections/snapshot', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        snapshotAt: at(0), snapshotOk: true, serviceRunning: true, socketWindowSeconds: 30,
-        summary: { outboundTcp: 32, udpSockets: 1, sampledTcpPeak: 38, sampledUdpPeak: 4 },
-        // 必须与完整端点返回同一份：真实系统里两者来自同一次采样，给不同的
-        // 数据会让秒级轮询把完整端点的结果覆盖掉，断言时灵时不灵。
-        endpoints: [
-          { address: '144.34.225.42:30128', count: 26 },
-          { address: '223.6.6.6:443', count: 4 },
-          { address: '38.55.107.116:443', count: 2 },
-          { address: '203.0.113.90:8443', count: 1 },
-        ],
-      }),
-    }))
-    await page.route('**/api/v1/connections?*', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        snapshotAt: at(0),
-        snapshotOk: true,
-        serviceRunning: true,
-        socketWindowSeconds: 30,
-        logsOk: true,
-        logLevel: 'info',
-        requiredLogLevel: 'info',
-        summary: {
-          outboundTcp: 32, udpSockets: 1, sampledTcpPeak: 38, sampledUdpPeak: 4,
-          windowEvents: 205, windowClients: 4, windowTargets: 8,
-        },
-        facets: {
-          targets: [
-            { id: 'api.github.com', label: 'api.github.com', count: 72 },
-            { id: 'registry.npmjs.org', label: 'registry.npmjs.org', count: 49 },
-            { id: 'www.youtube.com', label: 'www.youtube.com', count: 33 },
-            { id: 'cdn.jsdelivr.net', label: 'cdn.jsdelivr.net', count: 21 },
-            { id: 'www.bilibili.com', label: 'www.bilibili.com', count: 13 },
-            { id: 'mirrors.example.net', label: 'mirrors.example.net', count: 8 },
-            { id: 'dns.google', label: 'dns.google', count: 5 },
-            { id: 'ntp.org', label: 'ntp.org', count: 4 },
-          ],
-          clients: [
-            { id: 'mac:02:00:00:00:00:10', label: '192.168.31.10', count: 96, note: '02:00:00:00:00:10' },
-            { id: 'mac:02:00:00:00:00:11', label: '192.168.31.11', count: 57, note: '02:00:00:00:00:11' },
-            { id: 'ip:2001:db8::10', label: '2001:db8::10', count: 31 },
-            { id: 'ip:192.168.31.12', label: '192.168.31.12', count: 21 },
-          ],
-          nodes: [
-            { id: 'demo-sg', label: 'demo-sg', count: 124 },
-            { id: 'demo-us', label: 'demo-us', count: 46 },
-            { id: 'demo-jp', label: 'demo-jp', count: 22 },
-          ],
-          groups: [
-            { id: 'proxy', label: 'proxy', count: 183 },
-            { id: 'direct', label: 'direct', count: 22 },
-          ],
-        },
-        endpoints: [
-          { address: '144.34.225.42:30128', count: 26 },
-          { address: '223.6.6.6:443', count: 4 },
-          { address: '38.55.107.116:443', count: 2 },
-          { address: '203.0.113.90:8443', count: 1 },
-        ],
-        entries: [
-          {
-            at: at(12), network: 'tcp4', src: '192.168.31.10:51324',
-            dst: 'api.github.com:443', dstAddr: '140.82.113.6:443', sniffed: 'api.github.com',
-            outbound: 'proxy', dialer: 'demo-sg', policy: 'min_moving_avg', pname: 'curl', mac: '02:00:00:00:00:10',
-          },
-          {
-            at: at(48), network: 'tcp6', src: '[2001:db8::10]:52100',
-            dst: '[2606:4700::6810:85e5]:443', dstAddr: '[2606:4700::6810:85e5]:443',
-            outbound: 'proxy', dialer: 'demo-us',
-          },
-          {
-            at: at(96), network: 'tcp4', src: '192.168.31.11:51325',
-            dst: 'registry.npmjs.org:443', dstAddr: '104.16.31.34:443', sniffed: 'registry.npmjs.org',
-            outbound: 'direct', mac: '02:00:00:00:00:11',
-          },
-          {
-            at: at(150), network: 'udp4', src: '192.168.31.12:5353',
-            dst: 'dns.example:53', dstAddr: '198.51.100.53:53', outbound: 'proxy', dialer: 'demo-jp',
-          },
-          {
-            at: at(220), network: 'tcp4', src: '192.168.31.13:51326',
-            dst: 'cdn.jsdelivr.net:443', dstAddr: '104.16.85.20:443', sniffed: 'cdn.jsdelivr.net',
-            outbound: 'proxy', offloaded: true, mac: '02:00:00:00:00:10',
-          },
-          {
-            at: at(1800), network: 'tcp4', src: '192.168.31.14:51327',
-            dst: 'old.example:443', dstAddr: '198.51.100.9:443', outbound: 'direct',
-          },
-        ],
-      }),
-    }))
-    await page.goto('/connections')
-    await expect(page.getByRole('heading', { name: '连接活动', level: 2, exact: true })).toBeVisible()
-    // 头条是日志流水而不是 socket 点采样：后者在 dae 的架构下几乎总是 0
-    await expect(page.locator('.connection-pulse-primary')).toContainText('205')
-    await expect(page.locator('.connection-pulse-primary')).toContainText('最近 15 分钟新建连接')
-    // socket 数据降为次要一格，并如实称作采样峰值
-    await expect(page.locator('.connection-pulse-metrics')).toContainText('dae socket 峰值 TCP · UDP')
-    await expect(page.locator('.connection-pulse-metrics')).toContainText('38 · 4')
-    await expect(page.locator('.connection-snapshot-note')).toContainText('socket 峰值取自近 30 秒内的离散采样')
-    // 一个永远停在同一态的指示灯不是指示灯
-    await expect(page.locator('.connection-live-beacon')).toHaveCount(0)
-    await expect(page.locator('.connection-facet-row', { hasText: 'api.github.com' })).toBeVisible()
-    await page.locator('.connection-facet-row', { hasText: 'api.github.com' }).click()
-    await expect(page.locator('tbody tr')).toHaveCount(1)
-    await page.locator('.connection-facet-row', { hasText: 'api.github.com' }).click()
-    await expect(page.locator('tbody tr')).toHaveCount(5)
-    await page.locator('.connection-facet-modes .tab-switch-item', { hasText: '客户端' }).click()
-    await page.locator('.connection-facet-row', { hasText: '192.168.31.10' }).click()
-    await expect(page.locator('tbody tr')).toHaveCount(2)
-    await page.locator('.connection-facet-row', { hasText: '192.168.31.10' }).click()
-    await page.locator('.connection-facet-modes .tab-switch-item', { hasText: '目标' }).click()
-    await page.getByRole('button', { name: 'TCP 端点 4' }).click()
-    await expect(page.locator('.n-drawer').getByText('203.0.113.90:8443')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.n-drawer')).not.toBeVisible()
-    await expect(page.locator('tbody tr')).toHaveCount(5)
-    await expect(page.getByText('old.example:443')).toHaveCount(0)
-    await expect(page.getByText('存活', { exact: true })).toHaveCount(0)
-
-    await page.setViewportSize({ width: 1600, height: 600 })
-    const scrollState = await page.evaluate(() => {
-      window.scrollTo(0, 320)
+    type Row = {
+      id: string; state: 'active' | 'closed'; at: string; endedAt?: string; network: 'tcp' | 'udp'; client: string;
+      host?: string; port?: number; address?: string; group?: string; node?: string; process?: string;
+      upload?: number; download?: number; uploadRate?: number; downloadRate?: number
+    }
+    let active: Row[] = [
+      { id: 'c_f_1', state: 'active', at: at(20), network: 'tcp', client: '192.168.31.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', process: 'curl', upload: 1_800_000, download: 214 * 1024 ** 2, uploadRate: 9000, downloadRate: 860_000 },
+      { id: 'c_f_2', state: 'active', at: at(10), network: 'udp', client: '192.168.31.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
+      { id: 'c_f_3', state: 'active', at: at(40), network: 'udp', client: '192.168.31.10', group: '流媒体' },
+    ]
+    let closed: Row[] = [
+      { id: 'c_f_4', state: 'closed', at: at(500), endedAt: at(300), network: 'tcp', client: '192.168.31.12', host: 'example.com', port: 443, address: '93.184.216.34:443', group: '代理', node: '日本 03 IEPL' },
+    ]
+    const groups = ['流媒体', '代理']
+    const listRequests: string[] = []
+    const deleteRequests: string[] = []
+    const matches = (row: Row, params: URLSearchParams) => {
+      const q = (params.get('q') || '').toLowerCase()
+      const haystack = [row.host, row.address, row.client, row.group, row.node, row.process].filter(Boolean).join('\n').toLowerCase()
+      return (!q || haystack.includes(q)) && (!params.get('group') || row.group === params.get('group')) &&
+        (!params.get('client') || row.client === params.get('client')) && (!params.get('target') || row.host === params.get('target'))
+    }
+    const response = (params: URLSearchParams) => {
+      const state = params.get('state') === 'closed' ? 'closed' : 'active'
+      const source = state === 'closed' ? [...closed] : [...active]
+      const filtered = source.filter((row) => matches(row, params))
+      const sort = params.get('sort')
+      if (state === 'closed') filtered.sort((a, b) => Date.parse(b.endedAt || b.at) - Date.parse(a.endedAt || a.at))
+      else if (sort === 'speed' || sort === 'traffic') {
+        const total = (row: Row) => sort === 'speed'
+          ? (row.uploadRate === undefined || row.downloadRate === undefined ? undefined : row.uploadRate + row.downloadRate)
+          : (row.upload === undefined || row.download === undefined ? undefined : row.upload + row.download)
+        filtered.sort((a, b) => {
+          const left = total(a), right = total(b)
+          if ((left === undefined) !== (right === undefined)) return left === undefined ? 1 : -1
+          if (left !== undefined && right !== undefined && left !== right) return right - left
+          return Date.parse(b.at) - Date.parse(a.at)
+        })
+      } else filtered.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      const matched = filtered.length
+      const limit = Number(params.get('limit') || 0)
+      const entries = limit > 0 ? filtered.slice(0, limit) : []
+      const id = params.get('id')
+      const selected = id ? [...active, ...closed].find((row) => row.id === id) : undefined
       return {
-        pageScrollTop: window.scrollY,
-        pageOverflows: document.documentElement.scrollHeight > window.innerHeight,
+        serviceRunning: true, source: 'api', nativeApi: { supported: true, enabled: true, reachable: true },
+        logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+        rate: { download: 5_900_000, upload: 1_800_000 },
+        summary: { windowEvents: 5, windowClients: 3, windowTargets: 2, activeConnections: active.length },
+        facets: { clients: [{ id: '192.168.31.10', label: '192.168.31.10', count: 2 }], targets: [{ id: 'github.com', label: 'github.com', count: 1 }] },
+        groups, entries, matched, ...(selected ? { selected } : {}),
       }
+    }
+    await page.route('**/api/v1/connections?*', (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (request.method() === 'DELETE') {
+        deleteRequests.push(url.toString())
+        active = active.filter((row) => !matches(row, url.searchParams))
+        return route.fulfill({ status: 204 })
+      }
+      listRequests.push(url.search)
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(response(url.searchParams)) })
     })
-    expect(scrollState.pageOverflows).toBe(true)
-    expect(scrollState.pageScrollTop).toBeGreaterThan(0)
-    await expect.poll(async () => (await page.locator('.app-header').boundingBox())?.y).toBe(0)
+    await page.route('**/api/v1/connections/c_f_*', (route) => {
+      const request = route.request()
+      expect(request.method()).toBe('DELETE')
+      deleteRequests.push(new URL(request.url()).pathname)
+      const id = new URL(request.url()).pathname.split('/').pop()
+      active = active.filter((row) => row.id !== id)
+      return route.fulfill({ status: 204 })
+    })
 
-    await page.setViewportSize({ width: 1600, height: 1000 })
-    await capture(page, 'connections.png', 1600, 1000)
-
-    await page.setViewportSize({ width: 390, height: 844 })
-    await expect(page.locator('.connection-mobile-row')).toHaveCount(5)
-    await expect(page.locator('.n-data-table')).toHaveCount(0)
-    await capture(page, 'connections-mobile.png', 390, 844)
-    await page.locator('.connection-facet-mobile').click()
-    await expect(page.locator('.n-drawer').getByText('活动分布')).toBeVisible()
-    await expect(page.locator('.n-drawer').getByText('api.github.com')).toBeVisible()
-    const drawerModes = page.locator('.connection-facet-drawer-modes button')
-    await expect(drawerModes).toHaveCount(4)
-    const modeBoxes = await drawerModes.evaluateAll((buttons) => buttons.map((button) => {
-      const box = button.getBoundingClientRect()
-      return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width) }
-    }))
-    expect(modeBoxes[0].y).toBe(modeBoxes[1].y)
-    expect(modeBoxes[2].y).toBe(modeBoxes[3].y)
-    expect(modeBoxes[2].y).toBeGreaterThan(modeBoxes[0].y)
-    expect(Math.max(...modeBoxes.map(({ width }) => width)) - Math.min(...modeBoxes.map(({ width }) => width))).toBeLessThanOrEqual(1)
-    await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'TCP 端点 4' }).click()
-    await expect(page.locator('.n-drawer').getByText('144.34.225.42:30128')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-
-    await page.unroute('**/api/v1/connections?*')
-    await page.route('**/api/v1/connections/snapshot', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        snapshotAt: at(0), snapshotOk: true, serviceRunning: true, socketWindowSeconds: 30,
-        summary: { outboundTcp: 0, udpSockets: 0, sampledTcpPeak: 0, sampledUdpPeak: 0 },
-        endpoints: [],
-      }),
-    }))
-    await page.route('**/api/v1/connections?*', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        snapshotAt: at(0), snapshotOk: true, serviceRunning: true, socketWindowSeconds: 30,
-        logsOk: true, logLevel: 'info', requiredLogLevel: 'debug',
-        summary: {
-          outboundTcp: 0, udpSockets: 0, sampledTcpPeak: 0, sampledUdpPeak: 0,
-          windowEvents: 0, windowClients: 0, windowTargets: 0,
-        },
-        facets: { targets: [], clients: [], nodes: [], groups: [] },
-        endpoints: [],
-        entries: [],
-      }),
-    }))
-    await page.goto('/connections')
-    await expect(page.getByText(/当前 dae 将连接建立流水写入/)).toBeVisible()
-    await expect(page.getByText(/启用 debug 会增加日志量和运行开销/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '切换为 debug' })).toBeVisible()
-    await expect(page.getByText('当前日志级别不记录连接建立流水')).toBeVisible()
-    await expect(page.locator('.connection-pulse-metrics').getByText('未捕获', { exact: true })).toHaveCount(1)
-    await expect(page.locator('.connection-snapshot-note')).toContainText('“未捕获”不代表没有代理流量')
-    await expect(page.getByRole('button', { name: 'TCP 端点 未捕获' })).toBeDisabled()
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await page.setViewportSize({ width: 1600, height: 900 })
+    await page.goto('/connections')
+    await expect(page.getByRole('heading', { name: '连接', level: 1, exact: true })).toBeVisible()
+    await expect.poll(() => listRequests[0]).toBe('?state=active&limit=200')
+    const header = page.locator('.ui-ph')
+    await expect(header).toContainText('进行中')
+    await expect(header).toContainText('3 条')
+    await expect(header).toContainText('现在')
+    await expect(header).toContainText('最近 15 分钟')
+    await expect(page.locator('.cn-row')).toHaveCount(3)
+    await expect(page.locator('.cn-row', { hasText: 'github.com' })).toContainText('TCP')
+    await expect(page.locator('.cn-row', { hasText: 'time.apple.com:123' })).toContainText('UDP')
+    await expect(page.locator('.cn-row', { hasText: '多个目标' })).toBeVisible()
+
+    await page.getByLabel('排序', { exact: true }).selectOption('speed')
+    await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('sort')).toBe('speed')
+    await expect(page.locator('.cn-row').first()).toContainText('github.com')
+    await page.getByLabel('排序', { exact: true }).selectOption('recent')
+
+    await page.getByLabel('去向', { exact: true }).selectOption('代理')
+    await expect(page.locator('.cn-row')).toHaveCount(2)
+    await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('group')).toBe('代理')
+    await page.getByLabel('搜索连接').fill('APPLE')
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-row')).toContainText('time.apple.com:123')
+    await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('q')).toBe('APPLE')
+    await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('state')).toBe('closed')
+    await expect(page.locator('.ui-ph').getByRole('button', { name: '断开这 1 条', exact: true })).toBeDisabled()
+    await expect(page.getByLabel('排序', { exact: true })).toHaveCount(0)
+    await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await page.getByLabel('搜索连接').fill('')
+    await page.getByLabel('去向', { exact: true }).selectOption('')
+    await expect(page.locator('.cn-row')).toHaveCount(3)
+
+    await page.locator('.cn-row', { hasText: 'time.apple.com:123' }).click()
+    await expect(page.locator('.cn-detail')).toContainText('time.apple.com')
+    await page.keyboard.press('ArrowDown')
+    await expect(page.locator('.cn-detail')).toContainText('github.com')
+    await expect(page.locator('.cn-detail')).toContainText('curl')
+    await expect.poll(() => new URL(`http://x${listRequests.at(-1)}`).searchParams.get('id')).toBe('c_f_1')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.cn-pane')).toHaveCount(0)
+
+    await page.locator('.cn-row', { hasText: 'github.com' }).click()
+    await page.locator('.cn-detail').getByRole('button', { name: '只看这个客户端', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(2)
+    await expect(page.locator('.cn-chips .ui-chip')).toContainText('客户端 192.168.31.10')
+    await expect(page.locator('.cn-chips')).toContainText('2 条')
+    await page.locator('.cn-seg').getByRole('button', { name: '最近结束', exact: true }).click()
+    await expect(page.locator('.cn-chips .ui-chip')).toContainText('客户端 192.168.31.10')
+    await expect(page.getByText('没有符合条件的连接')).toBeVisible()
+    await page.locator('.cn-seg').getByRole('button', { name: '进行中', exact: true }).click()
+    await page.locator('.cn-chips .ui-chip__remove').click()
+    await expect(page.locator('.cn-row')).toHaveCount(3)
+
+    await page.locator('.cn-row', { hasText: 'github.com' }).click()
+    await page.locator('.cn-detail').getByRole('button', { name: '只看这个目标', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-chips .ui-chip')).toContainText('目标 github.com')
+    await page.locator('.cn-chips .ui-chip__remove').click()
+    await expect(page.locator('.cn-row')).toHaveCount(3)
+
+    await page.locator('.cn-row', { hasText: 'github.com' }).click()
+    await page.locator('.cn-detail').getByRole('button', { name: '断开连接', exact: true }).click()
+    await expect.poll(() => deleteRequests[0]).toBe('/api/v1/connections/c_f_1')
+    await expect(page.locator('.cn-detail')).toContainText('已结束')
+    await expect(page.locator('.cn-detail').getByRole('button', { name: '断开连接', exact: true })).toBeDisabled()
+    await page.locator('.cn-detail').getByRole('button', { name: '关闭详情', exact: true }).click()
+    await expect(page.locator('.cn-pane')).toHaveCount(0)
+
+    await page.getByLabel('去向', { exact: true }).selectOption('代理')
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await page.locator('.ui-ph').getByRole('button', { name: '断开这 1 条', exact: true }).click()
+    const confirmDialog = page.getByRole('alertdialog')
+    await expect(confirmDialog).toContainText('断开 1 条连接？')
+    await expect(confirmDialog).toContainText('正在下载或通话的会中断，大多数应用会自动重新连接。')
+    await confirmDialog.getByRole('button', { name: '断开', exact: true }).click()
+    await expect.poll(() => deleteRequests.at(-1)).toBe('http://127.0.0.1:21323/api/v1/connections?state=active&group=%E4%BB%A3%E7%90%86')
+    const batchUrl = new URL(deleteRequests.at(-1)!)
+    expect(batchUrl.searchParams.get('state')).toBe('active')
+    expect(batchUrl.searchParams.get('group')).toBe('代理')
+    expect(batchUrl.searchParams.has('all')).toBe(false)
+    await expect(page.locator('.ui-ph').getByRole('button', { name: '已断开', exact: true })).toBeVisible()
+    await expect(page.getByText('没有符合条件的连接')).toBeVisible()
+    await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
     await page.unroute('**/api/v1/connections?*')
+    await page.unroute('**/api/v1/connections/c_f_*')
   })
 
-  await test.step('连接活动可一键改用 dae 的 API，并展示连接状态', async () => {
+  await test.step('连接页在没开 API 时仍显示日志，并可选择开启 API', async () => {
     const reference = Date.now()
     const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
     let enabled = false
     let posts = 0
+    const logEntries = [
+      { id: 'log_a', at: at(15), network: 'tcp', client: '192.168.31.10', host: 'raw.githubusercontent.com', port: 443, address: '185.199.108.133:443', group: '代理', node: '日本 03 IEPL', process: 'curl' },
+      { id: 'log_b', at: at(50), network: 'udp', client: '192.168.31.11', host: 'time.apple.com', port: 123, address: '17.253.144.10:123', group: '代理', node: '日本 03 IEPL' },
+    ]
+    const apiEntries = [
+      { id: 'c_f_api', state: 'active', at: at(5), network: 'tcp', client: '192.168.31.10', host: 'api.github.com', port: 443, address: '140.82.112.6:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 10, downloadRate: 20 },
+    ]
+    const getResponse = (params: URLSearchParams) => {
+      const q = (params.get('q') || '').toLowerCase()
+      const entries = enabled ? apiEntries : logEntries
+      const filtered = entries.filter((row) => !q || [row.host, row.client, row.group, row.node, row.process].filter(Boolean).join('\n').toLowerCase().includes(q))
+      const limit = Number(params.get('limit') || 0)
+      const id = params.get('id')
+      const selected = id ? entries.find((row) => row.id === id) : undefined
+      return {
+        serviceRunning: true, source: enabled ? 'api' : 'log',
+        nativeApi: { supported: true, enabled, reachable: enabled },
+        logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+        ...(enabled ? { rate: { download: 2000, upload: 1000 } } : {}),
+        summary: { windowEvents: entries.length, windowClients: 2, windowTargets: 2, ...(enabled ? { activeConnections: 1 } : {}) },
+        facets: { clients: [{ id: '192.168.31.10', label: '192.168.31.10', count: 1 }], targets: [] },
+        groups: ['代理'], entries: limit > 0 ? filtered.slice(0, limit) : [], matched: filtered.length,
+        ...(selected ? { selected } : {}),
+      }
+    }
+    await page.route('**/api/v1/connections?*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(getResponse(new URL(route.request().url()).searchParams)) }))
     await page.route('**/api/v1/connections/native-api', (route) => {
       expect(route.request().method()).toBe('POST')
       posts += 1
       enabled = true
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ changed: true, restarted: true, deferred: false, reachable: true, message: '' }) })
+    })
+    await page.goto('/connections')
+    await expect(page.getByRole('heading', { name: '连接', level: 1, exact: true })).toBeVisible()
+    const notice = page.locator('.ui-notice')
+    await expect(notice).toContainText('开启 dae 的 API，就能看到进行中的连接和流量')
+    await expect(notice.getByRole('button', { name: '开启 API', exact: true })).toBeVisible()
+    await expect(page.locator('.ui-ph')).toContainText('2 条')
+    await expect(page.locator('.ui-ph')).toContainText('2 个')
+    await expect(page.locator('.ui-seg')).toHaveCount(0)
+    await expect(page.locator('.cn-sort')).toHaveCount(0)
+    await expect(page.locator('.ui-ph').getByRole('button', { name: '全部断开', exact: true })).toHaveCount(0)
+    await expect(page.locator('.cn-row')).toHaveCount(2)
+    await expect(page.locator('.cn-head')).toContainText('时间')
+    await page.locator('.cn-row', { hasText: 'raw.githubusercontent.com' }).click()
+    const detail = page.locator('.cn-detail')
+    await expect(detail).toContainText('raw.githubusercontent.com')
+    await expect(detail).toContainText('curl')
+    await expect(detail.locator('.ui-tag')).toHaveCount(0)
+    await expect(detail.getByText('流量', { exact: true })).toHaveCount(0)
+    await expect(detail.getByRole('button', { name: '断开连接', exact: true })).toHaveCount(0)
+    await expect(detail.getByRole('button', { name: '只看这个目标', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.cn-pane')).toHaveCount(0)
+
+    await notice.getByRole('button', { name: '开启 API', exact: true }).click()
+    const confirmDialog = page.getByRole('alertdialog')
+    await expect(confirmDialog).toContainText('开启 dae 的 API')
+    await confirmDialog.getByRole('button', { name: '开启并重启 dae', exact: true }).click()
+    await expect.poll(() => posts).toBe(1)
+    await expect(page.locator('.ui-seg')).toBeVisible()
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-row')).toContainText('api.github.com')
+    await expect(page.locator('.ui-notice')).toHaveCount(0)
+    await page.unroute('**/api/v1/connections?*')
+    await page.unroute('**/api/v1/connections/native-api')
+  })
+
+  await test.step('连接页在日志级别不足或无 API 时给出对应空状态', async () => {
+    let mode: 'low' | 'low-supported' | 'restart' | 'stopped' = 'low'
+    await page.route('**/api/v1/connections?*', (route) => {
+      const low = mode === 'low' || mode === 'low-supported'
+      const nativeApi = mode === 'low'
+        ? { supported: false, enabled: false, reachable: false }
+        : mode === 'low-supported'
+          ? { supported: true, enabled: false, reachable: false }
+          : { supported: true, enabled: true, reachable: false }
       return route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          changed: true, restarted: true, deferred: false, reachable: true,
-          message: 'API 已开启，连接记录不再依赖日志级别',
+          serviceRunning: mode !== 'stopped', source: 'log', nativeApi,
+          logsOk: true, logLevel: low ? 'info' : 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+          summary: { windowEvents: 0, windowClients: 0, windowTargets: 0 }, facets: { clients: [], targets: [] }, groups: [], matched: 0,
         }),
       })
     })
-    await page.route('**/api/v1/connections?*', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        snapshotAt: at(0), snapshotOk: true, serviceRunning: true, socketWindowSeconds: 30,
-        source: enabled ? 'api' : 'log',
-        nativeApi: { supported: !enabled, enabled, reachable: enabled },
-        logsOk: true, logLevel: 'info', requiredLogLevel: 'debug',
-        summary: {
-          outboundTcp: 0, udpSockets: 0, sampledTcpPeak: 0, sampledUdpPeak: 0,
-          windowEvents: enabled ? 2 : 0, windowClients: enabled ? 1 : 0, windowTargets: enabled ? 3 : 0,
-          ...(enabled ? { activeConnections: 2 } : {}),
-        },
-        facets: { targets: [], clients: [], nodes: [], groups: [] },
-        endpoints: [],
-        entries: enabled ? [
-          {
-            id: 'f_1', state: 'active', at: at(20), network: 'tcp4', src: '192.0.2.10:51324',
-            dst: 'github.com:443', dstAddr: '203.0.113.6:443', sniffed: 'github.com',
-            outbound: 'proxy', dialer: 'demo-sg', pname: 'curl', uploadBytes: 2048, downloadBytes: 5 * 1024 * 1024,
-          },
-          {
-            // 建立时间早于所选时段，但还在进行，必须列出来
-            id: 'f_2', state: 'active', at: at(7200), network: 'udp4', src: '192.0.2.10:5353',
-            dst: '198.51.100.53:443', dstAddr: '198.51.100.53:443', outbound: 'proxy', dialer: 'demo-sg',
-          },
-          {
-            id: 'f_3', state: 'closed', at: at(60), endedAt: at(48), network: 'tcp4', src: '192.0.2.10:51325',
-            dst: 'www.example.com:443', dstAddr: '203.0.113.7:443', sniffed: 'www.example.com', outbound: 'proxy',
-          },
-        ] : [],
-      }),
-    }))
-
     await page.goto('/connections')
-    await expect(page.getByText(/不需要开 debug/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '切换为 debug' })).toHaveCount(0)
-    await page.getByRole('button', { name: '开启 API' }).click()
-    const dialog = page.locator('dialog.confirm')
-    await expect(dialog).toContainText('重启时现有连接会中断几秒')
-    await expect(dialog).toContainText('自动恢复原来的配置')
-    await dialog.getByRole('button', { name: '取消' }).click()
-    await expect(dialog).toBeHidden()
-    expect(posts).toBe(0)
-    await page.getByRole('button', { name: '开启 API' }).click()
-    await dialog.getByRole('button', { name: '开启并重启 dae' }).click()
-    await expect(page.getByText('API 已开启，连接记录不再依赖日志级别')).toBeVisible()
-    expect(posts).toBe(1)
+    await expect(page.getByText('连接还看不到', { exact: true })).toBeVisible()
+    await expect(page.getByText('dae 的日志级别是 info，要 debug 才会记录连接。', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '去日志页调整', exact: true })).toHaveAttribute('href', '/logs')
+    mode = 'low-supported'
+    await page.reload()
+    await expect(page.getByText('连接还看不到', { exact: true })).toBeVisible()
+    await expect(page.getByText('开启 dae 的 API 后就能看到进行中的连接和流量。', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '开启 API', exact: true })).toBeVisible()
+    mode = 'restart'
+    await page.reload()
+    await expect(page.getByText('连接还看不到', { exact: true })).toBeVisible()
+    await expect(page.getByText('配置里已经开启 API，重启 dae 后生效。', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '重启 dae', exact: true })).toBeVisible()
+    mode = 'stopped'
+    await page.reload()
+    await expect(page.getByText('dae 没有运行', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '去概览启动', exact: true })).toHaveAttribute('href', '/')
+    await page.unroute('**/api/v1/connections?*')
+  })
 
-    await expect(page.getByRole('button', { name: '开启 API' })).toHaveCount(0)
-    await expect(page.locator('tbody tr')).toHaveCount(3)
-    await expect(page.locator('tbody tr', { hasText: 'github.com' })).toContainText('↓ 5.0 MiB · ↑ 2.0 KiB')
-    await expect(page.locator('tbody tr', { hasText: 'www.example.com' })).toContainText('持续 12 秒')
-    const udp = page.locator('tbody tr', { hasText: '198.51.100.53:443' })
-    await expect(udp).toContainText('进行中')
-    await expect(udp).not.toContainText('↓')
-    await expect(page.locator('.connection-pulse-metrics > div', { hasText: '进行中' })).toContainText('2')
-    await page.getByRole('button', { name: '筛选' }).click()
-    await page.locator('.connection-filter-panel .n-base-selection', { hasText: '全部状态' }).click()
-    await clickVisibleOption(page, '已结束')
-    await expect(page.locator('tbody tr')).toHaveCount(1)
-    await page.getByRole('button', { name: '清除筛选' }).click()
-    await expect(page.locator('tbody tr')).toHaveCount(3)
-
+  await test.step('连接页手机端用底部面板显示详情', async () => {
+    const reference = Date.now()
+    const at = (secondsAgo: number) => new Date(reference - secondsAgo * 1000).toISOString()
+    await page.route('**/api/v1/connections?*', (route) => {
+      const url = new URL(route.request().url())
+      const id = url.searchParams.get('id')
+      const row = { id: 'c_f_mobile', state: 'active', at: at(30), network: 'tcp', client: '192.168.31.10', host: 'github.com', port: 443, address: '203.0.113.46:443', group: '代理', node: '日本 03 IEPL', upload: 1000, download: 2000, uploadRate: 100, downloadRate: 200 }
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          serviceRunning: true, source: 'api', nativeApi: { supported: true, enabled: true, reachable: true }, logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+          rate: { download: 200, upload: 100 }, summary: { windowEvents: 1, windowClients: 1, windowTargets: 1, activeConnections: 1 },
+          facets: { clients: [], targets: [] }, groups: ['代理'], entries: [row], matched: 1, ...(id === row.id ? { selected: row } : {}),
+        }),
+      })
+    })
     await page.setViewportSize({ width: 390, height: 844 })
-    await expect(page.locator('.connection-mobile-row')).toHaveCount(3)
-    await expect(page.locator('.connection-mobile-row', { hasText: 'github.com' })).toContainText('进行中 ↓ 5.0 MiB')
+    await page.goto('/connections')
+    await expect(page.locator('.cn-row')).toHaveCount(1)
+    await expect(page.locator('.cn-row')).toContainText('github.com')
+    await page.locator('.cn-row').click()
+    const sheet = page.locator('dialog.ui-sheet[open]')
+    await expect(sheet).toBeVisible()
+    await expect(sheet.locator('.cn-detail')).toContainText('github.com')
+    await expect(sheet.locator('.cn-detail')).toContainText('进行中')
+    const box = await sheet.locator('.ui-sheet__panel').boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.y + box!.height).toBeGreaterThan(843)
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog.ui-sheet[open]')).toHaveCount(0)
     await page.setViewportSize({ width: 1600, height: 900 })
     await page.unroute('**/api/v1/connections?*')
-    await page.unroute('**/api/v1/connections/native-api')
   })
 
   await test.step('日志页展示多级近期记录并保持最新在前', async () => {
@@ -1858,7 +1883,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL(/\/connections$/)
-    await expect(page.getByRole('heading', { name: '连接活动', level: 2, exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '连接', level: 1, exact: true })).toBeVisible()
   })
 
   await test.step('会话过期返回登录页并提示', async () => {
