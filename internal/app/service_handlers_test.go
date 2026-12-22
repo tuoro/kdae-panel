@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -32,7 +33,7 @@ func (c *fakeRuntimeClient) RuntimeState(ctx context.Context, _ daeconfig.APISet
 	return c.state, c.err
 }
 
-func newServiceTestRouter(content string, hostService *stubHostService, client serviceRuntimeClient) http.Handler {
+func newServiceTestRouter(content string, hostService HostService, client serviceRuntimeClient) http.Handler {
 	router := http.NewServeMux()
 	registerServiceRoutes(router, stubDaeService{}, hostService, &mutableConfiguration{content: content}, client, &sync.Mutex{})
 	return router
@@ -129,5 +130,107 @@ func TestServiceSuspendedDoesNotWaitForSlowRuntime(t *testing.T) {
 	}
 	if client.calls != 1 {
 		t.Fatalf("calls = %d，期望 1", client.calls)
+	}
+}
+
+// logQueryRecordingHost 记录日志接口收到的查询，用于断言 after/limit 的透传。
+type logQueryRecordingHost struct {
+	*stubHostService
+	queries []host.LogQuery
+}
+
+func (h *logQueryRecordingHost) ReadLogs(ctx context.Context, query host.LogQuery) ([]host.LogEntry, error) {
+	h.queries = append(h.queries, query)
+	return h.stubHostService.ReadLogs(ctx, query)
+}
+
+func TestLogsEndpointPassesAfterAndLimit(t *testing.T) {
+	hostService := &logQueryRecordingHost{stubHostService: &stubHostService{
+		logs: []host.LogEntry{{Message: "started", Cursor: "s=abc;i=2"}},
+	}}
+	handler := newServiceTestRouter(nativeEnabledConfig, hostService, &fakeRuntimeClient{})
+
+	for _, test := range []struct {
+		name  string
+		query string
+		after string
+		limit int
+	}{
+		{name: "默认读取最近 200 条", limit: 200},
+		{name: "透传 after 与 limit", query: "?after=s%3Dabc%3Bi%3D2&limit=50", after: "s=abc;i=2", limit: 50},
+		{name: "limit 夹到 500", query: "?limit=999999", limit: host.MaxLogLines},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hostService.queries = nil
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/logs"+test.query, nil))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+			}
+			if len(hostService.queries) != 1 {
+				t.Fatalf("ReadLogs 调用次数 = %d，期望 1", len(hostService.queries))
+			}
+			if query := hostService.queries[0]; query.After != test.after || query.Limit != test.limit {
+				t.Fatalf("ReadLogs 查询 = %+v，期望 after=%q limit=%d", query, test.after, test.limit)
+			}
+			if test.after == "" {
+				var entries []host.LogEntry
+				if err := json.NewDecoder(recorder.Body).Decode(&entries); err != nil {
+					t.Fatalf("解析日志响应失败: %v", err)
+				}
+				if len(entries) != 1 || entries[0].Cursor != "s=abc;i=2" {
+					t.Fatalf("日志响应应带回游标: %+v", entries)
+				}
+			}
+		})
+	}
+}
+
+func TestLogsEndpointRejectsNonPositiveLimit(t *testing.T) {
+	hostService := &logQueryRecordingHost{stubHostService: &stubHostService{}}
+	handler := newServiceTestRouter(nativeEnabledConfig, hostService, &fakeRuntimeClient{})
+
+	for _, query := range []string{"?limit=0", "?limit=-3", "?limit=abc"} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/logs"+query, nil))
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s 状态码 = %d，响应 = %s", query, recorder.Code, recorder.Body.String())
+		}
+		var response struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+			t.Fatalf("解析响应失败: %v", err)
+		}
+		if response.Error.Code != "invalid_log_limit" {
+			t.Fatalf("%s 错误码 = %q", query, response.Error.Code)
+		}
+	}
+	if len(hostService.queries) != 0 {
+		t.Fatalf("非法 limit 不应读取日志: %+v", hostService.queries)
+	}
+}
+
+func TestLogsEndpointReportsLogsUnavailable(t *testing.T) {
+	hostService := &logQueryRecordingHost{stubHostService: &stubHostService{logsErr: errors.New("journald 不可读")}}
+	handler := newServiceTestRouter(nativeEnabledConfig, hostService, &fakeRuntimeClient{})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if response.Error.Code != "logs_unavailable" {
+		t.Fatalf("错误码 = %q，期望 logs_unavailable", response.Error.Code)
 	}
 }

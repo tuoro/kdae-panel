@@ -63,8 +63,8 @@ type LogEntry struct {
 	Message   string    `json:"message"`
 	Unit      string    `json:"unit,omitempty"`
 	PID       string    `json:"pid,omitempty"`
-	// Cursor 是 journald 为这条记录生成的游标，只供增量读取接续，不对外输出。
-	Cursor string `json:"-"`
+	// Cursor 是 journald 为这条记录生成的游标，对外输出供客户端以 after 继续增量读取。
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // LogQuery 描述一次 ReadLogs。After 为空时读该单元最近 Limit 条，用于回填；
@@ -280,27 +280,6 @@ func (m *Manager) RestartSelf(ctx context.Context) error {
 		return fmt.Errorf("请求重启 %s: %s", PanelUnit, command.Describe(err, result))
 	}
 	return nil
-}
-
-func (m *Manager) Logs(ctx context.Context, limit int) ([]LogEntry, error) {
-	if limit <= 0 {
-		limit = 200
-	}
-	if limit > MaxLogLines {
-		limit = MaxLogLines
-	}
-	result, err := m.run(
-		ctx,
-		m.journalctl,
-		"--unit", m.serviceName,
-		"--no-pager",
-		"--output", "json",
-		"--lines", strconv.Itoa(limit),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("读取 journald 日志: %s", command.Describe(err, result))
-	}
-	return parseJournal(result.Stdout)
 }
 
 // ReadLogs 按游标分批读取 journald，供后台持续采集连接日志。

@@ -1,138 +1,112 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NCheckbox,
-  NEmpty,
-  NIcon,
-  NInput,
-  NSelect,
-  NSpace,
-  NSpin,
-  NTag,
-  NText,
-  useDialog,
-  useMessage,
-} from 'naive-ui'
-import { RefreshOutline, SearchOutline } from '@vicons/ionicons5'
-import { getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
-import type { LogEntry } from '../types/api'
-import { formatDateTime } from '../utils/format'
-import {
-  DAE_LOG_LEVEL_OPTIONS,
-  loadDaeLogLevel,
-  updateDaeLogLevel,
-  type DaeLogLevel,
-} from '../utils/loglevel'
+import { computed, onMounted, ref, watch } from 'vue'
+import { Search, ScrollText, TriangleAlert } from '@lucide/vue'
+import { useMessage } from 'naive-ui'
+import { useConfirm } from '../composables/useConfirm'
+import { useLogStream } from '../composables/useLogStream'
+import type { DaeLogLevel } from '../utils/loglevel'
+import { DAE_LOG_LEVEL_OPTIONS, loadDaeLogLevel, updateDaeLogLevel } from '../utils/loglevel'
+import type { LogLevelFilter, LogRow, LogTone } from '../utils/logs'
+import UiPageHeader from '../components/ui/UiPageHeader.vue'
+import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiSelect from '../components/ui/UiSelect.vue'
+import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
+import UiEmpty from '../components/ui/UiEmpty.vue'
+import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
+import UiSkeleton from '../components/ui/UiSkeleton.vue'
 
 const message = useMessage()
-const dialog = useDialog()
-const entries = ref<LogEntry[]>([])
-const loading = ref(true)
-const autoRefresh = ref(true)
+const confirm = useConfirm()
+const stream = ref<HTMLElement | null>(null)
 const search = ref('')
 const levelStorageKey = 'kdae-panel:log-level-filter'
-const levelValues = new Set(['error', 'warning', 'info', 'debug', 'trace'])
+const levelValues = new Set<LogLevelFilter>(['all', 'error', 'warning', 'info', 'debug'])
 const storedLevel = window.sessionStorage.getItem(levelStorageKey)
-const level = ref<string | null>(storedLevel && levelValues.has(storedLevel) ? storedLevel : null)
-const limit = ref(200)
-const errorMessage = ref('')
+const initialLevel = storedLevel === 'trace' ? 'debug' : storedLevel && levelValues.has(storedLevel as LogLevelFilter) ? storedLevel as LogLevelFilter : 'all'
+const level = ref<LogLevelFilter>(initialLevel)
 const outputLevel = ref<DaeLogLevel | null>(null)
-const outputLevelDraft = ref<DaeLogLevel>('info')
-const outputLevelLoading = ref(true)
+const outputLevelLoaded = ref(false)
 const outputLevelSaving = ref(false)
-let timer: number | undefined
-let loadController: AbortController | undefined
-let loadRequest = 0
+const {
+  rows, waiting, loaded, error: errorMessage, start, stop, poll, applyWaiting,
+} = useLogStream(() => !stream.value || stream.value.scrollTop <= 2)
 
-const levelOptions = [
-  { label: '显示全部记录', value: '' },
-  { label: '仅错误 · error', value: 'error' },
-  { label: '仅警告 · warning', value: 'warning' },
-  { label: '仅信息 · info', value: 'info' },
-  { label: '仅调试 · debug', value: 'debug' },
-  { label: '仅跟踪 · trace', value: 'trace' },
+const levelItems: UiTabItem[] = [
+  { value: 'all', label: '全部' }, { value: 'error', label: '错误' }, { value: 'warning', label: '警告' },
+  { value: 'info', label: '信息' }, { value: 'debug', label: '调试' },
 ]
+const outputOptions = computed(() => {
+  if (!outputLevelLoaded.value) return [{ label: '—', value: '', disabled: true }]
+  if (outputLevel.value === null) return [{ label: '无法识别', value: '', disabled: true }, ...DAE_LOG_LEVEL_OPTIONS]
+  return DAE_LOG_LEVEL_OPTIONS
+})
 
-const limitOptions = [100, 200, 300, 500].map((value) => ({ label: `${value} 条`, value }))
-const filteredEntries = computed(() => {
+function matches(row: LogRow): boolean {
+  if (level.value !== 'all' && row.tone !== level.value) return false
   const query = search.value.trim().toLowerCase()
-  return entries.value
-    .filter((entry) => {
-      const levelMatches = !level.value || entry.level === level.value
-      const searchMatches = !query || entry.message.toLowerCase().includes(query) || entry.unit?.toLowerCase().includes(query)
-      return levelMatches && searchMatches
-    })
-    .sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp))
+  return !query || row.search.includes(query)
+}
+const filteredRows = computed(() => rows.value.filter(matches))
+const filteredWaitingCount = computed(() => waiting.value.filter(matches).length)
+const errorCount = computed(() => rows.value.filter((row) => row.tone === 'error').length)
+const warningCount = computed(() => rows.value.filter((row) => row.tone === 'warning').length)
+const facts = computed<UiFact[]>(() => {
+  const counts: string[] = []
+  if (errorCount.value) counts.push(`${errorCount.value} 条错误`)
+  if (warningCount.value) counts.push(`${warningCount.value} 条警告`)
+  return [
+    { label: '最近一条', value: rows.value[0]?.time ?? '—', lead: '最近一条' },
+    { label: '级别', value: counts.length ? counts.join(' · ') : '无' },
+  ]
 })
+const showPid = computed(() => new Set(rows.value.map((row) => row.pid).filter(Boolean)).size > 1)
 
-watch(level, (value) => {
-  if (value) window.sessionStorage.setItem(levelStorageKey, value)
-  else window.sessionStorage.removeItem(levelStorageKey)
-})
-
-function levelType(entry: LogEntry): 'error' | 'warning' | 'info' | 'default' {
-  if (entry.priority >= 0 && entry.priority <= 3) return 'error'
-  if (entry.priority === 4) return 'warning'
-  if (entry.priority >= 5 && entry.priority <= 6) return 'info'
-  return 'default'
+function setLevel(value: string): void { level.value = value as LogLevelFilter }
+watch(level, (value) => sessionStorage.setItem(levelStorageKey, value))
+function dotClass(tone: LogTone): string {
+  if (tone === 'error') return 'ui-dot--err'
+  if (tone === 'warning') return 'ui-dot--warn'
+  return 'ui-dot--off'
+}
+function sourceLabel(row: LogRow): string {
+  if (!row.pid) return row.unit || 'dae'
+  return row.pid === '1' ? 'systemd' : `PID ${row.pid}`
+}
+function onScroll(): void {
+  if (!stream.value || stream.value.scrollTop <= 2) applyWaiting()
+}
+function showWaiting(): void {
+  applyWaiting()
+  stream.value?.scrollTo({ top: 0 })
 }
 
-async function load(silent = false) {
-  if (silent && loadController) return
-  if (loadController) {
-    loadRequest++
-    loadController.abort()
-    loadController = undefined
-  }
-  const ticket = ++loadRequest
-  const controller = new AbortController()
-  loadController = controller
-  if (!silent) loading.value = true
-  try {
-    const next = await getJSON<LogEntry[]>(
-      `/api/v1/logs?limit=${limit.value}`,
-      silent ? { signal: controller.signal, timeoutMs: SLOW_POLL_TIMEOUT_MS } : { signal: controller.signal },
-    )
-    if (ticket !== loadRequest) return
-    entries.value = next
-    errorMessage.value = ''
-  } catch (error) {
-    if (ticket !== loadRequest) return
-    errorMessage.value = error instanceof Error ? error.message : '读取日志失败'
-    if (!silent) message.error(errorMessage.value)
-  } finally {
-    if (ticket === loadRequest) {
-      loadController = undefined
-      loading.value = false
-    }
-  }
-}
-
-async function loadOutputLevel() {
-  outputLevelLoading.value = true
+async function loadOutputLevel(): Promise<void> {
   try {
     outputLevel.value = await loadDaeLogLevel()
-    if (outputLevel.value) outputLevelDraft.value = outputLevel.value
+    outputLevelLoaded.value = true
   } catch (error) {
     outputLevel.value = null
+    outputLevelLoaded.value = false
     message.error(error instanceof Error ? error.message : '读取 dae 输出级别失败')
-  } finally {
-    outputLevelLoading.value = false
   }
 }
-
-async function applyOutputLevel() {
+async function requestOutputLevel(value: string): Promise<void> {
+  if (!outputLevelLoaded.value) return
+  const next = value as DaeLogLevel
+  if (!next || next === outputLevel.value) return
+  const ok = await confirm.ask({
+    title: `输出级别改为 ${next}？`, body: '保存前会校验配置，成功后重载 dae。', confirmLabel: '保存并重载',
+  })
+  if (!ok) return
   outputLevelSaving.value = true
   try {
-    const result = await updateDaeLogLevel(outputLevelDraft.value)
-    outputLevel.value = outputLevelDraft.value
+    const result = await updateDaeLogLevel(next)
+    outputLevel.value = next
     message.success(result.deferred
       ? '输出级别已保存，dae 下次启动时生效'
       : result.changed ? '输出级别已保存并重载 dae' : '输出级别没有变化')
-    await load(true)
+    await poll()
   } catch (error) {
     message.error(error instanceof Error ? error.message : '更新 dae 输出级别失败')
     await loadOutputLevel()
@@ -141,107 +115,64 @@ async function applyOutputLevel() {
   }
 }
 
-function confirmOutputLevel() {
-  if (outputLevelDraft.value === outputLevel.value) return
-  dialog.warning({
-    title: '修改 dae 输出级别',
-    content: `将输出级别切换为 ${outputLevelDraft.value}，保存前会校验配置，成功后重载 dae。`,
-    positiveText: '保存并重载',
-    negativeText: '取消',
-    onPositiveClick: applyOutputLevel,
-  })
-}
-
-function schedule() {
-  window.clearInterval(timer)
-  timer = window.setInterval(() => {
-    if (autoRefresh.value && document.visibilityState === 'visible') void load(true)
-  }, 5000)
-}
-
-function handleVisibilityChange() {
-  if (document.visibilityState !== 'visible' || !autoRefresh.value) return
-  loadRequest++
-  loadController?.abort()
-  loadController = undefined
-  void load(true)
-}
-
 onMounted(() => {
-  void load()
   void loadOutputLevel()
-  schedule()
-  document.addEventListener('visibilitychange', handleVisibilityChange)
-})
-onBeforeUnmount(() => {
-  window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
-  loadRequest++
-  loadController?.abort()
+  start()
 })
 </script>
 
 <template>
-  <div class="page-stack logs-page">
-    <div class="page-toolbar">
-      <div>
-        <h2>journald 日志</h2>
-        <NText depth="3">读取 dae systemd 单元的近期结构化日志</NText>
-      </div>
-      <NSpace align="center">
-        <NCheckbox v-model:checked="autoRefresh">每 5 秒刷新</NCheckbox>
-        <NButton secondary :loading="loading" @click="load()">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>刷新
-        </NButton>
-      </NSpace>
-    </div>
+  <div class="observe-page logs-page">
+    <UiPageHeader title="日志">
+      <template #meta>
+        <span v-if="!loaded" class="sk ui-ph__sk" role="status" aria-label="读取日志" />
+        <UiFacts v-else :facts="facts" />
+      </template>
+      <template #actions>
+        <div class="logs-output">
+          <span class="logs-output__label">输出级别</span>
+          <UiSelect
+            :model-value="outputLevel ?? ''" :options="outputOptions" label="输出级别"
+            :disabled="!outputLevelLoaded || outputLevelSaving" @update:model-value="requestOutputLevel"
+          />
+        </div>
+      </template>
+    </UiPageHeader>
 
-    <NAlert v-if="errorMessage" type="error" closable @close="errorMessage = ''">{{ errorMessage }}</NAlert>
-
-    <section class="log-level-control" aria-label="dae 输出级别">
-      <div class="log-level-status">
-        <NText strong>dae 输出级别</NText>
-        <NTag size="small" :type="outputLevel ? 'info' : 'warning'" :bordered="false">
-          {{ outputLevelLoading ? '读取中' : outputLevel || '无法识别' }}
-        </NTag>
+    <UiCard flush class="log-console">
+      <div class="log-toolbar">
+        <label class="ui-input log-search">
+          <Search :size="16" aria-hidden="true" />
+          <input v-model="search" type="search" placeholder="搜索消息或来源" aria-label="搜索日志" />
+        </label>
+        <UiTabs :model-value="level" :items="levelItems" label="日志级别" variant="segment" class="log-levels" @update:model-value="setLevel" />
       </div>
-      <div class="log-level-actions">
-        <NSelect
-          v-model:value="outputLevelDraft"
-          :options="DAE_LOG_LEVEL_OPTIONS"
-          :disabled="outputLevelLoading || outputLevelSaving"
-          aria-label="选择 dae 输出级别"
-          class="log-output-select"
-        />
-        <NButton
-          secondary
-          :loading="outputLevelSaving"
-          :disabled="outputLevelLoading || outputLevelDraft === outputLevel"
-          @click="confirmOutputLevel"
-        >应用并重载</NButton>
-      </div>
-    </section>
-
-    <NCard class="logs-card" content-style="padding: 0;">
-      <div class="filter-bar">
-        <NInput v-model:value="search" clearable placeholder="搜索日志内容" class="log-search">
-          <template #prefix><NIcon><SearchOutline /></NIcon></template>
-        </NInput>
-        <NSelect v-model:value="level" clearable :options="levelOptions" placeholder="显示全部记录" aria-label="日志显示级别" class="log-select" />
-        <NSelect v-model:value="limit" :options="limitOptions" class="log-limit" @update:value="load()" />
-        <NText depth="3">最新在前 · 显示 {{ filteredEntries.length }} / {{ entries.length }}</NText>
-      </div>
-      <NSpin :show="loading">
-        <div v-if="filteredEntries.length" class="log-stream">
-          <div v-for="(entry, index) in filteredEntries" :key="`${entry.timestamp}-${index}`" class="log-row">
-            <time>{{ formatDateTime(entry.timestamp) }}</time>
-            <NTag size="tiny" :type="levelType(entry)" :bordered="false">{{ entry.level }}</NTag>
-            <span class="log-source">{{ entry.pid ? `PID ${entry.pid}` : entry.unit || 'dae' }}</span>
-            <pre>{{ entry.message }}</pre>
+      <p v-if="errorMessage" class="ui-notice ui-notice--err log-notice" role="alert">
+        <TriangleAlert :size="16" aria-hidden="true" /><span>{{ errorMessage }}</span>
+      </p>
+      <UiSkeleton v-if="!loaded" :lines="8" label="正在读取日志" />
+      <UiEmpty
+        v-else-if="!rows.length" :icon="ScrollText" :title="errorMessage ? '暂时读不到日志' : '还没有日志'"
+        :desc="errorMessage ? '已有的内容会保留，稍后自动重试。' : '服务产生日志后会显示在这里。'"
+      />
+      <UiEmpty v-else-if="!filteredRows.length" :icon="ScrollText" title="没有符合条件的日志" desc="试试换个搜索词或级别。" />
+      <div v-else ref="stream" class="log-stream" tabindex="0" @scroll.passive="onScroll">
+        <UiNewItemsBanner v-if="filteredWaitingCount" class="log-banner" :label="`${filteredWaitingCount} 条新日志`" @show="showWaiting" />
+        <div class="log-head" :class="{ 'has-source': showPid }">
+          <span>时间</span><span v-if="showPid">来源</span><span>消息</span>
+        </div>
+        <div class="log-rows" role="list" aria-label="日志列表">
+          <div
+            v-for="row in filteredRows" :key="row.cursor" v-memo="[row, showPid]" class="log-row"
+            :class="[`log-tone--${row.tone}`, { 'has-source': showPid }]" role="listitem"
+          >
+            <i class="ui-dot log-row__dot" :class="dotClass(row.tone)" aria-hidden="true" />
+            <time class="log-time">{{ row.time }}</time>
+            <span v-if="showPid" class="log-source">{{ sourceLabel(row) }}</span>
+            <span class="log-message"><template v-for="(seg, index) in row.segments" :key="index"><span v-if="seg.key" class="log-key">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></span>
           </div>
         </div>
-        <NEmpty v-else description="没有符合条件的日志" class="empty-state" />
-      </NSpin>
-    </NCard>
+      </div>
+    </UiCard>
   </div>
 </template>

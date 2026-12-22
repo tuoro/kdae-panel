@@ -10,6 +10,7 @@ import {
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import { RouterView } from 'vue-router'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 
 // 主题色从 styles/tokens.css 与 style.css 的别名读取，两边永远是同一份定义。
 // 不写死字面值：否则品牌色与组件库主色会各说各话，页面上同时出现两种强调色。
@@ -41,6 +42,7 @@ const themeOverrides: GlobalThemeOverrides = {
     <NMessageProvider>
       <NDialogProvider>
         <RouterView />
+        <ConfirmDialog />
       </NDialogProvider>
     </NMessageProvider>
   </NConfigProvider>

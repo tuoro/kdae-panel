@@ -196,11 +196,11 @@ func TestDaemonReloadTakesNoServiceName(t *testing.T) {
 
 func TestLogs(t *testing.T) {
 	runner := &fakeRunner{results: map[string]command.Result{
-		"journalctl --unit dae --no-pager --output json --lines 2": {Stdout: "{\"__REALTIME_TIMESTAMP\":\"1000000\",\"PRIORITY\":\"6\",\"MESSAGE\":\"started\",\"_SYSTEMD_UNIT\":\"dae.service\",\"_PID\":\"9\"}\n"},
+		"journalctl --unit dae --no-pager --output json --output-fields MESSAGE,PRIORITY,_PID,_SYSTEMD_UNIT --lines 2": {Stdout: "{\"__REALTIME_TIMESTAMP\":\"1000000\",\"PRIORITY\":\"6\",\"MESSAGE\":\"started\",\"_SYSTEMD_UNIT\":\"dae.service\",\"_PID\":\"9\"}\n"},
 	}, errors: map[string]error{}}
 	manager, _ := NewManagerWithRunner("dae", "systemctl", "journalctl", runner, time.Second)
 
-	entries, err := manager.Logs(context.Background(), 2)
+	entries, err := manager.ReadLogs(context.Background(), LogQuery{Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,12 +337,16 @@ func TestReadLogsUsesCursorAndCarriesItBack(t *testing.T) {
 	}
 }
 
-func TestLogEntryCursorIsNotSerialized(t *testing.T) {
+func TestLogEntryCursorIsSerialized(t *testing.T) {
 	encoded, err := json.Marshal(LogEntry{Message: "x", Cursor: "s=secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(encoded), "s=secret") || strings.Contains(string(encoded), "cursor") {
-		t.Fatalf("游标不应出现在对外的日志接口里: %s", encoded)
+	var payload map[string]any
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["cursor"] != "s=secret" {
+		t.Fatalf("游标应随日志对外输出，供客户端以 after 继续读取: %s", encoded)
 	}
 }

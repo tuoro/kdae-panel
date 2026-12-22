@@ -226,7 +226,7 @@ func (e nativeAPIEnabler) restart(ctx context.Context) error {
 }
 
 func (e nativeAPIEnabler) explain(ctx context.Context, err error, since time.Time) error {
-	if entries, logErr := e.host.Logs(ctx, 80); logErr == nil {
+	if entries, logErr := e.host.ReadLogs(ctx, host.LogQuery{Limit: 80}); logErr == nil {
 		return daediag.ExplainGeoFailure(err, entries, since)
 	}
 	return err

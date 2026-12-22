@@ -927,7 +927,7 @@ func (i *Installer) restart(ctx context.Context) error {
 }
 
 type serviceLogReader interface {
-	Logs(context.Context, int) ([]host.LogEntry, error)
+	ReadLogs(context.Context, host.LogQuery) ([]host.LogEntry, error)
 }
 
 func (i *Installer) explainRestartFailure(ctx context.Context, startedAt time.Time, cause error) error {
@@ -937,7 +937,7 @@ func (i *Installer) explainRestartFailure(ctx context.Context, startedAt time.Ti
 	}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	entries, err := reader.Logs(logCtx, 80)
+	entries, err := reader.ReadLogs(logCtx, host.LogQuery{Limit: 80})
 	if err != nil {
 		return cause
 	}
