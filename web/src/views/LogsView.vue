@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Search, ScrollText, TriangleAlert } from '@lucide/vue'
 import { useMessage } from 'naive-ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -26,7 +26,7 @@ const storedLevel = window.sessionStorage.getItem(levelStorageKey)
 const initialLevel = storedLevel === 'trace' ? 'debug' : storedLevel && levelValues.has(storedLevel as LogLevelFilter) ? storedLevel as LogLevelFilter : 'all'
 const level = ref<LogLevelFilter>(initialLevel)
 const outputLevel = ref<DaeLogLevel | null>(null)
-const outputLevelState = ref<'loading' | 'error' | 'ready'>('loading')
+const outputLevelLoaded = ref(false)
 const outputLevelSaving = ref(false)
 const {
   rows, waiting, loaded, error: errorMessage, start, stop, poll, applyWaiting,
@@ -37,7 +37,7 @@ const levelItems: UiTabItem[] = [
   { value: 'info', label: '信息' }, { value: 'debug', label: '调试' },
 ]
 const outputOptions = computed(() => {
-  if (outputLevelState.value !== 'ready') return [{ label: '—', value: '', disabled: true }]
+  if (!outputLevelLoaded.value) return [{ label: '—', value: '', disabled: true }]
   if (outputLevel.value === null) return [{ label: '无法识别', value: '', disabled: true }, ...DAE_LOG_LEVEL_OPTIONS]
   return DAE_LOG_LEVEL_OPTIONS
 })
@@ -82,18 +82,17 @@ function showWaiting(): void {
 }
 
 async function loadOutputLevel(): Promise<void> {
-  outputLevelState.value = 'loading'
+  outputLevelLoaded.value = false
   try {
     outputLevel.value = await loadDaeLogLevel()
-    outputLevelState.value = 'ready'
+    outputLevelLoaded.value = true
   } catch (error) {
     outputLevel.value = null
-    outputLevelState.value = 'error'
     message.error(error instanceof Error ? error.message : '读取 dae 输出级别失败')
   }
 }
 async function requestOutputLevel(value: string): Promise<void> {
-  if (outputLevelState.value !== 'ready') return
+  if (!outputLevelLoaded.value) return
   const next = value as DaeLogLevel
   if (!next || next === outputLevel.value) return
   const ok = await confirm.ask({
@@ -120,7 +119,6 @@ onMounted(() => {
   void loadOutputLevel()
   start()
 })
-onBeforeUnmount(stop)
 </script>
 
 <template>
@@ -134,8 +132,8 @@ onBeforeUnmount(stop)
         <div class="logs-output">
           <span class="logs-output__label">输出级别</span>
           <UiSelect
-            :model-value="outputLevelState === 'ready' ? outputLevel ?? '' : ''" :options="outputOptions" label="输出级别"
-            :disabled="outputLevelState !== 'ready' || outputLevelSaving" @update:model-value="requestOutputLevel"
+            :model-value="outputLevel ?? ''" :options="outputOptions" label="输出级别"
+            :disabled="!outputLevelLoaded || outputLevelSaving" @update:model-value="requestOutputLevel"
           />
         </div>
       </template>

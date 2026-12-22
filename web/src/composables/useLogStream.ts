@@ -17,7 +17,8 @@ export function useLogStream(isAtTop: () => boolean) {
   async function read(signal: AbortSignal, after?: string): Promise<LogRow[]> {
     const query = `limit=${LOG_FETCH_LIMIT}${after ? `&after=${encodeURIComponent(after)}` : ''}`
     const entries = await getJSON<LogEntry[]>(`/api/v1/logs?${query}`, { signal, timeoutMs: SLOW_POLL_TIMEOUT_MS })
-    return [...entries].reverse().map((entry) => toLogRow(entry)).slice(0, LOG_FETCH_LIMIT)
+    // 数组是刚解析出来的；后端已把上限夹到 500，直接倒序成最新在前。
+    return entries.reverse().map((entry) => toLogRow(entry))
   }
 
   function applyWaiting(): void {

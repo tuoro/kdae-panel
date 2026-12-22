@@ -2,7 +2,8 @@
 .observe-page { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4); }
 .logs-page { --log-line: calc(var(--s-5) - var(--s-1)); --logs-min: calc(var(--s-8) * 8 + var(--s-2)); min-height: var(--logs-min); }
 @media (min-width: 861px) { .logs-page { height: calc(100dvh - var(--s-6) - var(--s-7)); } }
-@media (max-width: 860px) { .logs-page { --logs-min: calc(var(--s-8) * 6 + var(--s-7) - var(--s-3)); height: calc(100dvh - var(--app-header-height) - var(--mobile-nav-height) - var(--s-4) - var(--s-6) - var(--h-md) - 1px); min-height: var(--logs-min); } }
+@media (max-width: 860px) { .logs-page { --logs-min: calc(var(--s-8) * 6 + var(--s-7) - var(--s-3)); --logs-tabs-height: calc(var(--t-3) * var(--lh-base) + var(--s-3) + 1px); height: calc(100dvh - var(--app-header-height) - var(--mobile-nav-height) - var(--s-4) - var(--s-6) - var(--logs-tabs-height)); min-height: var(--logs-min); } }
+@media (max-width: 640px) { .logs-page { --logs-tabs-height: calc(var(--h-md) + 1px); } }
 .logs-output { display: inline-flex; align-items: center; gap: var(--s-2); }
 .logs-output__label { color: var(--l-ink-2); font-size: var(--t-2); white-space: nowrap; }
 .log-console { flex: 1 1 auto; min-height: 0; overflow: hidden; border: 0; border-radius: var(--r-3); background: var(--l-surface); box-shadow: var(--shadow-card); }
