@@ -7,6 +7,7 @@ describe('useJobPolling', () => {
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('进行中持续轮询，任务结束时回调一次并停止', async () => {
@@ -83,5 +84,53 @@ describe('useJobPolling', () => {
     polling.start()
     await vi.advanceTimersByTimeAsync(500)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('刷新失败不会卡住后续轮询', async () => {
+    let calls = 0
+    const refresh = vi.fn(async () => {
+      calls++
+      if (calls === 1) throw new Error('boom')
+    })
+    const polling = useJobPolling({ refresh, phase: () => 'downloading', onSettled: () => {}, intervalMs: 100 })
+
+    polling.start()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    polling.dispose()
+  })
+
+  it('切回前台时中止卡住的旧请求并立刻重拉', async () => {
+    const listeners = new Set<() => void>()
+    const fakeDocument = {
+      visibilityState: 'visible',
+      addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+        if (typeof listener === 'function') listeners.add(listener as () => void)
+      },
+      removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+        if (typeof listener === 'function') listeners.delete(listener as () => void)
+      },
+    }
+    vi.stubGlobal('document', fakeDocument)
+    const signals: AbortSignal[] = []
+    const refresh = vi.fn((signal: AbortSignal) => {
+      signals.push(signal)
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      })
+    })
+    const polling = useJobPolling({ refresh, phase: () => 'downloading', onSettled: () => {}, intervalMs: 100 })
+    polling.start()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(signals[0].aborted).toBe(false)
+
+    for (const listener of listeners) listener()
+    expect(signals[0].aborted).toBe(true)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(signals[1].aborted).toBe(false)
+
+    polling.dispose()
+    expect(signals[1].aborted).toBe(true)
   })
 })

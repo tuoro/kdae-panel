@@ -61,7 +61,10 @@ let refreshTimer: number | undefined
 let snapshotTimer: number | undefined
 let clockTimer: number | undefined
 let snapshotInFlight = false
-let reloadQueued = false
+let loadRequest = 0
+let snapshotRequest = 0
+let loadController: AbortController | undefined
+let snapshotController: AbortController | undefined
 
 const limitOptions = [100, 200, 500, 1000, 2000].map((value) => ({ label: `${value} 条`, value }))
 const windowOptions = [
@@ -371,23 +374,33 @@ function toggleSort() {
 
 async function load(silent = false) {
   if (refreshing.value) {
-    if (!silent) reloadQueued = true
-    return
+    if (silent) return
+    loadRequest++
+    loadController?.abort()
+    loadController = undefined
   }
+  const ticket = ++loadRequest
+  const controller = new AbortController()
+  loadController = controller
   refreshing.value = true
   if (!silent && !data.value) loading.value = true
   try {
-    data.value = await getJSON<ConnectionsResponse>(`/api/v1/connections?limit=${limit.value}&window=${windowMinutes.value}`)
+    const next = await getJSON<ConnectionsResponse>(
+      `/api/v1/connections?limit=${limit.value}&window=${windowMinutes.value}`,
+      { signal: controller.signal },
+    )
+    if (ticket !== loadRequest) return
+    data.value = next
     errorMessage.value = ''
   } catch (error) {
+    if (ticket !== loadRequest) return
     errorMessage.value = error instanceof Error ? error.message : '读取连接活动失败'
     if (!silent) message.error(errorMessage.value)
   } finally {
-    refreshing.value = false
-    loading.value = false
-    if (reloadQueued) {
-      reloadQueued = false
-      void load(true)
+    if (ticket === loadRequest) {
+      loadController = undefined
+      refreshing.value = false
+      loading.value = false
     }
   }
 }
@@ -399,9 +412,12 @@ async function load(silent = false) {
 async function loadSnapshot() {
   if (snapshotInFlight || !data.value) return
   snapshotInFlight = true
+  const ticket = ++snapshotRequest
+  const controller = new AbortController()
+  snapshotController = controller
   try {
-    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot')
-    if (!data.value) return
+    const snapshot = await getJSON<ConnectionSnapshot>('/api/v1/connections/snapshot', { signal: controller.signal })
+    if (ticket !== snapshotRequest || !data.value) return
     data.value = {
       ...data.value,
       snapshotAt: snapshot.snapshotAt,
@@ -414,7 +430,10 @@ async function loadSnapshot() {
   } catch {
     // 快照失败不该打断流水：完整轮询仍会在 5 秒后纠正这里的状态
   } finally {
-    snapshotInFlight = false
+    if (ticket === snapshotRequest) {
+      snapshotInFlight = false
+      snapshotController = undefined
+    }
   }
 }
 
@@ -447,8 +466,23 @@ function confirmConnectionHistory() {
   })
 }
 
+// 切回前台时不等卡住的旧请求超时：中止它们并立刻按当前条件重新拉取。
+function refreshStuckRequests() {
+  loadRequest++
+  loadController?.abort()
+  loadController = undefined
+  snapshotRequest++
+  snapshotController?.abort()
+  snapshotController = undefined
+  snapshotInFlight = false
+  refreshing.value = false
+  loading.value = false
+  void load(data.value !== null)
+  void loadSnapshot()
+}
+
 function handleVisibilityChange() {
-  if (document.visibilityState === 'visible' && autoRefresh.value) void load(true)
+  if (document.visibilityState === 'visible' && autoRefresh.value) refreshStuckRequests()
 }
 
 onMounted(() => {
@@ -467,6 +501,10 @@ onBeforeUnmount(() => {
   window.clearInterval(snapshotTimer)
   window.clearInterval(clockTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  loadRequest++
+  snapshotRequest++
+  loadController?.abort()
+  snapshotController?.abort()
 })
 </script>
 

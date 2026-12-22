@@ -20,47 +20,85 @@ export class APIError extends Error {
   }
 }
 
+/** 读取类请求的默认超时。接口在本地，正常毫秒级返回；超时后下一次轮询会重新发起。 */
+export const READ_TIMEOUT_MS = 10_000
+
+export interface APIRequestOptions extends RequestInit {
+  /** 超过该毫秒数仍没完成就中止请求；0 表示不设超时。 */
+  timeoutMs?: number
+}
+
 let csrfToken = ''
 
 export function setCSRFToken(token: string): void {
   csrfToken = token
 }
 
-export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const method = (options.method || 'GET').toUpperCase()
-  const headers = new Headers(options.headers)
-  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+export async function apiRequest<T>(path: string, options: APIRequestOptions = {}): Promise<T> {
+  const { timeoutMs = 0, signal, ...requestOptions } = options
+  const method = (requestOptions.method || 'GET').toUpperCase()
+  const headers = new Headers(requestOptions.headers)
+  if (requestOptions.body && !(requestOptions.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
     headers.set('X-CSRF-Token', csrfToken)
   }
 
-  const response = await fetch(path, {
-    ...options,
-    method,
-    headers,
-    credentials: 'same-origin',
-  })
-  if (response.status === 204) {
-    return undefined as T
+  const controller = new AbortController()
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+  }
+  const abortFromCaller = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', abortFromCaller, { once: true })
   }
 
-  const contentType = response.headers.get('Content-Type') || ''
-  const body = contentType.includes('application/json')
-    ? await response.json()
-    : { error: { message: await response.text() } }
-  if (!response.ok) {
-    if (response.status === 401 && !path.startsWith('/api/v1/auth/')) {
-      window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired'))
+  try {
+    const response = await fetch(path, {
+      ...requestOptions,
+      method,
+      headers,
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (response.status === 204) {
+      return undefined as T
     }
-    throw new APIError(response.status, body as APIErrorBody)
+
+    const contentType = response.headers.get('Content-Type') || ''
+    const body = contentType.includes('application/json')
+      ? await response.json()
+      : { error: { message: await response.text() } }
+    if (!response.ok) {
+      if (response.status === 401 && !path.startsWith('/api/v1/auth/')) {
+        window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired'))
+      }
+      throw new APIError(response.status, body as APIErrorBody)
+    }
+    return body as T
+  } catch (error) {
+    if (timedOut) {
+      throw new APIError(0, { error: { code: 'request_timeout', message: '请求超时，请稍后重试' } })
+    }
+    if (signal?.aborted) {
+      throw new APIError(0, { error: { code: 'request_aborted', message: '请求已取消' } })
+    }
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    if (signal) signal.removeEventListener('abort', abortFromCaller)
   }
-  return body as T
 }
 
-export function getJSON<T>(path: string): Promise<T> {
-  return apiRequest<T>(path)
+export function getJSON<T>(path: string, options: Pick<APIRequestOptions, 'signal' | 'timeoutMs'> = {}): Promise<T> {
+  return apiRequest<T>(path, { ...options, timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS })
 }
 
 export function postJSON<T>(path: string, payload?: unknown): Promise<T> {

@@ -62,7 +62,7 @@ const githubStatus = ref<GitHubCredentialStatus | null>(null)
 let unmounted = false
 
 const installPolling = useJobPolling({
-  refresh: () => loadStatus(),
+  refresh: (signal) => loadStatus(signal),
   phase: () => job.value?.phase,
   onSettled: (phase) => {
     if (phase === 'done') {
@@ -147,10 +147,11 @@ const uninstallHint = computed(() => {
 const purgeConfig = ref(false)
 const purgeGeo = ref(false)
 
-async function loadStatus() {
+async function loadStatus(signal?: AbortSignal) {
   try {
     const payload = await getJSON<{ status: InstallStatus; job: InstallJob; provision?: InstallProvision }>(
       '/api/v1/dae/install',
+      { signal },
     )
     status.value = payload.status
     job.value = payload.job
@@ -164,6 +165,7 @@ async function loadStatus() {
     loadError.value = ''
     disabled.value = false
   } catch (error) {
+    if (signal?.aborted) return
     if (error instanceof APIError && error.code === 'dae_install_disabled') {
       disabled.value = true
       loadError.value = error.message
@@ -187,6 +189,8 @@ async function loadVersions() {
   try {
     const payload = await getJSON<{ versions: UpstreamVersion[] }>(
       `/api/v1/dae/versions?source=${requested}&limit=30`,
+      // 版本列表要访问 GitHub，慢是正常的，不套用读取超时。
+      { timeoutMs: 0 },
     )
     if (ticket !== versionRequest || unmounted) return
     versions.value = payload.versions

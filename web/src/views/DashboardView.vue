@@ -57,6 +57,8 @@ const trafficError = ref('')
 const now = ref(Date.now())
 let clockTimer: number | undefined
 let pollTimer: number | undefined
+let pollController: AbortController | undefined
+let pollInFlight = false
 
 const running = computed(() => service.value?.activeState === 'active')
 const suspended = computed(() => service.value?.suspended === true)
@@ -272,11 +274,11 @@ const attention = computed<AttentionItem[]>(() => {
 
 /* ---------- 数据加载 ---------- */
 
-async function refreshCore(silent: boolean) {
+async function refreshCore(silent: boolean, signal?: AbortSignal) {
   const [serviceResult, daeResult, configResult] = await Promise.allSettled([
-    getJSON<ServiceStatus>('/api/v1/service'),
-    getJSON<DaeReport>('/api/v1/dae/capabilities'),
-    getJSON<ConfigDocument>('/api/v1/config'),
+    getJSON<ServiceStatus>('/api/v1/service', { signal }),
+    getJSON<DaeReport>('/api/v1/dae/capabilities', { signal }),
+    getJSON<ConfigDocument>('/api/v1/config', { signal }),
   ])
   if (serviceResult.status === 'fulfilled') {
     service.value = serviceResult.value
@@ -292,13 +294,15 @@ async function refreshCore(silent: boolean) {
   }
 }
 
-async function refreshTraffic() {
+async function refreshTraffic(signal?: AbortSignal) {
   try {
     traffic.value = await getJSON<ConnectionsResponse>(
       `/api/v1/connections?window=${TRAFFIC_WINDOW_MINUTES}&buckets=${TRAFFIC_BUCKETS}&limit=${TRAFFIC_ENTRY_LIMIT}`,
+      { signal },
     )
     trafficError.value = ''
   } catch (error) {
+    if (signal?.aborted) return
     trafficError.value = error instanceof Error ? error.message : '读取连接活动失败'
   }
 }
@@ -309,7 +313,7 @@ async function refreshAttention() {
   const [geoResult, diagResult, updateResult] = await Promise.allSettled([
     getJSON<GeoStatus>('/api/v1/dae/geo'),
     getJSON<DiagnosticReport>('/api/v1/diagnostics/report'),
-    getJSON<PanelUpdatePayload>('/api/v1/panel/update'),
+    getJSON<PanelUpdatePayload>('/api/v1/panel/update', { timeoutMs: 0 }),
   ])
   if (geoResult.status === 'fulfilled') geo.value = geoResult.value
   if (diagResult.status === 'fulfilled') diagnostics.value = diagResult.value
@@ -339,7 +343,16 @@ async function probeLatency(force = false) {
   }
 }
 
+function cancelPoll() {
+  if (!pollController) return
+  const controller = pollController
+  pollController = undefined
+  pollInFlight = false
+  controller.abort()
+}
+
 async function refreshAll(silent = false) {
+  cancelPoll()
   if (silent) refreshing.value = true
   else loading.value = true
   await Promise.all([refreshCore(silent), refreshTraffic()])
@@ -350,12 +363,22 @@ async function refreshAll(silent = false) {
 }
 
 async function poll() {
-  if (document.visibilityState !== 'visible') return
+  if (document.visibilityState !== 'visible' || pollInFlight) return
+  pollInFlight = true
+  const controller = new AbortController()
+  pollController = controller
   refreshing.value = true
-  await Promise.all([refreshCore(true), refreshTraffic()])
-  refreshing.value = false
+  try {
+    await Promise.all([refreshCore(true, controller.signal), refreshTraffic(controller.signal)])
+  } finally {
+    if (pollController === controller) {
+      pollController = undefined
+      pollInFlight = false
+      refreshing.value = false
+    }
+  }
   // 命中节点变了就重新探：缓存按 host:port 做键，新节点自然没有条目。
-  void probeLatency()
+  if (!controller.signal.aborted) void probeLatency()
 }
 
 /* ---------- 动作 ---------- */
@@ -421,7 +444,10 @@ function onMoreAction(key: string) {
 }
 
 function onVisibility() {
-  if (document.visibilityState === 'visible') void poll()
+  if (document.visibilityState !== 'visible') return
+  // 切回前台不等卡住的旧请求超时：中止旧轮询后立刻重拉。
+  cancelPoll()
+  void poll()
 }
 
 onMounted(() => {
@@ -435,6 +461,7 @@ onBeforeUnmount(() => {
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
   if (pollTimer !== undefined) window.clearInterval(pollTimer)
   document.removeEventListener('visibilitychange', onVisibility)
+  cancelPoll()
 })
 
 // 分组或命中节点变化后补探新目标；缓存让这里不会变成重复发包。

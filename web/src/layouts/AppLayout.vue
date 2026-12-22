@@ -144,7 +144,7 @@ const updateDismissed = ref(false)
 
 async function checkUpdate() {
   try {
-    update.value = await getJSON<PanelUpdatePayload>('/api/v1/panel/update')
+    update.value = await getJSON<PanelUpdatePayload>('/api/v1/panel/update', { timeoutMs: 0 })
   } catch {
     update.value = null
   }
