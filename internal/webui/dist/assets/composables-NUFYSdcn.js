@@ -1,0 +1,1 @@
+import{An as e,T as t,zr as n}from"./index-D2f9hzQb.js";function r(){let r=n(t,null);return r===null&&e(`use-dialog`,`No outer <n-dialog-provider /> founded.`),r}export{r as t};

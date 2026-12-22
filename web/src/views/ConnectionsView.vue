@@ -458,7 +458,7 @@ function confirmConnectionHistory() {
   dialog.warning({
     title: '启用连接建立流水',
     content: targetLevel === 'debug'
-      ? '当前 kdae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     positiveText: `切换为 ${targetLevel}`,
     negativeText: '取消',
@@ -544,7 +544,7 @@ onBeforeUnmount(() => {
     <NAlert v-else-if="historySuppressed" type="warning">
       <div class="connection-log-level-alert">
         <span v-if="debugHistoryRequired">
-          当前 kdae 将连接建立流水写入 <code>debug</code>；当前输出级别为 <code>{{ data?.logLevel }}</code>，不会产生可读取的流水。
+          当前 dae 将连接建立流水写入 <code>debug</code>；当前输出级别为 <code>{{ data?.logLevel }}</code>，不会产生可读取的流水。
           启用 debug 会增加日志量和运行开销；实时 socket 统计仍可使用。
         </span>
         <span v-else>当前 dae 输出级别为 <code>{{ data?.logLevel }}</code>，不会产生连接建立流水；实时 socket 统计仍可使用。</span>

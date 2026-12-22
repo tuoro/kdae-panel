@@ -407,7 +407,7 @@ function enableTelemetry() {
   dialog.warning({
     title: '启用连接建立流水',
     content: level === 'debug'
-      ? '当前 kdae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     positiveText: `切换为 ${level}`,
     negativeText: '取消',

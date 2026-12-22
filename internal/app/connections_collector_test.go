@@ -76,7 +76,7 @@ func newCollectorTracker(t *testing.T, journal *fakeJournal, daeService DaeServi
 	if daeService == nil {
 		daeService = stubDaeService{}
 	}
-	return registerConnectionRoutes(http.NewServeMux(), daeService, journal, nil, nil,
+	return registerConnectionRoutes(http.NewServeMux(), daeService, journal, nil,
 		&stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}, nil, nil)
 }
 

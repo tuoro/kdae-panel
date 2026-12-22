@@ -194,7 +194,7 @@ Geo 管理与 dae 版本管理相互独立：只写数据文件，不碰二进�
 - 面板启动后在后台持续采集，不依赖有人打开页面：先回填 journald 里最近一批（至多 1 万条），之后每 10 秒按 journald 游标接着读，不重不漏；积压超过一批时分批追上。页面请求时若数据超过 2 秒，会先补采一次。
 - 曲线与总数用按秒计数（保留 24 小时，约 340 KB），明细与分布另存最多 2000 条。两者分开，曲线不会被明细上限截短；明细被挤掉一部分时响应带 `truncated`。
 - 只读 `--output-fields` 指定的四个字段：命令输出上限 8 MiB，完整记录约 1 KB，单批一万条会超限。回填刻意不用 `--since`——它与 `--lines` 组合时的语义因 systemd 版本而异，积压时会留下察觉不到的缺口。
-- 官方 dae 和旧版 kdae 在 `info` 级别输出连接事件，kdae 从 `unstable-20260825.r1148.502d97` 起降到 `debug`。面板按版本和安装记录判断，只对确认的 kdae 接收当前 MainPID 的 `debug` 事件，避免把其他调试输出算成连接。
+- 连接日志级别随版本变化：官方 dae v2.1.0 起、kdae 从 `unstable-20260825.r1148.502d97` 起把新建连接写到 `debug`，更早版本是 `info`。接收端不看版本和安装记录，当前 MainPID 的 `info` 与 `debug` 连接行都收；`debug` 行必须带目标 `ip`——kdae 的 DNS 路由调试行（`control/dns_controller_forwarder.go`）虽然也含 `<->`、`network`、`outbound`，但没有 `ip`，不算连接。版本判断只用于 `requiredLogLevel` 提示：确认是更早版本才返回 `info`，认不出版本默认 `debug`。
 - debug 级日志量很大，Debian 系又默认让 rsyslog 把它再抄进没有大小上限的 `/var/log/syslog`。面板启动后会补一条 rsyslog 规则，让 dae 的日志只留在 journald（`internal/syslogrule`）。规则由 systemd 的一次性任务写入，不放宽面板单元的沙箱，因此只替换二进制的自升级也能生效。
 - 日志行有两种格式，面板都认（`internal/logfmt`）：dae v1 是 logfmt（`level=info msg="源 <-> 目标" dialer=…`）；官方 dae 从 v2.0.0、kdae 从 2026-10-05 起改为行首大写级别、字段值不加引号（`DEBUG 源 <-> 目标 dialer=香港 01 …`）。新格式的值可能含空格，字段按键名递减从右往左切，正文里夹带的伪字段盖不过 dae 写入的真实字段。运行日志的级别筛选和诊断页的近期异常日志也依赖同一套解析。
 - 认不出格式、但原文明显是连接日志的行计入 `dropped`，页面会提示「日志格式可能已经变化」。

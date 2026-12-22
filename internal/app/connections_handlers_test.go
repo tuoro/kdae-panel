@@ -17,9 +17,7 @@ import (
 	"github.com/tuoro/kdae-panel/internal/configstore"
 	"github.com/tuoro/kdae-panel/internal/dae"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
-	"github.com/tuoro/kdae-panel/internal/daeinstall"
 	"github.com/tuoro/kdae-panel/internal/host"
-	"github.com/tuoro/kdae-panel/internal/upstream"
 )
 
 type stubConnectionSnapshotter struct {
@@ -78,7 +76,7 @@ func TestConnectionsEndpoint(t *testing.T) {
 	}
 	if snapshotter.pid != 42 || !response.SnapshotOK || !response.ServiceRunning ||
 		response.SocketWindowSeconds != int(daeconn.RecentSampleWindow/time.Second) || !response.LogsOK || response.LogLevel != "warn" ||
-		response.RequiredLogLevel != connectionInfoLogLevel ||
+		response.RequiredLogLevel != connectionDebugLogLevel ||
 		response.Summary.OutboundTCP != 2 || response.Summary.UDPSockets != 1 ||
 		response.Summary.SampledTCPPeak != 4 || response.Summary.SampledUDPPeak != 2 || response.Summary.WindowEvents != 2 ||
 		response.Summary.WindowClients != 1 || response.Summary.WindowTargets != 1 {
@@ -147,50 +145,83 @@ func TestConnectionsEndpointAcceptsCurrentKdaeDebugEvents(t *testing.T) {
 	}
 }
 
-func TestConnectionLogLevelFor(t *testing.T) {
-	matchingVersion := "dae version unstable-20260830.r1155.ea50cdf"
+func TestConnectionsEndpointAcceptsCurrentDebugWithoutInstallRecord(t *testing.T) {
+	timestamp := time.Now().UTC().Add(-time.Minute)
 	tests := []struct {
-		name      string
-		version   string
-		state     *daeinstall.State
-		wantLevel string
+		name    string
+		version string
 	}{
-		{name: "官方稳定版", version: "dae version v0.10.0", wantLevel: connectionInfoLogLevel},
-		{
-			name: "旧版 kdae", version: "dae version unstable-20260824.r1147.bba4dca",
-			state:     &daeinstall.State{Source: upstream.SourceKdae, Version: "dae version unstable-20260824.r1147.bba4dca"},
-			wantLevel: connectionInfoLogLevel,
-		},
-		{
-			name: "首个变更提交无需旧账本", version: "dae version unstable-20260825.r1148.502d97",
-			wantLevel: connectionDebugLogLevel,
-		},
-		{
-			name: "面板管理的后续 kdae", version: matchingVersion,
-			state:     &daeinstall.State{Source: upstream.SourceKdae, Version: matchingVersion},
-			wantLevel: connectionDebugLogLevel,
-		},
-		{
-			name: "后续 kdae 可按提交核对", version: matchingVersion,
-			state:     &daeinstall.State{Source: upstream.SourceKdae, Label: "ea50cdf"},
-			wantLevel: connectionDebugLogLevel,
-		},
-		{name: "无来源账本的后续构建", version: matchingVersion, wantLevel: connectionInfoLogLevel},
-		{
-			name: "官方来源不能凭 revision 开启", version: matchingVersion,
-			state:     &daeinstall.State{Source: upstream.SourceOfficial, Version: matchingVersion},
-			wantLevel: connectionInfoLogLevel,
-		},
-		{
-			name: "运行版本与账本不一致", version: matchingVersion,
-			state:     &daeinstall.State{Source: upstream.SourceKdae, Version: "dae version unstable-20260829.r1154.deadbee", Label: "deadbee"},
-			wantLevel: connectionInfoLogLevel,
-		},
-		{name: "畸形版本", version: "dae version unstable-r1155.not-hex", wantLevel: connectionInfoLogLevel},
+		{name: "kdae dd083f", version: "dae version unstable-20261218.r1635.dd083f"},
+		{name: "官方 v2.1.3", version: "dae version v2.1.3"},
+		{name: "认不出版本默认 debug", version: "dae version dev"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			level := connectionLogLevelFor(test.version, test.state)
+			hostService := &stubHostService{
+				status: host.Status{MainPID: 42, ActiveState: "active"},
+				logs: []host.LogEntry{
+					{
+						Timestamp: timestamp,
+						PID:       "42",
+						Message:   "DEBUG 192.0.2.23:4567 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com",
+					},
+					{
+						Timestamp: timestamp.Add(time.Second),
+						PID:       "42",
+						Message:   "DEBUG 192.0.2.23:4568 <-> 203.0.113.8:53 dialer=tokyo dscp=0 mac=00:11:22:33:44:55 network=udp4 outbound=proxy pname=curl policy=min_moving_avg _qname=example.com qtype=A",
+					},
+					{
+						Timestamp: timestamp.Add(2 * time.Second),
+						PID:       "41",
+						Message:   "DEBUG 192.0.2.23:4569 <-> stale.example:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 network=tcp4 outbound=proxy",
+					},
+				},
+			}
+			application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
+				Dae:           stubDaeService{report: dae.Report{Available: true, Version: test.version}},
+				Host:          hostService,
+				Configuration: stubConfigurationService{document: configstore.Document{Content: "global { log_level: debug }"}},
+				Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorder := httptest.NewRecorder()
+			application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+			}
+			var response connectionsResponse
+			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if response.RequiredLogLevel != connectionDebugLogLevel || len(response.Entries) != 1 ||
+				response.Entries[0].Target != "example.com:443" || response.Summary.WindowEvents != 1 {
+				t.Fatalf("当前进程 debug 连接流水处理异常: %+v", response)
+			}
+		})
+	}
+}
+
+func TestConnectionLogLevelFor(t *testing.T) {
+	tests := []struct {
+		name      string
+		version   string
+		wantLevel string
+	}{
+		{name: "官方 v0.10.0", version: "dae version v0.10.0", wantLevel: connectionInfoLogLevel},
+		{name: "官方 v2.0.0", version: "dae version v2.0.0", wantLevel: connectionInfoLogLevel},
+		{name: "官方 v2.1.0", version: "dae version v2.1.0", wantLevel: connectionDebugLogLevel},
+		{name: "官方 v2.1.3", version: "dae version v2.1.3", wantLevel: connectionDebugLogLevel},
+		{name: "旧版 kdae", version: "dae version unstable-20260824.r1147.bba4dca", wantLevel: connectionInfoLogLevel},
+		{name: "kdae 首个变更", version: "dae version unstable-20260825.r1148.502d97", wantLevel: connectionDebugLogLevel},
+		{name: "后续 kdae", version: "dae version unstable-20260830.r1155.ea50cdf", wantLevel: connectionDebugLogLevel},
+		{name: "认不出版本默认 debug", version: "dae version dev", wantLevel: connectionDebugLogLevel},
+		{name: "畸形版本默认 debug", version: "dae version unstable-r1155.not-hex", wantLevel: connectionDebugLogLevel},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			level := connectionLogLevelFor(test.version)
 			if level != test.wantLevel {
 				t.Fatalf("级别 = %q, want %q", level, test.wantLevel)
 			}

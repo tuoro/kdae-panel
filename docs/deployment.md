@@ -153,7 +153,7 @@ sudo systemctl restart kdae-panel
 
 ## dae 日志的磁盘占用
 
-Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。新版 kdae 只在 `debug` 级别输出连接流水，没有使用 API 时要打开它，第二份就可能写满系统盘。
+Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。官方 dae 自 v2.1.0、kdae 自 r1148 起只在 `debug` 级别输出连接流水，没有使用 API 时要打开它，第二份就可能写满系统盘。
 
 面板启动后会写入 `/etc/rsyslog.d/10-kdae-panel.conf` 并重启一次 rsyslog，让 dae 的日志**只保留在 journald**。dae 不重启，`debug` 可以一直开着，其他程序的日志不受影响。自升级后的面板同样会自动补上这条规则。
 

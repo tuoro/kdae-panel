@@ -21,12 +21,10 @@ type LogLine struct {
 	PID       string
 }
 
-// ParseOptions 描述当前运行版本允许采用的连接日志契约。AcceptDebug 只应在
-// 已确认运行版本把“新建连接”降为 debug 时开启；CurrentPID 把这些 debug 行
-// 限定在当前 dae 进程，避免版本切换前的旧日志污染新契约。
+// ParseOptions 描述连接日志的接收边界。CurrentPID 把 debug 行限定在当前 dae 进程，
+// 避免版本切换前的旧调试日志污染当前契约。
 type ParseOptions struct {
-	AcceptDebug bool
-	CurrentPID  string
+	CurrentPID string
 }
 
 // Event 是 dae 在连接建立时输出的元数据。
@@ -60,9 +58,9 @@ const (
 
 const connectionMarker = " <-> "
 
-// Parse 从日志中筛出当前版本可证明为“新建连接”的事件。info 始终可接收；
-// debug 只有显式启用且来自当前 dae PID 时才接收。dropped 只统计形似连接事件、
-// 但不符合当前格式的行，便于在上游日志格式变化时暴露兼容性问题。
+// Parse 从日志中筛出“新建连接”事件。info 始终可接收；debug 只要来自当前 dae PID
+// 且带目标 ip 也接收。dropped 只统计形似连接事件、但不符合当前格式的行，便于在
+// 上游日志格式变化时暴露兼容性问题。
 func Parse(lines []LogLine, options ParseOptions) (events []Event, dropped int) {
 	events, droppedAt := ParseDetailed(lines, options)
 	return events, len(droppedAt)
@@ -102,10 +100,9 @@ func acceptedConnectionLevel(fields map[string]string, pid string, options Parse
 	if fields["level"] == "info" {
 		return true
 	}
-	// kdae 的 DNS 路由调试行也带 <->、network 和 outbound，但只有真正的
-	// TCP/UDP 新建连接行带目标 ip。这里保留旧 info 契约，只对新增的 debug
-	// 分支要求这个区分字段，避免把每次 DNS 查询计成一条连接。
-	return fields["level"] == "debug" && fields["ip"] != "" && options.AcceptDebug &&
+	// kdae 的 DNS 路由调试行（control/dns_controller_forwarder.go）也带 <->、network
+	// 和 outbound，但只有真正的 TCP/UDP 新建连接行带目标 ip，避免把 DNS 查询计成连接。
+	return fields["level"] == "debug" && fields["ip"] != "" &&
 		options.CurrentPID != "" && pid == options.CurrentPID
 }
 

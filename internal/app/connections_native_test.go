@@ -79,7 +79,7 @@ func newNativeTracker(t *testing.T, client *fakeNativeClient, content string, lo
 		logs:   logs,
 	}
 	outline := stubDaeService{outline: dae.Outline{Structure: []dae.OutlineElement{{Mapping: "global"}, {Mapping: "api"}}}}
-	return registerConnectionRoutes(http.NewServeMux(), stubDaeService{}, hostService, configuration, nil,
+	return registerConnectionRoutes(http.NewServeMux(), stubDaeService{}, hostService, configuration,
 		&stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}}, client, outline), configuration
 }
 
