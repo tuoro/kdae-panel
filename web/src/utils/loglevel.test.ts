@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readDaeLogLevel, replaceDaeLogLevel } from './loglevel'
+import { logLevelBelow, readDaeLogLevel, replaceDaeLogLevel } from './loglevel'
 
 describe('dae 日志级别配置', () => {
   it('读取显式值与默认值', () => {
@@ -17,5 +17,13 @@ describe('dae 日志级别配置', () => {
     expect(replaceDaeLogLevel(original, 'info')).toBe(
       'global {\n  log_level: info # 运维备注\n  lan_interface: auto\n}\n',
     )
+  })
+
+  it('比较日志级别，空值或未知值不下结论', () => {
+    expect(logLevelBelow('info', 'debug')).toBe(true)
+    expect(logLevelBelow('debug', 'debug')).toBe(false)
+    expect(logLevelBelow('trace', 'debug')).toBe(false)
+    expect(logLevelBelow(undefined, 'debug')).toBe(false)
+    expect(logLevelBelow('verbose', 'debug')).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   NAlert,
   NButton,
@@ -33,7 +34,8 @@ import { useMobileViewport } from '../composables/useMobileViewport'
 import { useNativeAPI } from '../composables/useNativeAPI'
 import type { ConnectionEvent, ConnectionFacet, ConnectionFacets, ConnectionSnapshot, ConnectionsResponse } from '../types/api'
 import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
-import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { emptyConnectionNotice } from '../utils/connectionNotice'
+import { updateDaeLogLevel, logLevelBelow, type DaeLogLevel } from '../utils/loglevel'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -92,14 +94,6 @@ const facetOptions: Array<{ label: string, value: keyof ConnectionFacets }> = [
   { label: '节点', value: 'nodes' },
   { label: '出站组', value: 'groups' },
 ]
-const logLevelRank: Record<DaeLogLevel, number> = {
-  error: 0,
-  warn: 1,
-  info: 2,
-  debug: 3,
-  trace: 4,
-}
-
 const entries = computed(() => data.value?.entries ?? [])
 const summary = computed(() => data.value?.summary)
 // 从 dae 的 API 读取时才知道连接还在不在、传了多少；日志只在建立时写一行。
@@ -183,10 +177,10 @@ const mobileEntries = computed(() => filteredEntries.value.slice(0, mobileListCa
 const endpointMaximum = computed(() => data.value?.endpoints[0]?.count ?? 1)
 const requiredLogLevel = computed<DaeLogLevel>(() => data.value?.requiredLogLevel ?? 'info')
 const debugHistoryRequired = computed(() => requiredLogLevel.value === 'debug')
+const connectionNotice = computed(() => emptyConnectionNotice(data.value))
 const historySuppressed = computed(() => {
   if (fromAPI.value) return false
-  const current = data.value?.logLevel
-  return current ? logLevelRank[current] < logLevelRank[requiredLogLevel.value] : false
+  return logLevelBelow(data.value?.logLevel, requiredLogLevel.value)
 })
 
 function visibleSocketCount(value?: number): string {
@@ -549,6 +543,15 @@ onBeforeUnmount(() => {
         </span>
         <span v-else>当前 dae 输出级别为 <code>{{ data?.logLevel }}</code>，不会产生连接建立流水；实时 socket 统计仍可使用。</span>
         <NButton size="small" secondary :loading="logLevelSaving" @click="confirmConnectionHistory">切换为 {{ requiredLogLevel }}</NButton>
+      </div>
+    </NAlert>
+
+    <NAlert v-if="connectionNotice" :type="connectionNotice.type">
+      <div class="connection-log-level-alert">
+        <span>{{ connectionNotice.text }}</span>
+        <RouterLink v-if="connectionNotice.to" :to="connectionNotice.to">
+          <NButton size="small" secondary type="primary">{{ connectionNotice.action }}</NButton>
+        </RouterLink>
       </div>
     </NAlert>
 

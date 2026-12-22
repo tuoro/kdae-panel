@@ -12,6 +12,7 @@ import (
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
 	"github.com/tuoro/kdae-panel/internal/dae"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/geodata"
 	"github.com/tuoro/kdae-panel/internal/host"
 )
@@ -108,15 +109,16 @@ func New(options Options) *Collector {
 func (c *Collector) Report(ctx context.Context) Report {
 	service, serviceKnown := c.serviceItem(ctx)
 	system := c.system.Snapshot(ctx)
-	groups := make([][]Item, 6)
 	checks := []func() []Item{
 		func() []Item { return []Item{c.daeItem(ctx)} },
 		func() []Item { return []Item{c.configurationItem(ctx)} },
+		func() []Item { return c.connectionBindingItems(ctx, serviceKnown) },
 		func() []Item { return []Item{c.geoItem(ctx)} },
 		func() []Item { return c.networkItems(ctx, system) },
 		func() []Item { return c.systemItems(system, serviceKnown) },
 		func() []Item { return c.logItem(ctx, serviceKnown) },
 	}
+	groups := make([][]Item, len(checks))
 	var wait sync.WaitGroup
 	for index, check := range checks {
 		wait.Add(1)
@@ -246,6 +248,37 @@ func (c *Collector) configurationItem(ctx context.Context) Item {
 	}
 	item.Level, item.Summary = LevelOK, "当前配置已通过 dae validate"
 	return item
+}
+
+func (c *Collector) connectionBindingItems(ctx context.Context, service *host.Status) []Item {
+	if service == nil || service.ActiveState != "active" || service.MainPID <= 0 {
+		// dae 没运行时由服务项说明，不在这里重复判断网卡绑定。
+		return nil
+	}
+	item := Item{ID: "connection-interface", Category: "配置", Title: "连接流量入口"}
+	if c.configuration == nil {
+		item.Level, item.Summary = LevelUnknown, "配置管理接口未初始化，不能判断是否绑定网卡"
+		return []Item{item}
+	}
+	document, err := c.configuration.Read(ctx)
+	if err != nil {
+		item.Level, item.Summary = LevelUnknown, "无法读取配置，不能判断是否绑定网卡"
+		item.Details = []string{err.Error()}
+		return []Item{item}
+	}
+	bound, known := daeapi.GlobalInterfaces(document.Path, document.Content)
+	if !known {
+		item.Level, item.Summary = LevelUnknown, "无法读取 include 配置，不能判断是否绑定网卡"
+		return []Item{item}
+	}
+	if bound {
+		item.Level, item.Summary = LevelOK, "已绑定网卡，流量会经过 dae"
+		return []Item{item}
+	}
+	item.Level = LevelWarning
+	item.Summary = "dae 没有绑定网卡，流量不会经过它"
+	item.Suggestion = "在「代理配置 → 全局设置」里填写局域网接口（lan_interface）或广域网接口（wan_interface），保存并重载 dae"
+	return []Item{item}
 }
 
 func (c *Collector) geoItem(ctx context.Context) Item {

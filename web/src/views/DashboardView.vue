@@ -16,13 +16,14 @@ import type {
   ServiceStatus,
 } from '../types/api'
 import { formatBytes, formatDateTime, formatElapsedSince } from '../utils/format'
+import { emptyConnectionNotice } from '../utils/connectionNotice'
 
 function formatClock(value: string): string {
   return formatDateTime(value).split(' ').pop() ?? ''
 }
 import { parseGroups, readSection } from '../utils/daeconf'
 import { latencyTarget, parseNodeLink } from '../utils/nodelink'
-import { updateDaeLogLevel, type DaeLogLevel } from '../utils/loglevel'
+import { updateDaeLogLevel, logLevelBelow, type DaeLogLevel } from '../utils/loglevel'
 import { useNativeAPI } from '../composables/useNativeAPI'
 
 const TRAFFIC_WINDOW_MINUTES = 15
@@ -78,12 +79,9 @@ const uptime = computed(() => running.value
 // 页面必须走另一条分支，不能把空数据画成一条贴底的零线。
 const telemetryOff = computed(() => {
   if (traffic.value?.source === 'api') return false
-  const current = traffic.value?.logLevel
-  const required = traffic.value?.requiredLogLevel
-  if (!current || !required) return false
-  const rank = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 } as Record<string, number>
-  return (rank[current] ?? 0) < (rank[required] ?? 0)
+  return logLevelBelow(traffic.value?.logLevel, traffic.value?.requiredLogLevel)
 })
+const connectionNotice = computed(() => emptyConnectionNotice(traffic.value))
 const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable: confirmEnableAPI } =
   useNativeAPI(traffic, refreshTraffic)
 const requiredLevel = computed(() => traffic.value?.requiredLogLevel ?? 'info')
@@ -584,6 +582,10 @@ watch(() => outbounds.value.map((row) => row.target && `${row.target.host}:${row
       </template>
 
       <template v-else>
+        <NAlert v-if="connectionNotice" class="card-alert" :type="connectionNotice.type" :bordered="false">
+          {{ connectionNotice.text }}
+          <RouterLink v-if="connectionNotice.to" class="dash-link" :to="connectionNotice.to">{{ connectionNotice.action }} ↗</RouterLink>
+        </NAlert>
         <div class="dash-traffic-head">
           <div class="dash-traffic-primary">
             <div class="dash-traffic-label">

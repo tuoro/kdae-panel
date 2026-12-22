@@ -60,7 +60,7 @@ func healthyCollector(now time.Time) *Collector {
 	return New(Options{
 		Dae: fakeDae{report: dae.Report{Available: true, Binary: "/usr/bin/dae", Version: "dae v2"}},
 		Configuration: fakeConfiguration{document: configstore.Document{
-			Path: "/etc/dae/config.dae", Content: "global {}", Hash: strings.Repeat("a", 64), Size: 9,
+			Path: "/etc/dae/config.dae", Content: "global { wan_interface: auto }", Hash: strings.Repeat("a", 64), Size: 32,
 		}},
 		Host: fakeHost{
 			status:     host.Status{ActiveState: "active", SubState: "running", MainPID: 42, UnitFileState: "enabled"},
@@ -78,9 +78,23 @@ func healthyCollector(now time.Time) *Collector {
 	})
 }
 
+func TestReportWarnsWhenDaeBindsNoInterface(t *testing.T) {
+	collector := healthyCollector(time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
+	collector.configuration = fakeConfiguration{
+		document: configstore.Document{Path: "/etc/dae/config.dae", Content: "global { log_level: info }", Hash: strings.Repeat("a", 64), Size: 29},
+	}
+	report := collector.Report(context.Background())
+	assertItemContains(t, report.Items, "connection-interface", "没有绑定网卡")
+	for _, item := range report.Items {
+		if item.ID == "connection-interface" && item.Level != LevelWarning {
+			t.Fatalf("没绑网卡应为 warning: %+v", item)
+		}
+	}
+}
+
 func TestHealthyReportIsAllOK(t *testing.T) {
 	report := healthyCollector(time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)).Report(context.Background())
-	if report.Overall != LevelOK || report.Counts.OK != len(report.Items) || len(report.Items) != 9 {
+	if report.Overall != LevelOK || report.Counts.OK != len(report.Items) || len(report.Items) != 10 {
 		t.Fatalf("健康报告异常: %+v", report)
 	}
 	for _, item := range report.Items {

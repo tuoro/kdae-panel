@@ -75,8 +75,6 @@ func TestParseAcceptsDebugOnlyFromCurrentPID(t *testing.T) {
 	}
 }
 
-// dae v2 起连接日志不再是 logfmt（见 logfmt.ParseEntry）。样本由 logrus v1.9.4 +
-// logrus-prefixed-formatter v0.5.2 按 kdae 的参数实际生成。
 func TestParseAcceptsCurrentPIDDebugWithoutVersionGate(t *testing.T) {
 	lines := []LogLine{
 		{PID: "42", Message: "DEBUG 192.0.2.23:4567 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com"},
@@ -90,6 +88,8 @@ func TestParseAcceptsCurrentPIDDebugWithoutVersionGate(t *testing.T) {
 	}
 }
 
+// dae v2 起连接日志不再是 logfmt（见 logfmt.ParseEntry）。样本由 logrus v1.9.4 +
+// logrus-prefixed-formatter v0.5.2 按 kdae 的参数实际生成。
 func TestParseV2FormatConnectionEvents(t *testing.T) {
 	lines := []LogLine{
 		{PID: "42", Message: "DEBUG 192.0.2.23:4567 <-> example.com:443 dialer=tokyo dscp=0 ip=203.0.113.8:443 mac=00:11:22:33:44:55 network=tcp4 outbound=proxy pname=curl policy=min_moving_avg sniffed=example.com"},

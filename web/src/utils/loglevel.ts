@@ -14,6 +14,15 @@ export const DAE_LOG_LEVEL_OPTIONS = [
 ] satisfies Array<{ label: string; value: DaeLogLevel }>
 
 const levelSet = new Set<string>(DAE_LOG_LEVELS)
+const LOG_LEVEL_RANK: Record<DaeLogLevel, number> = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 }
+
+/** 实际日志级别是否低于产生连接流水所需级别；任一方为空或未知时不下结论。 */
+export function logLevelBelow(current: string | undefined, required: string | undefined): boolean {
+  if (!current || !required) return false
+  const currentRank = LOG_LEVEL_RANK[current as DaeLogLevel]
+  const requiredRank = LOG_LEVEL_RANK[required as DaeLogLevel]
+  return currentRank !== undefined && requiredRank !== undefined && currentRank < requiredRank
+}
 
 /** 读取配置中的实际级别；未声明时采用 dae 的默认值 info。 */
 export function readDaeLogLevel(content: string): DaeLogLevel | null {

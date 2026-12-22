@@ -423,6 +423,59 @@ func TestLocateFollowsIncludes(t *testing.T) {
 	}
 }
 
+func TestGlobalInterfacesFollowsIncludes(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "config.dae")
+	write := func(name, content string) {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entryContent := "include {\n config.d/*.dae\n}\nglobal { log_level: info }"
+	write("config.d/global.dae", "global { lan_interface: br-lan }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || !bound {
+		t.Fatalf("include 里的 lan_interface 应视为已绑定: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "global { lan_interface: '' }")
+	if bound, known := GlobalInterfaces(entry, "include { config.d/*.dae }\nglobal { wan_interface: eth0 }"); !known || !bound {
+		t.Fatalf("dae 对接口字段是追加语义，入口里的 wan_interface 不能被后声明的空值清掉: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "global { wan_interface: '' }\ninclude { sub.dae }")
+	write("sub.dae", "global { lan_interface: '' }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || bound {
+		t.Fatalf("所有文件都只声明空接口时应视为未绑定: bound=%v known=%v", bound, known)
+	}
+	write("config.d/global.dae", "include { sub.dae }\nglobal { lan_interface: br-lan }")
+	write("sub.dae", "global { wan_interface: eth0 }")
+	if bound, known := GlobalInterfaces(entry, entryContent); !known || !bound {
+		t.Fatalf("嵌套 include 应生效: bound=%v known=%v", bound, known)
+	}
+	if _, known := GlobalInterfaces(entry, "include { [bad }\nglobal {}"); known {
+		t.Fatal("include 无法解析时应返回未知，不能断定没绑网卡")
+	}
+}
+
+func TestGlobalInterfacesReportsIncompleteIncludeLimit(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "config.dae")
+	if err := os.MkdirAll(filepath.Join(root, "config.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < includeFileLimit+1; index++ {
+		path := filepath.Join(root, "config.d", fmt.Sprintf("f%02d.dae", index))
+		if err := os.WriteFile(path, []byte("global {}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bound, known := GlobalInterfaces(entry, "include { config.d/*.dae }\nglobal {}"); bound || known {
+		t.Fatalf("超过 include 数量上限应视为未读全: bound=%v known=%v", bound, known)
+	}
+}
+
 func TestFakeFlowIsValidJSON(t *testing.T) {
 	if !json.Valid([]byte(flow("f", "tcp", "203.0.113.1:1", "a.example", time.Now()))) {
 		t.Fatal("测试数据本身不是合法 JSON")

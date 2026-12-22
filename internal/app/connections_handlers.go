@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tuoro/kdae-panel/internal/configstore"
+	"github.com/tuoro/kdae-panel/internal/daeapi"
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 	"github.com/tuoro/kdae-panel/internal/daeconn"
 	"github.com/tuoro/kdae-panel/internal/host"
@@ -114,20 +115,22 @@ type connectionsResponse struct {
 	ServiceRunning      bool      `json:"serviceRunning"`
 	SocketWindowSeconds int       `json:"socketWindowSeconds"`
 	// Source 是连接记录的来源：dae 的 API，或 dae 的日志。LogsOK 表示该来源当前可读。
-	Source           string               `json:"source"`
-	NativeAPI        nativeAPIStatus      `json:"nativeApi"`
-	LogsOK           bool                 `json:"logsOk"`
-	LogLevel         string               `json:"logLevel,omitempty"`
-	RequiredLogLevel string               `json:"requiredLogLevel"`
-	Dropped          int                  `json:"dropped,omitempty"`
-	Truncated        bool                 `json:"truncated,omitempty"`
-	FacetLimited     bool                 `json:"facetLimited,omitempty"`
-	Summary          connectionsSummary   `json:"summary"`
-	Series           []connectionBucket   `json:"series"`
-	SeriesSince      *time.Time           `json:"seriesSince,omitempty"`
-	Facets           connectionFacets     `json:"facets"`
-	Endpoints        []connectionEndpoint `json:"endpoints"`
-	Entries          []daeconn.Event      `json:"entries"`
+	Source           string          `json:"source"`
+	NativeAPI        nativeAPIStatus `json:"nativeApi"`
+	LogsOK           bool            `json:"logsOk"`
+	LogLevel         string          `json:"logLevel,omitempty"`
+	RequiredLogLevel string          `json:"requiredLogLevel"`
+	// InterfaceBound 为假表示配置里没有绑定局域网/广域网接口；配置读不到时为 nil。
+	InterfaceBound *bool                `json:"interfaceBound,omitempty"`
+	Dropped        int                  `json:"dropped,omitempty"`
+	Truncated      bool                 `json:"truncated,omitempty"`
+	FacetLimited   bool                 `json:"facetLimited,omitempty"`
+	Summary        connectionsSummary   `json:"summary"`
+	Series         []connectionBucket   `json:"series"`
+	SeriesSince    *time.Time           `json:"seriesSince,omitempty"`
+	Facets         connectionFacets     `json:"facets"`
+	Endpoints      []connectionEndpoint `json:"endpoints"`
+	Entries        []daeconn.Event      `json:"entries"`
 }
 
 type connectionDaeVersionReader interface {
@@ -347,9 +350,13 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		snapshotAt = now
 	}
 	logLevel := ""
+	var interfaceBound *bool
 	if tracker.configuration != nil {
 		if document, configErr := tracker.configuration.Read(request.Context()); configErr == nil {
 			logLevel = daeconfig.LogLevel(document.Content)
+			if bound, known := daeapi.GlobalInterfaces(document.Path, document.Content); known {
+				interfaceBound = &bound
+			}
 		}
 	}
 	writeJSON(writer, http.StatusOK, connectionsResponse{
@@ -362,6 +369,7 @@ func (tracker *connectionTracker) handle(writer http.ResponseWriter, request *ht
 		LogsOK:              current.logsOK,
 		LogLevel:            logLevel,
 		RequiredLogLevel:    requiredLogLevel,
+		InterfaceBound:      interfaceBound,
 		Dropped:             dropped,
 		Truncated:           storeTruncated || snapshot.Truncated || responseTruncated || current.activeTruncated,
 		FacetLimited:        facetLimited,

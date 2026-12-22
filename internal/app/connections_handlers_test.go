@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +144,61 @@ func TestConnectionsEndpointAcceptsCurrentKdaeDebugEvents(t *testing.T) {
 	if response.RequiredLogLevel != connectionDebugLogLevel || len(response.Entries) != 1 ||
 		response.Entries[0].Target != "example.com:443" {
 		t.Fatalf("新版 kdae debug 连接流水处理异常: %+v", response)
+	}
+}
+
+func TestConnectionsEndpointReportsInterfaceBinding(t *testing.T) {
+	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
+		Dae:           stubDaeService{},
+		Host:          &stubHostService{status: host.Status{MainPID: 42, ActiveState: "active"}},
+		Configuration: stubConfigurationService{document: configstore.Document{Path: "/etc/dae/config.dae", Content: "global { log_level: info }"}},
+		Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
+	var body struct {
+		InterfaceBound *bool `json:"interfaceBound"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.InterfaceBound == nil || *body.InterfaceBound {
+		t.Fatalf("没有 lan/wan_interface 时应报告 interfaceBound=false，得到 %v", body.InterfaceBound)
+	}
+}
+
+func TestConnectionsEndpointReportsIncludedInterfaceBinding(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "config.dae")
+	content := "include { global.dae }\nglobal { log_level: info }"
+	if err := os.WriteFile(entry, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "global.dae"), []byte("global { wan_interface: auto }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	application, err := NewWithDependencies(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Dependencies{
+		Dae:           stubDaeService{},
+		Host:          &stubHostService{status: host.Status{MainPID: 42, ActiveState: "active"}},
+		Configuration: stubConfigurationService{document: configstore.Document{Path: entry, Content: content}},
+		Connections:   &stubConnectionSnapshotter{snapshot: daeconn.Snapshot{Endpoints: map[string]int{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/connections", nil))
+	var body struct {
+		InterfaceBound *bool `json:"interfaceBound"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.InterfaceBound == nil || !*body.InterfaceBound {
+		t.Fatalf("include 里绑定了 wan_interface 时应报告 interfaceBound=true，得到 %v", body.InterfaceBound)
 	}
 }
 
