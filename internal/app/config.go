@@ -40,7 +40,6 @@ type Config struct {
 	// PanelBackupPath 存放面板更新时被替换掉的上一版面板二进制。
 	PanelBackupPath string
 	// EnableSelfUpdate 由部署配置 KDAE_PANEL_ENABLE_SELF_UPDATE 决定，默认开启。
-	// 界面没有开关；只有这里为 false 才关闭面板自身更新。
 	EnableSelfUpdate bool
 	// DisableUpdateCheck 关闭面板自身的新版本检查。
 	//

@@ -7,7 +7,6 @@ withDefaults(defineProps<{
   menu?: readonly UiMenuItem[]
   menuLabel: string
   busy?: string
-  /** 提交按钮的文字；Geo 这类编辑是「保存」而不是「完成」。 */
   doneLabel?: string
 }>(), { doneLabel: '完成' })
 const emit = defineEmits<{ done: []; close: []; action: [action: string] }>()

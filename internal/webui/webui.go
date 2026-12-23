@@ -23,7 +23,7 @@ func Handler() http.Handler {
 
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// embed 进来的文件没有修改时间，FileServer 发不出 Last-Modified/ETag，
-		// 浏览器无从协商就会启发式缓存入口页——面板更新后用户会停留在旧界面。
+		// 浏览器无从协商就会启发式缓存入口页——面板升级后用户会停留在旧界面。
 		// 因此默认 no-cache，每次取新（入口页不足 1KB，代价可忽略）；
 		// assets/ 下的文件名都带内容哈希，内容一变引用必变，放心长缓存。
 		writer.Header().Set("Cache-Control", "no-cache")

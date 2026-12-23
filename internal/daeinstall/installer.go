@@ -110,11 +110,8 @@ type Status struct {
 	Problem  string   `json:"problem,omitempty"`
 }
 
-// VersionList 是一次版本列表查询的结果。
-//
-// 上游读不到不阻断响应：本机缓存的版本仍然返回，Error 说明上游为什么
-// 不可用（读得到上游时省略），Limited 只在 GitHub 限流时为真。
-// Versions 始终是数组：没有任何版本时编码为 [] 而不是 null。
+// VersionList 是一次版本列表查询的结果。上游读不到时仍有本机缓存的版本，
+// Error 说明原因，Limited 表示原因是 GitHub 限流。Versions 始终是数组，不是 null。
 type VersionList struct {
 	Versions []Version `json:"versions"`
 	Error    string    `json:"error,omitempty"`
@@ -244,8 +241,6 @@ func (i *Installer) Versions(ctx context.Context, source upstream.Source, limit 
 			versions[index].Installable = true
 			continue
 		}
-		// 只在本机的版本不改写上游说明：界面按 CachedOnly 显示本地缓存的
-		// 提示，说明由前端写，后端不再编"上游暂不可用"之类的话。
 		versions = append(versions, Version{
 			Version: upstream.Version{
 				Source:      item.Source,

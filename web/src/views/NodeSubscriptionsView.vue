@@ -17,7 +17,6 @@ import { useEntries } from '../composables/useEntries'
 import { injectNodePage } from '../composables/useNodePage'
 import type { ManagedSubscription } from '../types/api'
 import { AGENTS, describeSubscription, sourceText, type KnownSubscription } from '../utils/subscription'
-import { SUBSCRIPTION_UPDATE_OPTIONS } from '../utils/autoUpdate'
 
 const { loading, content, userDirty, managedSubscriptions, managedError, loadManaged, addManaged } = injectConfigDraft()
 const { live, cache, usedIn } = injectNodePage()
@@ -101,7 +100,7 @@ async function update(): Promise<void> {
       <Unparsed :lines="unparsed" />
     </UiCard>
     <UiCard v-else><UiEmpty :icon="Rss" title="还没有订阅" desc="服务商给的订阅地址，添加以后节点会自动更新。" /></UiCard>
-    <AutoUpdate endpoint="/api/v1/schedule/reload" :options="SUBSCRIPTION_UPDATE_OPTIONS" hint="更新时会重载 dae，已有连接不会断开。" />
+    <AutoUpdate endpoint="/api/v1/schedule/reload" :intervals="[30, 60, 360, 720, 1440, 10080]" hint="更新时会重载 dae，已有连接不会断开。" />
     <template #editor>
       <SubscriptionEditor
         v-if="current" :key="`${opened} ${current.name} ${current.entry?.value}`" ref="editor" :title="title" :entry="current.entry" :source="sourceOf(current.entry?.value)"

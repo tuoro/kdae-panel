@@ -185,11 +185,7 @@ func registerUpstreamRoutes(router *http.ServeMux, service InstallService, opera
 			}
 			limit = parsed
 		}
-		list := service.Versions(request.Context(), source, limit)
-		if list.Versions == nil {
-			list.Versions = []daeinstall.Version{}
-		}
-		writeJSON(writer, http.StatusOK, list)
+		writeJSON(writer, http.StatusOK, service.Versions(request.Context(), source, limit))
 	})
 
 	router.HandleFunc("POST /api/v1/dae/install", func(writer http.ResponseWriter, request *http.Request) {

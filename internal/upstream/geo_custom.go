@@ -278,14 +278,11 @@ func (p *customGeoProvider) Info() GeoSourceInfo {
 		}
 	}
 	slices.Sort(repositories)
-	// 来源选择器只展示统一的「自定义」名称；用户起的来源名称仍保存在
-	// CustomGeoSource.Label 里，供来源管理与编辑使用。
-	// 每次更新都会重新下载并校验两个文件的 SHA-256，这一长解释不放进界面。
 	return GeoSourceInfo{
 		Source:       p.source.Source,
-		Label:        "自定义",
+		Label:        p.source.Label,
 		Repositories: repositories,
-		Note:         "管理员配置的公网 HTTPS 直链",
+		Note:         "自定义",
 		Custom:       true,
 	}
 }

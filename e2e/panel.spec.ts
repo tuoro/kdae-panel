@@ -1538,7 +1538,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.reload()
     await expect(page.locator('.ui-facts')).toContainText('x86_64_v2_sse')
     const currentRow = page.locator('.cf-row.sr').filter({ hasText: 'v2.0.0' })
-    await expect(currentRow.getByRole('button', { name: '删除 v2.0.0 的本地缓存' })).toHaveCount(0)
+    await expect(currentRow.getByRole('button', { name: '删除已下载的 v2.0.0' })).toHaveCount(0)
     const order = await page.locator('.cf-row.sr .m > b').allTextContents()
     expect(order).toEqual(['v2.0.0', 'v1.8.0', 'v1.7.2', 'v1.9.0'])
     const row = page.locator('.cf-row.sr').filter({ hasText: 'v1.9.0' })
@@ -1552,8 +1552,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       expect(clipped).toEqual([])
     }
     await page.setViewportSize({ width: 1600, height: 900 })
-    await row.getByRole('button', { name: '删除 v1.9.0 的本地缓存' }).click()
-    await page.locator('dialog.confirm[open]').getByRole('button', { name: '删除缓存', exact: true }).click()
+    await row.getByRole('button', { name: '删除已下载的 v1.9.0' }).click()
+    await page.locator('dialog.confirm[open]').getByRole('button', { name: '删除', exact: true }).click()
     await expect.poll(() => deleted).toEqual({ source: 'official', ref: 'v1.9.0' })
     await expect(row.getByText('已下载')).toHaveCount(0)
 
@@ -2212,7 +2212,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const mobileVersionRow = page.locator('.cf-row.sr').filter({ hasText: 'v2.0.0' })
     await expect(mobileVersionRow).toContainText('使用中')
     await expect(mobileVersionRow.getByText('已下载', { exact: true })).toHaveCount(0)
-    await expect(mobileVersionRow.getByRole('button', { name: '删除 v2.0.0 的本地缓存' })).toHaveCount(0)
+    await expect(mobileVersionRow.getByRole('button', { name: '删除已下载的 v2.0.0' })).toHaveCount(0)
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await page.unroute('**/api/v1/dae/install')

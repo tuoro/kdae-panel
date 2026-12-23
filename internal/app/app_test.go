@@ -956,29 +956,6 @@ func TestDaeVersionsAlwaysReturns200WithErrorAndLimited(t *testing.T) {
 	}
 }
 
-func TestDaeVersionsOmitsEmptyErrorAndLimited(t *testing.T) {
-	application := newInstallApp(t, &stubInstallService{})
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder,
-		httptest.NewRequest(http.MethodGet, "/api/v1/dae/versions?source=official", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if string(payload["versions"]) != "[]" {
-		t.Fatalf("空版本列表应编码为 []，实际 %s", payload["versions"])
-	}
-	if _, exists := payload["error"]; exists {
-		t.Fatalf("读得到上游时不应返回 error 字段: %s", recorder.Body.String())
-	}
-	if _, exists := payload["limited"]; exists {
-		t.Fatalf("未限流时不应返回 limited 字段: %s", recorder.Body.String())
-	}
-}
-
 func TestDaeInstallRunsAsynchronously(t *testing.T) {
 	// Ready 表示机器上已有 dae，因此走替换而不是首次安装
 	service := &stubInstallService{binary: []byte("v2"), cached: true, status: daeinstall.Status{Ready: true}}

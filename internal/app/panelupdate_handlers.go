@@ -16,7 +16,7 @@ import (
 // PanelReleaseChecker 按更新通道查询面板自身的最新发布 tag。
 type PanelReleaseChecker func(ctx context.Context, preview bool) (string, error)
 
-// PanelUpdateService 是面板自更新能力的消费者侧接口。
+// PanelUpdateService 是面板更新能力的消费者侧接口。
 type PanelUpdateService interface {
 	Status(ctx context.Context) panelupdate.Status
 	SetChannel(channel string) error
@@ -29,7 +29,7 @@ type panelUpdateRequest struct {
 }
 
 type panelUpdatePreferenceRequest struct {
-	Channel *string `json:"channel"`
+	Channel string `json:"channel"`
 }
 
 type panelUpdate struct {
@@ -50,11 +50,11 @@ const (
 	panelUpdateTimeout = 10 * time.Minute
 )
 
-// registerPanelUpdateRoutes 提供面板自身的版本检查与一键自更新。
+// registerPanelUpdateRoutes 提供面板自身的版本检查与在线更新。
 //
 // checker 为 nil 表示检查被关闭（KDAE_PANEL_DISABLE_UPDATE_CHECK），
 // service 只在测试或不完整的嵌入部署中允许为空；正式程序始终创建管理器。
-// 是否允许更新只由部署配置 KDAE_PANEL_ENABLE_SELF_UPDATE 决定，界面只能改通道。
+// 是否允许更新由部署配置决定，界面只能改通道。
 func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker PanelReleaseChecker,
 	service PanelUpdateService, operations *sync.Mutex, logger *slog.Logger) {
 	var mu sync.Mutex
@@ -115,22 +115,18 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 	router.HandleFunc("PUT /api/v1/panel/update/preference", func(writer http.ResponseWriter, request *http.Request) {
 		if service == nil {
 			writeAPIError(writer, http.StatusServiceUnavailable, "panel_self_update_unavailable",
-				"当前部署不支持面板自更新")
+				"当前部署不能在网页上更新面板")
 			return
 		}
 		var payload panelUpdatePreferenceRequest
 		if !decodeSmallJSONBody(writer, request, &payload) {
 			return
 		}
-		if payload.Channel == nil {
-			writeAPIError(writer, http.StatusBadRequest, "invalid_self_update_preference", "必须指定 channel")
-			return
-		}
-		if *payload.Channel != panelupdate.ChannelStable && *payload.Channel != panelupdate.ChannelPreview {
+		if payload.Channel != panelupdate.ChannelStable && payload.Channel != panelupdate.ChannelPreview {
 			writeAPIError(writer, http.StatusBadRequest, "invalid_self_update_channel", "更新通道只能是 stable 或 preview")
 			return
 		}
-		if err := service.SetChannel(*payload.Channel); err != nil {
+		if err := service.SetChannel(payload.Channel); err != nil {
 			writeAPIError(writer, http.StatusInternalServerError, "self_update_preference_failed", err.Error())
 			return
 		}
@@ -144,7 +140,7 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 	router.HandleFunc("POST /api/v1/panel/update", func(writer http.ResponseWriter, request *http.Request) {
 		if service == nil {
 			writeAPIError(writer, http.StatusServiceUnavailable, "panel_self_update_unavailable",
-				"当前部署不支持面板自更新")
+				"当前部署不能在网页上更新面板")
 			return
 		}
 		payload := panelUpdateRequest{}
@@ -158,11 +154,7 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 		}
 		status := service.Status(request.Context())
 		if !status.Enabled {
-			message := status.Problem
-			if message == "" {
-				message = panelupdate.DisabledProblem
-			}
-			writeAPIError(writer, http.StatusConflict, "panel_self_update_disabled", message)
+			writeAPIError(writer, http.StatusConflict, "panel_self_update_disabled", panelupdate.DisabledProblem)
 			return
 		}
 		if !status.Updatable {

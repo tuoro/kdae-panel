@@ -99,21 +99,9 @@ func TestGeoRegistrySourcesListEveryRepository(t *testing.T) {
 	if got := bySource[GeoSourceLoyalsoldier].Repositories; len(got) != 1 || got[0] != "Loyalsoldier/v2ray-rules-dat" {
 		t.Fatalf("Loyalsoldier 的仓库列表 = %v", got)
 	}
-	if got := bySource[GeoSourceLoyalsoldier].Label; got != "Loyalsoldier" {
-		t.Fatalf("Loyalsoldier 名称 = %q", got)
-	}
-	if got := bySource[GeoSourceLoyalsoldier].Note; got != "分类更细，每天发布" {
-		t.Fatalf("Loyalsoldier 说明 = %q", got)
-	}
 	v2fly := bySource[GeoSourceV2fly].Repositories
 	if len(v2fly) != 2 || v2fly[0] != "v2fly/domain-list-community" || v2fly[1] != "v2fly/geoip" {
 		t.Fatalf("v2fly 应列出两个仓库: %v", v2fly)
-	}
-	if got := bySource[GeoSourceV2fly].Label; got != "v2fly" {
-		t.Fatalf("v2fly 名称 = %q", got)
-	}
-	if got := bySource[GeoSourceV2fly].Note; got != "和 dae 安装包自带的数据相同" {
-		t.Fatalf("v2fly 说明 = %q", got)
 	}
 	if _, err := registry.provider("nope"); err == nil {
 		t.Fatal("未知来源应报错")

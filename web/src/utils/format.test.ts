@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatElapsedSince, formatMetric } from './format'
+import { formatBytes, formatElapsedSince, formatInterval, formatMetric } from './format'
 
 describe('formatBytes', () => {
   it('允许运行指标保留固定精度', () => {
@@ -36,5 +36,11 @@ describe('formatElapsedSince', () => {
     expect(formatElapsedSince(undefined, now)).toBe('—')
     expect(formatElapsedSince('不是时间', now)).toBe('—')
     expect(formatElapsedSince('2026-08-01T10:00:01Z', now)).toBe('—')
+  })
+})
+
+describe('formatInterval', () => {
+  it('用能除尽的最大单位', () => {
+    expect([30, 60, 90, 360, 1440, 4320, 10080, 20160, 43200].map(formatInterval)).toEqual(['每 30 分钟', '每小时', '每 90 分钟', '每 6 小时', '每天', '每 3 天', '每周', '每 2 周', '每 30 天'])
   })
 })

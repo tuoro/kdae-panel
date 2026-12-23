@@ -2,7 +2,6 @@ package panelupdate
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -136,80 +135,50 @@ func TestChannelPersistsAcrossManagerRestart(t *testing.T) {
 	}
 }
 
-func TestLegacyPreferenceEnabledDoesNotControlSelfUpdate(t *testing.T) {
+// v0.3 到 v0.5 的部署配置默认关闭更新，当时在界面上打开过的人必须继续能更新；
+// 界面上关过的则不再有作用。换通道不能丢掉这个记录，否则下次启动就更新不了了。
+func TestLegacySwitchOnlyTurnsUpdatesOn(t *testing.T) {
 	for _, testCase := range []struct {
-		name    string
-		content string
-		channel string
+		saved          string
+		deployed, want bool
 	}{
-		{"enabled true 且无 channel", `{"enabled":true}`, ChannelStable},
-		{"enabled true 且有 channel", `{"enabled":true,"channel":"preview"}`, ChannelPreview},
-		{"enabled false 且无 channel", `{"enabled":false}`, ChannelStable},
-		{"enabled false 且有 channel", `{"enabled":false,"channel":"preview"}`, ChannelPreview},
+		{`{"enabled":true}`, false, true},
+		{`{"enabled":true}`, true, true},
+		{`{"enabled":false}`, true, true},
+		{`{"enabled":false}`, false, false},
 	} {
-		for _, enabled := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/enabled=%t", testCase.name, enabled), func(t *testing.T) {
-				manager, _ := newTestManager(t, &fakeFetcher{}, &fakeService{})
-				if err := os.MkdirAll(filepath.Dir(manager.preferencePath), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(manager.preferencePath, []byte(testCase.content), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				manager.enabled.Store(enabled)
-				if err := manager.loadPreference(); err != nil {
+		t.Run(fmt.Sprintf("%s deployed=%t", testCase.saved, testCase.deployed), func(t *testing.T) {
+			directory := t.TempDir()
+			options := Options{
+				Version:        "v0.1.0",
+				BinaryPath:     filepath.Join(directory, "kdae-panel"),
+				BackupPath:     filepath.Join(directory, "kdae-panel.previous"),
+				PreferencePath: filepath.Join(directory, "self-update.json"),
+				Enabled:        testCase.deployed,
+				Fetcher:        &fakeFetcher{},
+				Service:        &fakeService{},
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+			if err := os.WriteFile(options.PreferencePath, []byte(testCase.saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, channel := range []string{ChannelStable, ChannelPreview} {
+				manager, err := New(options)
+				if err != nil {
 					t.Fatal(err)
 				}
 				status := manager.Status(context.Background())
-				if status.Enabled != enabled {
-					t.Fatalf("旧偏好里的 enabled 不应改变部署配置: %+v", status)
+				if status.Enabled != testCase.want || status.Channel != channel {
+					t.Fatalf("状态 = %+v，应为 enabled=%t channel=%s", status, testCase.want, channel)
 				}
-				if status.Channel != testCase.channel {
-					t.Fatalf("旧偏好里的 channel 应被保留: %+v", status)
+				if !testCase.want && (status.Updatable || status.Problem != DisabledProblem) {
+					t.Fatalf("关闭时应说明原因: %+v", status)
 				}
-				if enabled {
-					if !status.Updatable || status.Problem != "" {
-						t.Fatalf("部署已允许时旧 enabled 不应关闭更新: %+v", status)
-					}
-				} else if status.Updatable || status.Problem != DisabledProblem {
-					t.Fatalf("部署关闭时应报告固定原因: %+v", status)
+				if err := manager.SetChannel(ChannelPreview); err != nil {
+					t.Fatal(err)
 				}
-			})
-		}
-	}
-}
-
-func TestSetChannelPreservesLegacyEnabledAndUnknownFields(t *testing.T) {
-	manager, _ := newTestManager(t, &fakeFetcher{}, &fakeService{})
-	if err := os.MkdirAll(filepath.Dir(manager.preferencePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	content := `{"enabled":false,"channel":"preview","note":"keep","extra":{"x":1}}`
-	if err := os.WriteFile(manager.preferencePath, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.loadPreference(); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.SetChannel(ChannelStable); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(manager.preferencePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if string(fields["enabled"]) != "false" {
-		t.Fatalf("换通道不应丢掉旧 enabled 字段: %s", raw)
-	}
-	if string(fields["note"]) != `"keep"` || string(fields["extra"]) != `{"x":1}` {
-		t.Fatalf("换通道不应丢掉其它原字段: %s", raw)
-	}
-	if string(fields["channel"]) != `"stable"` {
-		t.Fatalf("channel 应写成新值: %s", raw)
+			}
+		})
 	}
 }
 
@@ -238,31 +207,6 @@ func TestBrokenPreferenceFallsBackToDeploymentDefault(t *testing.T) {
 	}
 	if status := manager.Status(context.Background()); !status.Enabled || !status.Updatable {
 		t.Fatalf("损坏偏好不应覆盖部署默认值: %+v", status)
-	}
-}
-
-func TestDeploymentDisabledStatusReportsProblem(t *testing.T) {
-	directory := t.TempDir()
-	binaryPath := filepath.Join(directory, "kdae-panel")
-	if err := os.WriteFile(binaryPath, elfBytes("old"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	manager, err := New(Options{
-		Version:        "v0.1.0",
-		BinaryPath:     binaryPath,
-		BackupPath:     filepath.Join(directory, "kdae-panel.previous"),
-		PreferencePath: filepath.Join(directory, "self-update.json"),
-		Enabled:        false,
-		Fetcher:        &fakeFetcher{},
-		Service:        &fakeService{},
-		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	status := manager.Status(context.Background())
-	if status.Enabled || status.Updatable || status.Problem != DisabledProblem {
-		t.Fatalf("部署关闭后的状态 = %+v", status)
 	}
 }
 

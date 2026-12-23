@@ -109,7 +109,7 @@ func (i *Installer) Provision(ctx context.Context) Provision {
 			return result
 		}
 		result.Notes = append(result.Notes, fmt.Sprintf(
-			"服务单元已存在，但它启动的 %s 不见了，本次安装会补齐这个文件", i.binaryPath))
+			"服务单元已存在，但它启动的 %s 不见了，安装会补上这个文件", i.binaryPath))
 	}
 	if _, err := upstream.DetectPlatform(); err != nil {
 		result.Blockers = append(result.Blockers, err.Error())
@@ -124,17 +124,16 @@ func (i *Installer) Provision(ctx context.Context) Provision {
 		}
 	}
 	if _, err := os.Stat(i.configPath); err == nil {
-		result.Notes = append(result.Notes, fmt.Sprintf("%s 已存在，将保留不动", i.configPath))
+		result.Notes = append(result.Notes, fmt.Sprintf("%s 已存在，会保留不动", i.configPath))
 	} else {
 		result.Notes = append(result.Notes, fmt.Sprintf(
-			"将写入不劫持任何流量的种子配置 %s，安装后需自行编写规则再启动", i.configPath))
+			"会写入初始配置 %s，它不接管任何流量", i.configPath))
 	}
 	// systemd 里没有 dae 服务，不代表这条路径上没有 dae。
 	if _, err := os.Stat(i.binaryPath); err == nil {
 		result.Notes = append(result.Notes, fmt.Sprintf(
 			"%s 已存在但 systemd 里没有对应的服务；安装会先备份它再替换", i.binaryPath))
 	}
-	result.Notes = append(result.Notes, "安装完成后不会自动启动 dae：透明代理配置不当会切断你当前的连接")
 	result.Possible = len(result.Blockers) == 0
 	return result
 }

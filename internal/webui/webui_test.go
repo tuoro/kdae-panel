@@ -132,7 +132,7 @@ func TestFaviconIsEmbeddedAndServed(t *testing.T) {
 }
 
 // embed 的文件没有修改时间，响应里发不出 Last-Modified/ETag，浏览器会
-// 启发式缓存入口页，面板更新后用户停留在旧界面。资产靠文件名里的内容
+// 启发式缓存入口页，面板升级后用户停留在旧界面。资产靠文件名里的内容
 // 哈希放心长缓存，入口页（含 SPA 兜底与直接请求）必须每次取新。
 func TestCacheHeaders(t *testing.T) {
 	for _, target := range []string{"/", "/index.html", "/dashboard", "/assets/"} {

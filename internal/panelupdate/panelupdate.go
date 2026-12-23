@@ -57,8 +57,7 @@ type Status struct {
 	Current    string `json:"current"`
 	BinaryPath string `json:"binaryPath"`
 	Platform   string `json:"platform"`
-	// Enabled 只由部署配置（KDAE_PANEL_ENABLE_SELF_UPDATE）决定，界面不能修改。
-	// 关闭时仍返回 Status，以便说明原因。
+	// Enabled 由部署配置决定，界面不能修改；关闭时 Problem 说明原因。
 	Enabled bool `json:"enabled"`
 	// Channel 默认是 stable；preview 允许版本检查发现 GitHub prerelease。
 	Channel string `json:"channel"`
@@ -88,15 +87,11 @@ type Manager struct {
 	backupPath     string
 	preferencePath string
 	preferenceMu   sync.Mutex
-	enabled        atomic.Bool
-	preview        atomic.Bool
-	// preferenceFields 是 self-update.json 里除 channel 外的原字段。旧版本界面
-	// 留下的 enabled 已不再是开关来源（只看部署配置），但换通道写回时要原样
-	// 保留，不能借机改掉旧文件的其他内容。
-	preferenceFields map[string]json.RawMessage
-	fetcher          Fetcher
-	service          ServiceController
-	logger           *slog.Logger
+	preference     preference
+	enabled        bool
+	fetcher        Fetcher
+	service        ServiceController
+	logger         *slog.Logger
 	// probe 运行新二进制自证；测试替换它以免真的执行文件。
 	probe func(ctx context.Context, path string) (string, error)
 	// replacementPendingRestart 一旦替换开始就阻止旧进程再次更新。
@@ -153,12 +148,12 @@ func New(options Options) (*Manager, error) {
 		logger:         logger,
 		probe:          probeVersion,
 	}
-	manager.enabled.Store(options.Enabled)
 	if err := manager.loadPreference(); err != nil {
 		// 偏好损坏不应让整个面板无法启动；保留部署配置（环境变量）给出的值。
 		// 换一次更新通道会重新写出这个文件。
-		logger.Warn("读取面板自更新偏好失败，沿用部署配置", "error", err)
+		logger.Warn("读取面板更新偏好失败，沿用部署配置", "error", err)
 	}
+	manager.enabled = options.Enabled || manager.preference.Enabled
 	return manager, nil
 }
 
@@ -167,7 +162,7 @@ func (m *Manager) Status(context.Context) Status {
 		Current:    m.version,
 		BinaryPath: m.binaryPath,
 		Platform:   runtime.GOOS + "/" + runtime.GOARCH,
-		Enabled:    m.enabled.Load(),
+		Enabled:    m.enabled,
 		Channel:    m.Channel(),
 	}
 	if !status.Enabled {
@@ -204,7 +199,7 @@ func (m *Manager) Status(context.Context) Status {
 	// 替换靠同目录内的原子改名完成，因此要写的是目录而不是文件本身
 	if err := atomicfile.Writable(filepath.Dir(m.binaryPath)); err != nil {
 		status.Problem = fmt.Sprintf(
-			"面板无法写入 %s：%v；自更新需要在 kdae-panel.service 的 ReadWritePaths 中加入该目录",
+			"面板无法写入 %s：%v；在网页上更新需要在 kdae-panel.service 的 ReadWritePaths 中加入该目录",
 			filepath.Dir(m.binaryPath), err)
 		return status
 	}
@@ -245,7 +240,7 @@ func (m *Manager) Download(ctx context.Context, version string) (upstream.PanelB
 func (m *Manager) Apply(ctx context.Context, binary upstream.PanelBinary) error {
 	status := m.Status(ctx)
 	if !status.Enabled {
-		return errors.New("面板一键更新已关闭")
+		return errors.New(DisabledProblem)
 	}
 	if !status.Updatable {
 		return errors.New(status.Problem)
@@ -297,44 +292,42 @@ func (m *Manager) Apply(ctx context.Context, binary upstream.PanelBinary) error 
 	return nil
 }
 
+// preference 是 self-update.json 的内容。
+//
+// Enabled 来自旧版本的界面开关：v0.3 到 v0.5 的部署配置默认关闭更新，当时在界面上
+// 打开过的人只在这里留有记录，因此 true 继续有效；false 不再有作用。
+type preference struct {
+	Enabled bool   `json:"enabled,omitempty"`
+	Channel string `json:"channel,omitempty"`
+}
+
 // SetChannel 保存更新通道。预发布通道只改变版本发现，不降低下载与替换校验。
-// 是否允许自更新只由部署配置决定，界面不能改；换通道时旧文件里的其它字段
-// （包括旧版本留下的 enabled）原样写回。
 func (m *Manager) SetChannel(channel string) error {
 	if channel != ChannelStable && channel != ChannelPreview {
 		return fmt.Errorf("未知面板更新通道 %q", channel)
 	}
 	m.preferenceMu.Lock()
 	defer m.preferenceMu.Unlock()
-	return m.savePreference(channel)
-}
-
-func (m *Manager) Channel() string {
-	if m.preview.Load() {
-		return ChannelPreview
-	}
-	return ChannelStable
-}
-
-func (m *Manager) savePreference(channel string) error {
-	fields := make(map[string]json.RawMessage, len(m.preferenceFields)+1)
-	for key, value := range m.preferenceFields {
-		fields[key] = value
-	}
-	encodedChannel, err := json.Marshal(channel)
-	if err != nil {
-		return err
-	}
-	fields["channel"] = encodedChannel
-	encoded, err := json.Marshal(fields)
+	next := m.preference
+	next.Channel = channel
+	encoded, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
 	if err := atomicfile.Write(m.preferencePath, encoded, 0o600); err != nil {
 		return fmt.Errorf("保存面板更新偏好: %w", err)
 	}
-	m.preview.Store(channel == ChannelPreview)
+	m.preference = next
 	return nil
+}
+
+func (m *Manager) Channel() string {
+	m.preferenceMu.Lock()
+	defer m.preferenceMu.Unlock()
+	if m.preference.Channel == ChannelPreview {
+		return ChannelPreview
+	}
+	return ChannelStable
 }
 
 func (m *Manager) loadPreference() error {
@@ -355,28 +348,11 @@ func (m *Manager) loadPreference() error {
 	if err != nil {
 		return err
 	}
-	// 用字段表而不是结构体读：旧版本写过的 enabled 不再参与判断，但换通道
-	// 写回时仍要原样带上它（以及任何未知字段）。
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(content, &fields); err != nil {
+	var saved preference
+	if err := json.Unmarshal(content, &saved); err != nil {
 		return fmt.Errorf("解析 %s: %w", m.preferencePath, err)
 	}
-	savedChannel := ChannelStable
-	if raw, ok := fields["channel"]; ok {
-		if err := json.Unmarshal(raw, &savedChannel); err != nil {
-			return fmt.Errorf("解析 %s: 面板更新通道无效: %w", m.preferencePath, err)
-		}
-	}
-	delete(fields, "channel")
-	m.preferenceFields = fields
-	switch savedChannel {
-	case "", ChannelStable:
-		m.preview.Store(false)
-	case ChannelPreview:
-		m.preview.Store(true)
-	default:
-		return fmt.Errorf("解析 %s: 未知面板更新通道 %q", m.preferencePath, savedChannel)
-	}
+	m.preference = saved
 	return nil
 }
 

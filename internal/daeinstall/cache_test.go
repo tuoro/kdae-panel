@@ -2,6 +2,7 @@ package daeinstall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -278,4 +279,12 @@ func mustFileSize(t *testing.T, path string) int64 {
 		t.Fatal(err)
 	}
 	return info.Size()
+}
+
+func TestVersionsWithNothingToShowIsAnEmptyArray(t *testing.T) {
+	installer, _ := newTestInstaller(t, &fakeFetcher{}, &fakeService{})
+	encoded, err := json.Marshal(installer.Versions(context.Background(), upstream.SourceOfficial, 30))
+	if err != nil || string(encoded) != `{"versions":[]}` {
+		t.Fatalf("空列表 = %s, err %v", encoded, err)
+	}
 }

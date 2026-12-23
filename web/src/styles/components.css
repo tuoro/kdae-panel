@@ -38,6 +38,7 @@
 .ui-notice > svg { margin-top: 3px; color: var(--warn-l); }
 /* 按钮比一行字高，用负边距让字和按钮的中线对齐 */
 .ui-notice > .ui-btn { align-self: center; margin-block: calc(-1 * var(--s-2)); }
+.ui-notice__lines > span { display: block; }
 .ui-notice--err { background: var(--err-tint-l); }
 .ui-notice--err > svg { color: var(--err-l); }
 .ui-notice--off { background: var(--l-sunk); }
