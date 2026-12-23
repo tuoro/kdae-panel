@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Plus, Server } from '@lucide/vue'
 import EditSplit from '../components/config/EditSplit.vue'
+import PageAction from '../components/config/PageAction.vue'
 import GroupEditor from '../components/nodes/GroupEditor.vue'
 import NodeGroupCard from '../components/nodes/NodeGroupCard.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -10,7 +11,6 @@ import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useConfirm } from '../composables/useConfirm'
 import { useEditing } from '../composables/useEditing'
-import { useMobileViewport } from '../composables/useMobileViewport'
 import { injectNodePage } from '../composables/useNodePage'
 import type { DaeGroup } from '../types/api'
 import { parseGroups, removeSection, unquote } from '../utils/daeconf'
@@ -19,7 +19,6 @@ import { isUnavailable } from '../utils/nodeGroups'
 import { findReferences } from '../utils/references'
 
 const confirm = useConfirm()
-const phone = useMobileViewport(640)
 const { loading, content } = injectConfigDraft()
 const { live, nodes, complete, subscriptions, saved } = injectNodePage()
 const { key, opened, editor, edit } = useEditing()
@@ -72,10 +71,7 @@ async function select(group: DaeGroup, nodeID: string): Promise<void> {
 </script>
 
 <template>
-  <Teleport v-if="!loading" defer to="#nodes-actions">
-    <button v-if="phone" class="ui-icon-btn" type="button" aria-label="新建分组" title="新建分组" @click="edit('new')"><Plus :size="16" aria-hidden="true" /></button>
-    <button v-else class="ui-btn ui-btn--secondary" type="button" @click="edit('new')"><Plus :size="16" aria-hidden="true" />新建分组</button>
-  </Teleport>
+  <Teleport v-if="!loading" defer to="#nodes-actions"><PageAction :icon="Plus" label="新建分组" @click="edit('new')" /></Teleport>
   <UiCard v-if="loading" flush><UiSkeleton :lines="4" label="正在读取分组" /></UiCard>
   <EditSplit v-else :open="Boolean(editing)" :label="editing?.title ?? ''" @close="edit('')">
     <NodeGroupCard

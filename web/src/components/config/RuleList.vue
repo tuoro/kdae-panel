@@ -20,7 +20,7 @@ const restOptions = computed(() => targetsWith(props.rules.set, props.rules.fall
     <span class="cf-main">
       <span v-if="outbound"><template v-for="(condition, at) in conditions" :key="at"><i v-if="at"> 且 </i>{{ condition.label }} <b>{{ condition.value }}</b></template></span>
       <code v-else>{{ raw }}</code>
-      <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
+      <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" />
     </span>
     <span v-if="outbound" class="cf-out" :class="{ 'is-builtin': targetLabel(rules.set, outbound.name) !== outbound.name }">{{ targetLabel(rules.set, outbound.name) }}<small v-for="note in outboundNotes(outbound)" :key="note">{{ note }}</small></span>
   </button>
@@ -28,7 +28,7 @@ const restOptions = computed(() => targetsWith(props.rules.set, props.rules.fall
     <ArrowDownToLine :size="16" aria-hidden="true" />
     <span class="cf-main">
       <span><b>{{ rules.set.rest }}</b><small>{{ [rules.set.restNote, ...outboundNotes(rules.fallback)].join(' · ') }}</small></span>
-      <i v-if="rules.fallbackChanged" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
+      <i v-if="rules.fallbackChanged" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" />
     </span>
     <UiSelect :model-value="rules.fallback.name" :options="restOptions" :label="`${rules.set.rest}的去向`" @update:model-value="rules.setRest" />
   </div>

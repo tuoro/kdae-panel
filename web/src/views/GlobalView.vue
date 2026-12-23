@@ -103,8 +103,8 @@ onMounted(() => { getJSON<NetworkInterface[]>('/api/v1/host/interfaces').then((l
         </div>
       </section>
       <p v-if="draft.others.length" class="set-others">
-        还有 {{ draft.others.length }} 项在这里改不了：{{ draft.others.map((item) => item.name).join('、') }}
-        <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="openSource(draft.others[0]!.line)">去原文改</button>
+        还有 {{ draft.others.length }} 项无法在这里编辑：{{ draft.others.map((item) => item.name).join('、') }}
+        <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="openSource(draft.others[0]!.line)">编辑原文</button>
       </p>
     </template>
   </div>

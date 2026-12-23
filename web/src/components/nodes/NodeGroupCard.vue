@@ -138,7 +138,7 @@ function startProbe(): void {
           <span class="nd-title">
             <span>{{ name }}</span>
             <span class="ui-tag" :class="{ 'ui-tag--warn': pinned }">{{ label }}</span>
-            <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
+            <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" />
           </span>
           <span class="nd-sub ui-dots">
             <template v-if="group && !randomGroup">

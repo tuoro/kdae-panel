@@ -149,6 +149,10 @@ func readSource(path, tag string) Source {
 		return source
 	}
 	source.Nodes, source.Skipped, err = parseSubscription(content)
+	// dae 也接受不编码、一行一个链接的
+	if errors.Is(err, errNotNodeList) && parsePlainLinks(content) != nil {
+		source.Nodes, source.Skipped, err = parseLinks(string(content))
+	}
 	if err != nil {
 		source.Problem = err.Error()
 	}

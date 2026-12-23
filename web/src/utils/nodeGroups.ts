@@ -138,14 +138,14 @@ export function nodesNotice(
   prompt: NativeAPIPrompt,
 ): { text: string; action?: 'enable' | 'retry' } | null {
   if (!problem) return null
-  const without = '看不到延迟，也不能切换和测速。分组照样能改。'
-  const unsupported = { text: `现在的 dae 没有节点接口，${without}` }
+  const without = '无法查看延迟、切换和测速，但仍可编辑。'
+  const unsupported = { text: `当前 dae 不支持节点接口，${without}` }
   if (problem.code === 'dae_api_unsupported') return unsupported
   if (problem.code === 'dae_api_disabled' || problem.code === 'dae_api_unreachable') {
     if (connections === undefined) return { text: '正在检查 dae 的节点接口…' }
-    if (connections && !connections.serviceRunning) return { text: `dae 没有在运行，${without}` }
+    if (connections && !connections.serviceRunning) return { text: `dae 没有运行，${without}` }
     if (prompt === 'offer') return { text: `dae 的 API 没有开启，${without}`, action: 'enable' }
-    if (prompt === 'restart') return { text: `配置里开了 API，重启 dae 以后才有用。现在${without}`, action: 'enable' }
+    if (prompt === 'restart') return { text: `配置里已经开启 API，重启 dae 后生效。现在${without}`, action: 'enable' }
     // supported 只在没开启时才探测，开了以后固定是 false，不能当成不支持
     if (connections?.nativeApi && !connections.nativeApi.enabled) return unsupported
   }

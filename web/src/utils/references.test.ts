@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { findReferences, renameReferences, type Named } from './references'
+import { readSection } from './daeconf'
+import { findReferences, renameReferences, saveEntry, type Named } from './references'
 
 const TEXT = `subscription {
   s1: 'https://sub.example.com/s1'
@@ -66,4 +67,22 @@ it('改名只改用到的地方，别的一个字不动', () => {
   expect(changed('subscription', 's1')[0]).toBe('filter: subtag( new, new, regex: s1 ) && !name("hk", keyword: hk) &&')
   expect(changed('node', 'hk')[0]).toBe('filter: subtag( s1, \'s1\', regex: s1 ) && !name(new, keyword: hk) &&')
   expect(changed('upstream', 'hk').at(-1)).toBe('!upstream(new) && qname(keyword: hk) -> new')
+})
+
+describe('加一行、改一行', () => {
+  const text = "node {\n  hk: 'socks5://198.51.100.1:1080' # 家里\n  'socks5://198.51.100.2:1080#香港 02'\n}\ngroup {\n  g {\n    filter: name(hk, '香港 02')\n    policy: min\n  }\n}\ndns {\n  routing {\n    request {\n      node(name: hk) -> a\n    }\n  }\n}\n"
+  const [hk, unnamed] = readSection(text, 'node').entries
+
+  it('改名连用到的地方一起改，注释和换行留着', () => {
+    const renamed = text.replace("hk: '", "hk_1: '").replace('name(hk,', 'name(hk_1,').replace('name: hk', 'name: hk_1')
+    expect(saveEntry(text, 'node', 'hk_1', hk.value, hk)).toBe(renamed)
+    const crlf = text.replaceAll('\n', '\r\n')
+    expect(saveEntry(crlf, 'node', 'hk_1', hk.value, readSection(crlf, 'node').entries[0])).toBe(renamed.replaceAll('\n', '\r\n'))
+  })
+  it('原来用的是链接里的名称，补上以后也一起改', () => {
+    expect(saveEntry(text, 'node', 'hk_2', unnamed.value, unnamed, '香港 02')).toBe(text.replace("  'socks5", "  hk_2: 'socks5").replace("'香港 02')", 'hk_2)'))
+  })
+  it('名称可以空着；没有这一节就补上', () => {
+    expect(saveEntry('', 'subscription', '', 'file://my.sub')).toBe("subscription {\n  'file://my.sub'\n}\n")
+  })
 })

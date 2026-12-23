@@ -20,17 +20,6 @@ export type DraftStatus =
   | { kind: 'failed'; title: string; reason: string }
   | { kind: 'saved'; text: string }
 
-/** 托管订阅只增不减：按 localUrl 认，同一条替换，新的一条追加。 */
-function mergeManaged(current: ManagedSubscription[] | null, incoming: readonly ManagedSubscription[]): ManagedSubscription[] {
-  const next = [...(current ?? [])]
-  for (const item of incoming) {
-    const at = next.findIndex((candidate) => candidate.localUrl === item.localUrl)
-    if (at >= 0) next[at] = item
-    else next.push(item)
-  }
-  return next
-}
-
 export function useConfigDraft() {
   const loading = ref(true)
   const loadError = ref('')
@@ -64,22 +53,18 @@ export function useConfigDraft() {
     }
   }, { flush: 'sync' })
 
-  async function loadManaged(): Promise<void> {
-    const generation = loadGeneration
-    try {
-      const managed = await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')
-      if (generation !== loadGeneration) return
-      managedSubscriptions.value = mergeManaged(managedSubscriptions.value, managed.subscriptions)
-      managedError.value = ''
-    } catch (error) {
-      if (generation !== loadGeneration) return
-      managedError.value = error instanceof Error ? error.message : '读取托管订阅列表失败'
-    }
+  /** 面板下载的订阅只增不减：放弃修改以后，原来那个还要找得到。保存时只交用到的。 */
+  function addManaged(...items: ManagedSubscription[]): void {
+    managedSubscriptions.value = [...new Map([...(managedSubscriptions.value ?? []), ...items].map((item) => [item.localUrl, item])).values()]
   }
 
-  /** 面板刚下载好的订阅（prepare 的返回）：按 localUrl 合并进当前列表。 */
-  function addManaged(item: ManagedSubscription): void {
-    managedSubscriptions.value = mergeManaged(managedSubscriptions.value, [item])
+  async function loadManaged(): Promise<void> {
+    try {
+      addManaged(...(await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')).subscriptions)
+      managedError.value = ''
+    } catch (error) {
+      managedError.value = error instanceof Error ? error.message : '请稍后再试'
+    }
   }
 
   async function load(): Promise<void> {
@@ -87,7 +72,6 @@ export function useConfigDraft() {
     loading.value = true
     loadError.value = ''
     status.value = { kind: 'idle' }
-    managedError.value = ''
     void loadManaged()
     try {
       const loaded = await getJSON<ConfigDocument>('/api/v1/config')
@@ -176,7 +160,7 @@ export function useConfigDraft() {
       } else if (error instanceof APIError && error.status === 422) {
         status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? explain(error.message) : '保存配置失败' }
+        status.value = { kind: 'failed', title: '保存失败', reason: error instanceof Error ? explain(error.message) : '保存配置失败' }
       }
       return false
     }

@@ -10,6 +10,7 @@ import UiSheet from '../components/ui/UiSheet.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import EditSplit from '../components/config/EditSplit.vue'
 import RoutingTemplates from '../components/config/RoutingTemplates.vue'
+import PageAction from '../components/config/PageAction.vue'
 import RuleEditor from '../components/config/RuleEditor.vue'
 import RuleList from '../components/config/RuleList.vue'
 import SectionPlans from '../components/config/SectionPlans.vue'
@@ -66,11 +67,11 @@ function useTemplate(body: string): void {
     <UiPageHeader title="分流规则">
       <template v-if="!loading" #meta><UiFacts :facts="facts" /></template>
       <template v-if="!loading" #actions>
-        <button v-if="phone" class="ui-icon-btn" type="button" aria-label="添加规则" title="添加规则" @click="rules.edit('new')"><Plus :size="16" aria-hidden="true" /></button>
+        <PageAction v-if="phone" :icon="Plus" label="添加规则" @click="rules.edit('new')" />
         <SectionPlans kind="routing" :replaces="`${rules.rows.length} 条规则`" :phone="phone" :extra="[{ value: 'templates', label: '常用模板' }]" @applied="key = ''" @extra="templates = true" />
         <template v-if="!phone">
           <button class="ui-btn ui-btn--secondary" type="button" @click="templates = true">常用模板</button>
-          <button class="ui-btn ui-btn--secondary" type="button" @click="rules.edit('new')"><Plus :size="14" aria-hidden="true" />添加规则</button>
+          <PageAction :icon="Plus" label="添加规则" @click="rules.edit('new')" />
         </template>
       </template>
     </UiPageHeader>

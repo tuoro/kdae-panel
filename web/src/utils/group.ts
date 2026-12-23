@@ -146,12 +146,12 @@ export function describeGroup({ filters }: Group): string {
 }
 
 const POLICIES: readonly Target[] = [
-  { value: 'min_moving_avg', label: '自动，看近期平均延迟' },
-  { value: 'min_avg10', label: '自动，看最近 10 次平均' },
-  { value: 'min', label: '自动，看最近一次' },
-  { value: 'select', label: '手动选择', hint: '点哪个节点就用哪个，重载后回到第一个。' },
+  { value: 'min_moving_avg', label: '自动：移动平均延迟最低' },
+  { value: 'min_avg10', label: '自动：最近 10 次平均延迟最低' },
+  { value: 'min', label: '自动：最近一次延迟最低' },
+  { value: 'select', label: '手动选择', hint: '使用手动切换到的节点，重载后恢复为第一个。' },
   { value: 'random', label: '随机', hint: '每条连接随机用一个节点。' },
-  { value: 'fixed(0)', label: '固定节点', hint: '只用排在最前面的那个，连不上也不换。成员里只留一个节点最清楚。' },
+  { value: 'fixed(0)', label: '固定节点', hint: '始终使用第一个节点，不可用时也不切换。建议成员只留一个节点。' },
 ]
 
 /** 序号不给新选：订阅里的节点一变，select(n) 可能让 dae 启动不了，fixed(n) 会悄悄换成别的节点。已经写了的原样留在选项里。 */
@@ -159,7 +159,7 @@ export function policyOptions(current: string): readonly Target[] {
   if (POLICIES.some(({ value }) => value === current)) return POLICIES
   const [, kind, index] = /^(select|fixed)\((\d+)\)$/.exec(current) ?? []
   const nth = Number(index) + 1
-  if (kind === 'select') return [...POLICIES, { value: current, label: `手动选择，从第 ${nth} 个开始`, hint: `节点不到 ${nth} 个时，dae 会启动不了。` }]
+  if (kind === 'select') return [...POLICIES, { value: current, label: `手动选择，从第 ${nth} 个开始`, hint: `节点不到 ${nth} 个时，dae 无法启动。` }]
   return [...POLICIES, { value: current, label: kind ? `固定用第 ${nth} 个节点` : current }]
 }
 

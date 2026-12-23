@@ -2,90 +2,58 @@
 import { computed, onMounted, ref } from 'vue'
 import { getJSON, putJSON } from '../../api/client'
 import type { ScheduleStatus } from '../../types/api'
-import { formatDateTime } from '../../utils/format'
+import { formatRecentTime } from '../../utils/format'
 import UiCard from '../ui/UiCard.vue'
-import UiSelect, { type UiSelectOption } from '../ui/UiSelect.vue'
+import UiSelect from '../ui/UiSelect.vue'
 
-const BASE = [
-  { label: '每 30 分钟', value: 30 },
-  { label: '每小时', value: 60 },
-  { label: '每 6 小时', value: 360 },
-  { label: '每 12 小时', value: 720 },
-  { label: '每天', value: 1440 },
-  { label: '每周', value: 10080 },
-]
-const status = ref<ScheduleStatus | null>(null)
-const loaded = ref(false)
-const saving = ref(false)
+const API = '/api/v1/schedule/reload'
+const INTERVALS = new Map([[30, '每 30 分钟'], [60, '每小时'], [360, '每 6 小时'], [720, '每 12 小时'], [1440, '每天'], [10080, '每周']])
+
+const status = ref<ScheduleStatus>()
+const busy = ref(false)
 const error = ref('')
-const loadError = ref('')
 
-const options = computed<UiSelectOption[]>(() => {
-  const list: UiSelectOption[] = [{ value: 'off', label: '不自动更新' }, ...BASE.map(({ label, value }) => ({ value: String(value), label }))]
-  const interval = status.value?.intervalMinutes
-  if (interval && !BASE.some((item) => item.value === interval)) {
-    list.splice(1, 0, { value: String(interval), label: `每 ${interval} 分钟` })
-  }
-  return list
-})
-const value = computed(() => status.value?.enabled ? String(status.value.intervalMinutes) : 'off')
-const hint = computed(() => {
-  const last = status.value?.lastRunAt ? `上次是 ${formatDateTime(status.value.lastRunAt)}` : ''
-  const next = status.value?.nextRunAt ? `下次是 ${formatDateTime(status.value.nextRunAt)}` : ''
-  const when = [last, next].filter(Boolean).join('，')
-  return `更新时会重载 dae，已有连接不会断开。${when ? `${when}。` : ''}`
+const value = computed(() => status.value?.enabled ? String(status.value.intervalMinutes) : '')
+const options = computed(() => [
+  { value: '', label: '不自动更新' },
+  ...(value.value && !INTERVALS.has(Number(value.value)) ? [{ value: value.value, label: `每 ${value.value} 分钟` }] : []),
+  ...[...INTERVALS].map(([minutes, label]) => ({ value: String(minutes), label })),
+])
+const times = computed(() => {
+  const { lastRunAt, nextRunAt } = status.value ?? {}
+  return [lastRunAt && `上次更新：${formatRecentTime(lastRunAt)}`, nextRunAt && `下次更新：${formatRecentTime(nextRunAt)}`].filter(Boolean).join('，')
 })
 
-async function load(): Promise<void> {
-  loaded.value = false
-  loadError.value = ''
+async function run(failed: string, request: () => Promise<ScheduleStatus>): Promise<void> {
+  busy.value = true
   error.value = ''
   try {
-    status.value = await getJSON<ScheduleStatus>('/api/v1/schedule/reload')
-    loaded.value = true
+    status.value = await request()
   } catch (caught) {
-    status.value = null
-    loadError.value = caught instanceof Error ? caught.message : '读取自动更新设置失败'
-  }
-}
-
-async function change(next: string): Promise<void> {
-  if (!status.value || saving.value) return
-  if (next === 'off' && !status.value.enabled) return
-  if (next === String(status.value.intervalMinutes) && status.value.enabled) return
-  const before = { ...status.value }
-  const enabled = next !== 'off'
-  const intervalMinutes = enabled ? Number(next) : before.intervalMinutes
-  saving.value = true
-  error.value = ''
-  // 先按新选择显示；存不成再退回原来的选项。
-  status.value = { ...before, enabled, intervalMinutes }
-  try {
-    const saved = await putJSON<ScheduleStatus>('/api/v1/schedule/reload', { enabled, intervalMinutes })
-    status.value = saved
-  } catch (caught) {
-    status.value = before
-    error.value = caught instanceof Error ? caught.message : '保存自动更新设置失败'
+    error.value = `${failed}：${caught instanceof Error ? caught.message : '请稍后再试'}`
   } finally {
-    saving.value = false
+    busy.value = false
   }
 }
-onMounted(() => { void load() })
+const load = () => run('读取失败', () => getJSON(API))
+/** 停用时间隔留着不变。 */
+const save = (next: string) => run('保存失败', () => putJSON(API, { enabled: next !== '', intervalMinutes: Number(next) || status.value!.intervalMinutes }))
+onMounted(load)
 </script>
 
 <template>
-  <UiCard flush class="au">
-    <div class="ui-setrows">
+  <UiCard flush class="cf-card">
+    <div class="ui-setrows cf-settings">
       <div class="ui-setrow">
         <div class="ui-setrow__label">
           <span>自动更新</span>
-          <small>{{ hint }}</small>
-          <small v-if="loadError" class="ui-field-error" role="alert">读不到自动更新设置：{{ loadError }} <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="load">重试</button></small>
-          <small v-else-if="status?.lastError" class="ui-field-error" role="alert">上次没有更新成功：{{ status.lastError }}</small>
-          <small v-if="error" class="ui-field-error" role="alert">{{ error }}</small>
+          <small>更新时会重载 dae，已有连接不会断开。</small>
+          <small v-if="times">{{ times }}</small>
+          <small v-if="status?.lastError" class="ui-field-error">上次更新失败：{{ status.lastError }}</small>
         </div>
         <div class="ui-setrow__control">
-          <UiSelect class="ui-setrow__short" :model-value="value" :options="options" label="自动更新" :disabled="!loaded || saving" @update:model-value="(next) => void change(next)" />
+          <UiSelect class="ui-setrow__short" :model-value="value" :options="options" label="自动更新" :disabled="!status || busy" @update:model-value="save" />
+          <p v-if="error" class="ui-field-error" role="alert">{{ error }}<button v-if="!status" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="load">重试</button></p>
         </div>
       </div>
     </div>

@@ -28,6 +28,9 @@ export interface Entry {
   lineEnd: number
 }
 
+/** 名称和内容都一样才是同一个。 */
+export const entryKey = ({ tag, value }: Pick<Entry, 'tag' | 'value'>) => `${tag} ${value}`
+
 export interface GroupProperty {
   key: string
   value: string
@@ -638,14 +641,19 @@ export function isValidTag(tag: string): boolean {
 }
 
 /** 分组和 DNS 上游的名字。 */
-export const BAD_NAME = '只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+const BAD_NAME = '只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
 
-/** 新分组不能叫这个名字的原因，能用就是空的。must_ 开头的写进规则，会被当成「不接管 DNS」。 */
-export function checkGroupName(name: string, groups: readonly string[]): string {
-  if (!isValidTag(name)) return `分组名${BAD_NAME}`
-  if (/^(?:direct$|block$|must_)/.test(name)) return `「${name}」在 dae 里另有意思，换个名字`
-  return groups.includes(name) ? `已经有「${name}」这个分组` : ''
+/** 不能叫这个名称的原因，能用就是空的。 */
+export function checkName(name: string, others: readonly string[], noun: string): string {
+  if (!isValidTag(name)) return `名称${BAD_NAME}`
+  return others.includes(name) ? `已经有「${name}」这个${noun}` : ''
 }
+
+export const RESERVED_NAME = '是 dae 的保留字，请换一个名称'
+
+/** must_ 开头的写进规则，会被当成「不接管 DNS」。 */
+export const checkGroupName = (name: string, groups: readonly string[]) =>
+  /^(?:direct$|block$|must_)/.test(name) ? `「${name}」${RESERVED_NAME}` : checkName(name, groups, '分组')
 
 /** 和内置去向同名或者重名的分组：dae 校验会放过，启动时才失败。 */
 export function findGroupClash(text: string): { line: number; reason: string } | null {
@@ -763,11 +771,6 @@ export function copyRule(text: string, rule: RoutingRule): string {
 export function setFallback(text: string, outbound: string, path = 'routing'): string {
   const rule = parseRoutingRules(text, path).findLast((item) => item.isFallback)
   return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, path, [`fallback: ${outbound}`])
-}
-
-/** 在 group 节内新建子分组;group 节不存在时先创建。 */
-export function addGroup(text: string, name: string, policy: string): string {
-  return appendToSection(text, 'group', [name + ' {', INDENT + 'policy: ' + policy, '}'])
 }
 
 /**

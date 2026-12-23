@@ -1,10 +1,10 @@
 import { computed, inject, onMounted, provide, ref, watch, type InjectionKey } from 'vue'
 import { getJSON } from '../api/client'
 import type { DaeNode, SubscriptionNodeSource } from '../types/api'
-import { readSection } from '../utils/daeconf'
+import { entryKey, readSection } from '../utils/daeconf'
 import type { NodeItem } from '../utils/group'
 import { latencyText } from '../utils/nodeGroups'
-import { isNodeLink, parseNodeLink } from '../utils/nodelink'
+import { isNodeLink, nodeName } from '../utils/nodelink'
 import { injectConfigDraft } from './useConfigDraft'
 import { useNodeGroups } from './useNodeGroups'
 
@@ -18,15 +18,15 @@ export interface NodeSources {
   cache: readonly SubscriptionNodeSource[]
 }
 
-const entriesOf = (text: string, path: string) => readSection(text, path).entries.map(({ tag, value }) => ({ tag, value, key: `${tag} ${value}` }))
+const entriesOf = (text: string, path: string) => readSection(text, path).entries.map((entry) => ({ ...entry, key: entryKey(entry) }))
 
 /** 草稿保存以后会有哪些节点。complete 为 false：有的订阅还不知道有什么节点。 */
 export function draftNodes({ draft, saved, live, cache }: NodeSources): { nodes: PageNode[]; complete: boolean } {
   const savedNodes = new Set(entriesOf(saved, 'node').map(({ key }) => key))
-  const manual = entriesOf(draft, 'node').flatMap(({ tag, value, key }): PageNode[] => {
-    const name = tag ?? parseNodeLink(value)?.name ?? ''
+  const manual = entriesOf(draft, 'node').flatMap(({ key, ...entry }): PageNode[] => {
+    const name = nodeName(entry)
     const known = savedNodes.has(key) ? live?.find((node) => !node.subscription && node.name === name) : undefined
-    return known || isNodeLink(value) ? [{ name, subscription: '', latency: known ? latencyText(known.tcp) : '' }] : []
+    return known || isNodeLink(entry.value) ? [{ name, subscription: '', latency: known ? latencyText(known.tcp) : '' }] : []
   })
 
   const subscriptions = entriesOf(draft, 'subscription')

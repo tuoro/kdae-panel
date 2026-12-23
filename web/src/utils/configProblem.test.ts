@@ -13,8 +13,8 @@ describe('校验会放过、启动或重载才失败的写法', () => {
     ['上游没有名称', dns("  upstream {\n    'udp://198.51.100.1'\n  }"), 3, 'DNS 上游「udp://198.51.100.1」前面要写名称'],
     ['上游的协议', dns("  upstream {\n    a: 'http://dns.example'\n  }"), 3, 'DNS 上游「a」没有 http:// 这种协议'],
     ['IP 版本偏好', dns('  ipversion_prefer: 5'), 2, 'IP 版本偏好只能是 0、4、6'],
-    ['监听地址', dns("  bind: 'udp://127.0.0.1'"), 2, '监听地址要写成 udp://127.0.0.1:5353'],
-    ['节点查询的去向', rule('node(name_keyword: hk) -> asis'), 7, '「节点地址」的去向只能是上游'],
+    ['监听地址', dns("  bind: 'udp://127.0.0.1'"), 2, '监听地址格式应为 udp://127.0.0.1:5353'],
+    ['节点查询的去向', rule('node(name_keyword: hk) -> asis'), 7, '「节点域名解析」的去向只能是上游'],
     ['节点查询和别的条件', rule('node(a) && qtype(a) -> ali'), 7, '不能和别的条件写在一条规则里'],
   ])('%s', (_, text, line, reason) => {
     expect(findProblem(text)).toMatchObject({ line })

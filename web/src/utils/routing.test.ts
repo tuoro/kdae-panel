@@ -51,7 +51,7 @@ describe('常用模板', () => {
     expect(build('back-cn')).toEqual(['  dip(geoip:cn) -> proxy', '  domain(geosite:cn) -> proxy', '  fallback: direct'])
   })
 
-  it('生成的规则都能用表单改', () => {
+  it('生成的规则都能表单编辑', () => {
     for (const template of ROUTING_TEMPLATES) {
       const text = `routing {\n${buildRouting(template, 'proxy', ['02:42:ac:11:00:02'])}\n}`
       const rules = parseRoutingRules(text).filter((rule) => !rule.isFallback)

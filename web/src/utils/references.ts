@@ -1,4 +1,4 @@
-import { findSection, maskComments, splice, STRING, unquote } from './daeconf'
+import { appendToSection, findSection, maskComments, quote, replaceLine, splice, STRING, unquote, type Entry } from './daeconf'
 
 export type Named = 'group' | 'subscription' | 'node' | 'upstream'
 export interface Reference { start: number; end: number }
@@ -38,4 +38,16 @@ export function findReferences(text: string, kind: Named, name: string): Referen
 
 export function renameReferences(text: string, kind: Named, from: string, to: string): string {
   return findReferences(text, kind, from).reduceRight((result, { start, end }) => splice(result, start, end, to), text)
+}
+
+/** 一行一个的东西，写在哪一节。 */
+export const ENTRY_PATHS = { subscription: 'subscription', node: 'node', upstream: 'dns.upstream' } as const
+export type EntryKind = keyof typeof ENTRY_PATHS
+
+/** 新加或者改一行；改了名，用到它的地方一起改。from 是 dae 里原来的名称。 */
+export function saveEntry(text: string, kind: EntryKind, name: string, value: string, old?: Entry, from = old?.tag): string {
+  const line = name ? `${name}: ${quote(value)}` : quote(value)
+  if (!old) return appendToSection(text, ENTRY_PATHS[kind], [line])
+  const next = replaceLine(text, old.lineStart, old.lineEnd, line)
+  return from && name && from !== name ? renameReferences(next, kind, from, name) : next
 }

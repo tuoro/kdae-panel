@@ -26,22 +26,22 @@ const body = computed(() => readSectionBody(content.value, props.kind))
 const plans = ref<ConfigSectionVersion[]>([])
 const usedID = ref('')
 const error = ref('')
-/** 起名框：空 id 是另存一个，不然就是改名。 */
+/** 起名框：空 id 是另存一个，不然就是重命名。 */
 const naming = ref<{ id: string; name: string } | null>(null)
 const busy = ref(false)
 
-// 内容一样的就是正在用的；改动以后还算刚才那个，直到换成别的
+// 内容一样的就是使用中的；改动以后还算刚才那个，直到换成别的
 const same = computed(() => plans.value.find((plan) => plan.content === body.value))
 watch(same, (plan) => { if (plan) usedID.value = plan.id })
 const current = computed(() => same.value ?? plans.value.find((plan) => plan.id === usedID.value))
 const changed = computed(() => Boolean(current.value) && !same.value)
 const items = computed<UiMenuItem[]>(() => [
   ...(props.phone ? props.extra ?? [] : []),
-  ...plans.value.map((plan) => ({ value: plan.id, label: props.phone ? `方案：${plan.name}` : plan.name, description: plan === current.value ? '正在用' : undefined })),
+  ...plans.value.map((plan) => ({ value: plan.id, label: props.phone ? `方案：${plan.name}` : plan.name, description: plan === current.value ? '使用中' : undefined })),
   { value: 'save', label: '另存为方案' },
   ...(current.value ? [
     ...(changed.value ? [{ value: 'update', label: `更新「${current.value.name}」` }] : []),
-    { value: 'rename', label: '改名' },
+    { value: 'rename', label: '重命名' },
     { value: 'delete', label: `删除「${current.value.name}」`, danger: true },
   ] : []),
 ])
@@ -50,7 +50,7 @@ const items = computed<UiMenuItem[]>(() => [
 async function attempt(work: () => Promise<void>): Promise<void> {
   busy.value = true
   error.value = ''
-  try { await work() } catch (cause) { error.value = cause instanceof Error ? cause.message : '没有成功，请再试一次' } finally { busy.value = false }
+  try { await work() } catch (cause) { error.value = cause instanceof Error ? cause.message : '操作失败，请重试' } finally { busy.value = false }
 }
 
 async function write(id: string, name: string, content: string): Promise<void> {
@@ -68,13 +68,13 @@ const saveName = () => attempt(async () => {
 })
 
 async function apply(plan: ConfigSectionVersion): Promise<void> {
-  if (!(await confirm.ask({ title: '换成这个方案？', body: `会替换现在的 ${props.replaces}。保存之前可以放弃修改。`, confirmLabel: props.kind === 'dns' ? '替换设置' : '替换规则' }))) return
+  if (!(await confirm.ask({ title: '应用这个方案？', body: `会替换现在的 ${props.replaces}。保存之前可以放弃修改。`, confirmLabel: props.kind === 'dns' ? '替换设置' : '替换规则' }))) return
   content.value = setSectionBody(content.value, props.kind, plan.content)
   emit('applied')
 }
 
 async function remove({ id, name }: ConfigSectionVersion): Promise<void> {
-  if (!(await confirm.ask({ title: `删除方案「${name}」？`, body: '只删除存下来的方案，配置里现在的内容不变。', confirmLabel: '删除', destructive: true }))) return
+  if (!(await confirm.ask({ title: `删除方案「${name}」？`, body: '只删除保存的方案，配置里现在的内容不变。', confirmLabel: '删除', destructive: true }))) return
   await attempt(async () => {
     await deleteJSON<void>(`${API}/${encodeURIComponent(id)}`, {})
     plans.value = plans.value.filter((plan) => plan.id !== id)
@@ -101,12 +101,12 @@ onMounted(() => attempt(async () => {
   <div class="plans">
     <UiMenu v-if="phone" :items="items" label="更多" @select="select" />
     <UiMenu v-else :items="items" :label="current ? `方案：${current.name}` : '方案'" trigger-class="ui-btn ui-btn--secondary" @select="select">
-      {{ current ? `方案：${current.name}` : '方案' }}<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="和存下来的不一样" /><ChevronDown :size="14" aria-hidden="true" />
+      {{ current ? `方案：${current.name}` : '方案' }}<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="与保存的不同" /><ChevronDown :size="14" aria-hidden="true" />
     </UiMenu>
     <p v-if="error && !naming" class="ui-field-error" role="alert">{{ error }}</p>
-    <UiSheet :open="Boolean(naming)" :label="naming?.id ? '给方案改名' : '另存为方案'" @close="naming = null">
+    <UiSheet :open="Boolean(naming)" :label="naming?.id ? '给方案重命名' : '另存为方案'" @close="naming = null">
       <form v-if="naming" class="cf-dialog" @submit.prevent="saveName">
-        <header class="cf-dialog__head"><h2>{{ naming.id ? '给方案改名' : '另存为方案' }}</h2></header>
+        <header class="cf-dialog__head"><h2>{{ naming.id ? '给方案重命名' : '另存为方案' }}</h2></header>
         <div class="cf-dialog__body">
           <label class="cf-form__field">
             <span>方案名称</span>

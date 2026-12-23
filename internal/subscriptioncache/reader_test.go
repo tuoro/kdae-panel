@@ -55,7 +55,7 @@ func TestReaderListsSanitizedSubscriptionNodes(t *testing.T) {
 	}
 }
 
-func TestReaderParsesSIP008AndReportsInvalidFiles(t *testing.T) {
+func TestReaderParsesOtherFormatsAndReportsInvalidFiles(t *testing.T) {
 	directory := t.TempDir()
 	persist := filepath.Join(directory, "persist.d")
 	if err := os.Mkdir(persist, 0o700); err != nil {
@@ -64,6 +64,14 @@ func TestReaderParsesSIP008AndReportsInvalidFiles(t *testing.T) {
 	sip := `{"version":1,"servers":[{"remarks":"东京","server":"jp.example.com","server_port":443}]}`
 	if err := os.WriteFile(filepath.Join(persist, "sip.sub"), []byte(sip), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"plain.sub": "socks5://192.0.2.1:1080#香港 01\r\n\nsocks5://192.0.2.2:1080#香港 02\n",
+		"page.sub":  "<html>\n<a href=\"https://example.com/#login\">登录</a>\n</html>\n",
+	} {
+		if err := os.WriteFile(filepath.Join(persist, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Mkdir(filepath.Join(persist, "broken.sub"), 0o700); err != nil {
 		t.Fatal(err)
@@ -77,11 +85,14 @@ func TestReaderParsesSIP008AndReportsInvalidFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 2 || sources[0].Tag != "broken" || sources[0].Problem == "" {
+	if len(sources) != 4 || sources[0].Tag != "broken" || sources[0].Problem == "" || sources[1].Tag != "page" || sources[1].Problem == "" {
 		t.Fatalf("异常缓存没有被安全报告: %+v", sources)
 	}
-	if len(sources[1].Nodes) != 1 || sources[1].Nodes[0].Name != "东京" {
-		t.Fatalf("SIP008 解析异常: %+v", sources[1])
+	if plain := sources[2]; plain.Problem != "" || len(plain.Nodes) != 2 || plain.Nodes[1].Name != "香港 02" {
+		t.Fatalf("没有编码的节点列表解析异常: %+v", plain)
+	}
+	if len(sources[3].Nodes) != 1 || sources[3].Nodes[0].Name != "东京" {
+		t.Fatalf("SIP008 解析异常: %+v", sources[3])
 	}
 }
 

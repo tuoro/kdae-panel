@@ -36,6 +36,8 @@
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 .ui-notice { display: grid; grid-template-columns: var(--size-icon) minmax(0, 1fr) auto; gap: var(--s-1) var(--s-2); align-items: start; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-radius: var(--r-3); background: var(--warn-tint-l); color: var(--l-ink); font-size: var(--t-3); word-break: keep-all; overflow-wrap: anywhere; margin: 0; }
 .ui-notice > svg { margin-top: 3px; color: var(--warn-l); }
+/* 按钮比一行字高，用负边距让字和按钮的中线对齐 */
+.ui-notice > .ui-btn { align-self: center; margin-block: calc(-1 * var(--s-2)); }
 .ui-notice--err { background: var(--err-tint-l); }
 .ui-notice--err > svg { color: var(--err-l); }
 .ui-notice--off { background: var(--l-sunk); }

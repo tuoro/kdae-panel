@@ -217,7 +217,7 @@ describe('useConfigDraft', () => {
     expect(draft.status.value.kind).toBe('idle')
     putJSONMock.mockRejectedValueOnce(new APIError(500, { error: { message: 'daemon reload failed' } }))
     expect(await draft.save(true)).toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: 'daemon reload failed' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '保存失败', reason: 'daemon reload failed' })
   })
 
   it('校验通过、保存/延迟/仅保存三种 saved 文案和 dismissSaved', async () => {
@@ -260,7 +260,7 @@ describe('useConfigDraft', () => {
     expect(draft.status.value).toEqual({ kind: 'failed', title: '校验失败', reason: 'network unreachable' })
   })
   it.each([
-    ['failed', new APIError(500, { error: { message: '网络中断' } }), { kind: 'failed', title: '没有保存成功', reason: '网络中断' }],
+    ['failed', new APIError(500, { error: { message: '网络中断' } }), { kind: 'failed', title: '保存失败', reason: '网络中断' }],
     ['conflict', new APIError(409, { error: { message: '文件已变' } }), { kind: 'conflict' }],
     ['rejected', new APIError(422, { error: { message: 'dae 配置校验失败: line 3:1 bad' } }), { kind: 'rejected', reason: 'bad', line: 3 }],
   ] as const)('保存途中又改内容，%s 仍显示，不被内容变化吞掉', async (_name, error, expected) => {
@@ -290,7 +290,7 @@ describe('useConfigDraft', () => {
     rejectSave(new APIError(500, { error: { code: 'configuration_apply_failed', message: '重载失败' } }))
     await expect(wait).resolves.toBe(false)
     await expect(pending).resolves.toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: '重载失败' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '保存失败', reason: '重载失败' })
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(true)
   })

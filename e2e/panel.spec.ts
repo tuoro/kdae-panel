@@ -315,13 +315,13 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.getByRole('button', { name: '添加请求规则', exact: true }).click()
     await page.getByLabel('条件种类').selectOption('node')
-    await page.getByLabel('节点地址', { exact: true }).fill('name_keyword: hk')
+    await page.getByLabel('节点域名解析', { exact: true }).fill('name_keyword: hk')
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.locator('.desktop-nav').getByRole('link', { name: '节点', exact: true }).click()
     await expect(page).toHaveURL(/\/nodes$/)
     await page.getByRole('button', { name: '新建分组', exact: true }).click()
     const newGroupEditor = page.locator('form.ed')
-    for (const [name, problem] of [['代理', '分组名只能用英文字母'], ['direct', '「direct」在 dae 里另有意思'], ['proxy', '']]) {
+    for (const [name, problem] of [['代理', '名称只能用英文字母'], ['direct', '「direct」是 dae 的保留字'], ['proxy', '']]) {
       await newGroupEditor.getByLabel('名称', { exact: true }).fill(name)
       await newGroupEditor.getByRole('button', { name: '完成', exact: true }).click()
       if (problem) await expect(newGroupEditor.getByRole('alert').first()).toContainText(problem)
@@ -343,8 +343,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const importSheet = page.getByRole('dialog', { name: '导入节点' })
     const importText = importSheet.getByLabel('分享链接，每行一个', { exact: true })
     await importText.fill('https://feed.example.net/sub?token=secret')
-    await expect(importSheet.getByRole('alert')).toContainText('第 1 行像是网址。订阅地址请到「订阅」里添加。')
-    await expect(importSheet.getByRole('button', { name: '导入 0 个节点', exact: true })).toBeDisabled()
+    await expect(importSheet.getByRole('alert')).toContainText('第 1 行像是网址，订阅地址请到「订阅」里添加')
+    await expect(importSheet.getByRole('button', { name: '导入', exact: true })).toBeDisabled()
     await importText.fill(NODE_LINKS)
     await expect(importSheet).not.toContainText('同时加进这些分组')
     await importSheet.getByRole('button', { name: '导入 3 个节点', exact: true }).click()
@@ -394,11 +394,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const secondCondition = groupEditor.getByRole('group', { name: '条件 2' })
     await secondCondition.getByLabel('条件种类').selectOption('name')
     await groupEditor.getByRole('button', { name: '添加', exact: true }).click()
-    const picker = page.getByRole('dialog', { name: '挑选节点' })
+    const picker = page.getByRole('dialog', { name: '选择节点' })
     await picker.getByRole('checkbox', { name: 'E2E-01', exact: true }).check()
-    await picker.getByRole('button', { name: '选好了', exact: true }).click()
-    await groupEditor.getByRole('button', { name: '修正延迟', exact: true }).click()
-    const latencyInput = groupEditor.getByLabel('延迟加上多少毫秒', { exact: true })
+    await picker.getByRole('button', { name: '确定', exact: true }).click()
+    await groupEditor.getByRole('button', { name: '延迟偏移', exact: true }).click()
+    const latencyInput = groupEditor.getByLabel('延迟偏移（毫秒）', { exact: true })
     await latencyInput.fill('abc')
     await groupEditor.getByRole('button', { name: '完成', exact: true }).click()
     await expect(groupEditor.getByRole('alert').filter({ hasText: '要填数字' })).toBeVisible()
@@ -413,7 +413,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(mobileGroupSheet).toBeVisible()
     expect(await mobileGroupSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await mobileGroupSheet.getByRole('button', { name: '添加', exact: true }).click()
-    const mobilePicker = page.getByRole('dialog', { name: '挑选节点' })
+    const mobilePicker = page.getByRole('dialog', { name: '选择节点' })
     await expect(mobilePicker).toBeVisible()
     await expect(mobilePicker.getByRole('checkbox', { name: 'E2E-01', exact: true })).toBeChecked()
     await mobilePicker.getByRole('button', { name: '取消', exact: true }).click()
@@ -586,7 +586,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await savebar.getByRole('button', { name: '校验', exact: true }).click()
     await expect(savebar).toContainText('校验失败')
     await expect(savebar).toContainText('E2E 校验网络失败')
-    await expect(savebar).not.toContainText('没有保存成功')
+    await expect(savebar).not.toContainText('保存失败')
     await page.unroute('**/api/v1/config/validate')
 
     // 造出 21 行以上的错误草稿，验证 422 行号、去看看和同一行连点两次
@@ -627,7 +627,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'configuration_apply_failed', message: 'E2E 重载失败' } }) })
     })
     await savebar.getByRole('button', { name: '保存并重载', exact: true }).click()
-    await expect(savebar).toContainText('没有保存成功')
+    await expect(savebar).toContainText('保存失败')
     await expect(savebar).toContainText('E2E 重载失败')
     await page.unroute('**/api/v1/config')
     await page.route('**/api/v1/config', async (route) => {
@@ -691,7 +691,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByLabel('搜索字段').fill('日志级别')
     await expect(page.locator('.cf-field')).toHaveCount(1)
     await expect(page.locator('.cf-field')).toContainText('log_level')
-    await expect(page.locator('.cf-field')).toContainText('越往后记得越细。')
+    await expect(page.locator('.cf-field')).toContainText('越靠后越详细。')
     await page.getByLabel('搜索字段').fill('')
     await expect(page.locator('.cf-fields-foot')).toContainText('由当前安装的 dae 给出 · v9.9.9')
     await page.getByRole('button', { name: '重新探测', exact: true }).click()
@@ -906,16 +906,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.ui-setrow')).toHaveCount(3)
 
     // 填错：框变红、内容留着、不写进草稿；改对了才写
-    const length = row('每片多长').getByRole('textbox')
+    const length = row('分片长度').getByRole('textbox')
     await length.fill('100-50')
     await length.blur()
     await expect(length).toHaveAttribute('aria-invalid', 'true')
     await expect(length).toHaveValue('100-50')
-    await expect(row('每片多长').getByRole('alert')).toContainText('没有写进配置：')
+    await expect(row('分片长度').getByRole('alert')).toContainText('没有生效：')
     await expect(savebar).toContainText('已修改 1 处')
     await length.fill('60-80')
     await length.blur()
-    await expect(row('每片多长').getByRole('alert')).toHaveCount(0)
+    await expect(row('分片长度').getByRole('alert')).toHaveCount(0)
     await expect(savebar).toContainText('已修改 2 处')
 
     // 恢复默认；默认值以当前的 dae 为准
@@ -924,7 +924,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await row('日志级别').getByRole('button', { name: '日志级别恢复默认' }).click()
     await expect(row('日志级别').getByRole('combobox')).toHaveValue('info')
     await expect(row('日志级别')).toContainText('默认')
-    await expect(row('日志级别').getByLabel('改过，还没保存')).toBeVisible()
+    await expect(row('日志级别').getByLabel('已修改，还没保存')).toBeVisible()
 
     // 接口：菜单里选、自己填、和自动识别互斥
     await openGroup('网络接口')
@@ -936,7 +936,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await pick('局域网接口', '输入接口名')
     await page.keyboard.type('wg 0')
     await page.keyboard.press('Enter')
-    await expect(row('局域网接口').getByRole('alert')).toContainText('没有写进配置：')
+    await expect(row('局域网接口').getByRole('alert')).toContainText('没有生效：')
     await row('局域网接口').getByLabel('接口名', { exact: true }).fill('wg0')
     await page.keyboard.press('Enter')
     await expect(row('局域网接口').locator('.ui-chip')).toHaveText(['eth0', 'eth1', 'wg0'])
@@ -962,11 +962,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       expect(await editor.evaluate((element: HTMLTextAreaElement) => element.value.slice(element.selectionStart).split('\n')[0]!.trim())).toBe(text)
       await page.goBack()
     }
-    await expect(page.locator('.set-others')).toContainText('还有 2 项在这里改不了：future_key、第 ')
-    await page.locator('.set-others').getByRole('button', { name: '去原文改' }).click()
+    await expect(page.locator('.set-others')).toContainText('还有 2 项无法在这里编辑：future_key、第 ')
+    await page.locator('.set-others').getByRole('button', { name: '编辑原文' }).click()
     await expectLine('future_key: 1')
     await openGroup('连接与 TLS')
-    await row('每片隔多久').getByRole('button', { name: '去原文改' }).click()
+    await row('分片间隔').getByRole('button', { name: '编辑原文' }).click()
     await expectLine('tls_fragment_interval: 10-20')
     await page.unroute('**/api/v1/dae/outline')
     await page.unroute('**/api/v1/config')
@@ -1042,7 +1042,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await press('完成')
     await expect(editor).toHaveCount(0)
     await expect(rows.nth(0)).toHaveText(/^1域名 geosite:ads、a\.site\.test拒绝不接管 DNS$/)
-    await expect(rows.nth(0).getByRole('img', { name: '改过，还没保存' })).toBeVisible()
+    await expect(rows.nth(0).getByRole('img', { name: '已修改，还没保存' })).toBeVisible()
     await expect(rows.nth(1).getByRole('img')).toHaveCount(0)
 
     // 清空标记不会让输入框消失；没填完就换别的规则要确认
@@ -1070,15 +1070,15 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await rows.nth(3).click()
     await field('规则原文').fill("domain('geosite:cn') -> direct\ndomain(a) -> direct")
     await press('完成')
-    await expect(editor.getByRole('alert')).toContainText('要正好是一条规则')
+    await expect(editor.getByRole('alert')).toContainText('只能写一条规则')
     await field('规则原文').fill('domain(a) -> 代理')
     await press('完成')
     await expect(editor.getByRole('alert')).toContainText('没有「代理」这个分组')
     await page.getByRole('button', { name: '规则操作', exact: true }).click()
-    await expect(page.getByRole('menuitem', { name: '用表单改', exact: true })).toBeDisabled()
+    await expect(page.getByRole('menuitem', { name: '表单编辑', exact: true })).toBeDisabled()
     await page.keyboard.press('Escape')
     await field('规则原文').fill('domain(geosite:cn) -> direct')
-    await pick('规则操作', '用表单改')
+    await pick('规则操作', '表单编辑')
     await expect(field('域名')).toHaveValue('geosite:cn')
     await press('完成')
     await rows.nth(3).click()
@@ -1101,12 +1101,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByLabel('方案名称').fill('测试')
     await page.getByRole('dialog', { name: '另存为方案' }).getByRole('button', { name: '保存', exact: true }).click()
     await rest.getByRole('combobox').selectOption('direct')
-    await expect(page.getByRole('button', { name: '方案：测试' }).getByRole('img', { name: '和存下来的不一样' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '方案：测试' }).getByRole('img', { name: '与保存的不同' })).toBeVisible()
     await pick('方案：测试', '更新「测试」')
-    await expect(page.getByRole('img', { name: '和存下来的不一样' })).toHaveCount(0)
+    await expect(page.getByRole('img', { name: '与保存的不同' })).toHaveCount(0)
     await pick('方案：测试', '旧方案')
-    await expect(dialog('换成这个方案？')).toContainText('会替换现在的 4 条规则')
-    await answer('换成这个方案？', '替换规则')
+    await expect(dialog('应用这个方案？')).toContainText('会替换现在的 4 条规则')
+    await answer('应用这个方案？', '替换规则')
     await expect(page.getByText('还没有规则，所有连接都按「其余流量」走', { exact: true })).toBeVisible()
     await pick('方案：旧方案', '删除「旧方案」')
     await answer('删除方案「旧方案」？', '删除')
@@ -1174,12 +1174,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(requests).toHaveText([/^1域名 geosite:cn、googlealidns$/, /^2查询类型 httpsgoogle$/])
     await expect(card('应答规则').getByRole('combobox')).toHaveValue('accept')
 
-    // 上游：填错不写进去，改名带上用到它的地方，在用的删不掉
+    // 上游：填错不写进去，重命名带上用到它的地方，在用的删不掉
     await upstreams.nth(1).click()
     await field('名称').fill('alidns')
     await field('地址').fill('http://dns.example')
     await press('完成')
-    await expect(editor.getByRole('alert')).toHaveText(['没有写进配置：已经有「alidns」这个上游', '没有写进配置：没有 http:// 这种协议，可以用 udp、tcp、tcp+udp、tls、quic、https、h3'])
+    await expect(editor.getByRole('alert')).toHaveText(['已经有「alidns」这个上游', '没有 http:// 这种协议，可以用 udp、tcp、tcp+udp、tls、quic、https、h3'])
     await field('名称').fill('g')
     await field('地址').fill('https://dns.example/dns-query')
     await press('完成')
@@ -1195,20 +1195,20 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await field('地址').fill('h3://dns.example')
     await press('完成')
     await expect(upstreams.nth(2)).toHaveText(/^extrah3:\/\/dns\.example没有用到$/)
-    await expect(upstreams.nth(2).getByRole('img', { name: '改过，还没保存' })).toBeVisible()
+    await expect(upstreams.nth(2).getByRole('img', { name: '已修改，还没保存' })).toBeVisible()
 
     // 请求规则：没有前缀的域名补上 suffix:；节点的查询只能去上游
     await page.getByRole('button', { name: '添加请求规则', exact: true }).click()
-    await expect(field('条件种类').locator('option')).toHaveText(['域名', '查询类型', '节点地址', '订阅里的节点', '订阅链接'])
+    await expect(field('条件种类').locator('option')).toHaveText(['域名', '查询类型', '节点域名解析', '订阅节点域名解析', '订阅域名解析'])
     await expect(field('不接管 DNS')).toHaveCount(0)
     await field('域名').fill('a.test\nfull:b.test')
     await field('去向').selectOption('reject')
     await press('完成')
     await expect(editor).toContainText('第 3 条请求规则')
     await field('条件种类').selectOption('node')
-    await field('节点地址').fill('name_regex: ^hk{1,2}')
+    await field('节点域名解析').fill('name_regex: ^hk{1,2}')
     await press('完成')
-    await expect(editor.getByRole('alert')).toContainText('「节点地址」的去向只能是上游')
+    await expect(editor.getByRole('alert')).toContainText('「节点域名解析」的去向只能是上游')
     await field('去向').selectOption('extra')
     await press('完成')
     await expect(upstreams.nth(2)).toContainText('用在 1 处')
@@ -1217,9 +1217,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     // 应答规则：这一块原来没有，连同 fallback 一起补上
     await page.getByRole('button', { name: '添加应答规则', exact: true }).click()
     await field('条件种类').selectOption('ip')
-    await field('结果地址').fill('geoip:private')
+    await field('应答 IP').fill('geoip:private')
     await press('完成')
-    await expect(responses).toHaveText([/^1结果地址 geoip:privatealidns$/])
+    await expect(responses).toHaveText([/^1应答 IP geoip:privatealidns$/])
 
     // 缓存与监听：默认值不落到文件里，填错的留在框里
     const row = (title: string) => page.locator('.ui-setrow').filter({ hasText: title })
@@ -1234,12 +1234,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await row('监听地址').getByRole('textbox').fill('udp://127.0.0.1:5353')
     await page.getByRole('button', { name: '添加域名', exact: true }).click()
     await page.getByLabel('域名', { exact: true }).fill('*.test')
-    await page.getByLabel('缓存多少秒', { exact: true }).fill('30')
+    await page.getByLabel('TTL', { exact: true }).fill('30')
     await page.keyboard.press('Enter')
-    await expect(row('固定缓存时间').getByRole('alert')).toContainText('不能有中文、通配符和空格')
+    await expect(row('固定 TTL').getByRole('alert')).toContainText('不能有中文、通配符和空格')
     await page.getByLabel('域名', { exact: true }).fill('DDNS.test')
     await page.keyboard.press('Enter')
-    await expect(page.getByLabel('ddns.test 缓存多少秒', { exact: true })).toHaveValue('30')
+    await expect(page.getByLabel('ddns.test TTL', { exact: true })).toHaveValue('30')
     expect(await draft()).toEqual([
       ...lines.slice(0, 4), '  ipversion_prefer: 6 # 只要 IPv4', '  max_cache_size: 1000', "  bind: 'udp://127.0.0.1:5353'", '  upstream {', lines[6],
       "    g: 'https://dns.example/dns-query'", "    extra: 'h3://dns.example'", '  }', '  routing {', '    request {', lines[11], '      qtype(https) -> g',
@@ -2587,7 +2587,7 @@ test('面板下载的订阅：放弃修改仍认得出，取消下载不写配�
   await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
 
   const oldItem = {
-    tag: 'main_sub', url: 'https://feed.example.net/sub?token=secret', userAgent: 'Clash Verge',
+    tag: 'main_sub', url: 'https://feed.example.net/sub?token=secret', userAgent: 'clash-verge',
     localUrl: 'file://managed.d/main_sub-old', updatedAt: '2026-08-01T00:00:00Z',
   }
   const content = `group {\n}\nsubscription {\n  main_sub: '${oldItem.localUrl}'\n}\nrouting {\n  fallback: direct\n}\n`
@@ -2616,7 +2616,7 @@ test('面板下载的订阅：放弃修改仍认得出，取消下载不写配�
   await expect(row).toBeVisible()
   await row.click()
   const editor = page.locator('form.ed')
-  await expect(editor.getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+  await expect(editor.getByLabel('下载方式', { exact: true })).toHaveValue('clash-verge')
   await expect(editor.getByLabel('地址', { exact: true })).toHaveValue(oldItem.url)
 
   // 改了名称并下载完成，配置草稿里先换成新订阅；放弃修改后旧订阅仍认得出是面板下载的。
@@ -2630,7 +2630,7 @@ test('面板下载的订阅：放弃修改仍认得出，取消下载不写配�
   const oldRow = page.locator('.nr').filter({ hasText: 'main_sub' })
   await expect(oldRow).toBeVisible()
   await oldRow.click()
-  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('clash-verge')
   await page.locator('form.ed').getByRole('button', { name: '取消', exact: true }).click()
 
   // 下载还没回来就取消并放弃：迟到的结果不能写进配置。
@@ -2647,7 +2647,7 @@ test('面板下载的订阅：放弃修改仍认得出，取消下载不写配�
   await expect(page.locator('.nr').filter({ hasText: 'main_cancel' })).toHaveCount(0)
   await expect.poll(() => saved).toBe(0)
   await oldRow.click()
-  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('clash-verge')
 })
 
 test('节点页切换、固定与取消固定', async ({ page }) => {
@@ -2738,12 +2738,12 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
     expect(overflow).toBeLessThanOrEqual(1)
   }
   await expect(page.locator('.ui-facts')).toContainText('2 个分组')
-  // 只保存没重载：有效链接但 dae 里还没有这个节点，不能报「不认这个链接」。
+  // 只保存没重载：有效链接但 dae 里还没有这个节点，不能报「不支持的链接」。
   await page.getByRole('tab', { name: '手动节点', exact: true }).click()
   const pendingRow = page.locator('.nr').filter({ hasText: 'pending_node' })
   await expect(pendingRow).toBeVisible()
-  await expect(pendingRow).toContainText('还没载入')
-  await expect(pendingRow).not.toContainText('dae 不认这个链接')
+  await expect(pendingRow).toContainText('dae 没有加载')
+  await expect(pendingRow).not.toContainText('不支持的链接')
   await page.getByRole('tab', { name: '分组', exact: true }).click()
   await expect(page.locator('.ui-facts')).toContainText('2 个节点')
   const mobileNav = page.locator('.mobile-nav')

@@ -1,7 +1,8 @@
 import { checkRegex } from './conditions'
 import { findGroupClash, lineAt, parseGroups, parseRoutingRules, readSection } from './daeconf'
-import { checkUpstreamURL, DNS_FIELDS, requestRules, UPSTREAM } from './dns'
+import { checkUpstreamURL, DNS_FIELDS, requestRules } from './dns'
 import { findGroupProblems, groupMembers, readGroup } from './group'
+import { ENTRY_PATHS } from './references'
 import { ROUTING_KINDS } from './routing'
 import { parseConditions, parseOutbound } from './rules'
 import { readSettings } from './settings'
@@ -33,7 +34,7 @@ export function findProblem(text: string): ConfigProblem | null {
     }
   }
 
-  const { entries: upstreams, unparsed } = readSection(text, UPSTREAM)
+  const { entries: upstreams, unparsed } = readSection(text, ENTRY_PATHS.upstream)
   for (const { tag, value, lineStart } of upstreams) {
     const reason = tag ? checkUpstreamURL(value) : '前面要写名称'
     if (reason) add(lineStart, `DNS 上游「${tag ?? value}」${reason}`)

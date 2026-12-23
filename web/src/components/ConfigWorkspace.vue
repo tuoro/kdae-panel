@@ -155,7 +155,7 @@ onMounted(() => { void load() })
           <button class="ui-icon-btn" type="button" aria-label="关闭" @click="diffOpen = false"><X :size="16" aria-hidden="true" /></button>
         </header>
         <div class="cf-dialog__body">
-          <p v-if="diff === null" class="cf-empty-copy">改动太多，没法逐行对比</p>
+          <p v-if="diff === null" class="cf-empty-copy">改动太多，无法逐行对比</p>
           <ConfigDiff v-else :lines="diff.lines" from="磁盘原文" to="当前草稿" />
         </div>
       </div>

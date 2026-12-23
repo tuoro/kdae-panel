@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addRoutingRule, parseRoutingRules, readSection, setFallback } from './daeconf'
-import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, saveUpstream, setTTL, UPSTREAM, withDefaultDNS } from './dns'
-import { findReferences } from './references'
+import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, setTTL, withDefaultDNS } from './dns'
+import { findReferences, saveEntry } from './references'
 import { formatRule, readFallback, readForm, singleRule, type RuleSet } from './rules'
 import { readSettings, setSetting } from './settings'
 
@@ -61,19 +61,19 @@ describe('上游', () => {
   })
 
   it('加、改地址、改名；其余一个字不变', () => {
-    const [ali, google] = readSection(DNS, UPSTREAM).entries
-    expect(saveUpstream(DNS, 'new', 'h3://dns.example')).toBe(DNS.replace("2:53'\n", "2:53'\n    new: 'h3://dns.example'\n"))
-    expect(saveUpstream(DNS, 'alidns', 'tls://dns.example', ali)).toBe(DNS.replace('udp://198.51.100.1:53', 'tls://dns.example'))
-    const renamed = saveUpstream(DNS, 'g', 'tcp+udp://198.51.100.2:53', google)
+    const [ali, google] = readSection(DNS, 'dns.upstream').entries
+    expect(saveEntry(DNS, 'upstream', 'new', 'h3://dns.example')).toBe(DNS.replace("2:53'\n", "2:53'\n    new: 'h3://dns.example'\n"))
+    expect(saveEntry(DNS, 'upstream', 'alidns', 'tls://dns.example', ali)).toBe(DNS.replace('udp://198.51.100.1:53', 'tls://dns.example'))
+    const renamed = saveEntry(DNS, 'upstream', 'g', 'tcp+udp://198.51.100.2:53', google)
     expect(renamed).toBe(DNS
       .replace("'googledns': 't", "g: 't").replace('-> googledns(must)', '-> g(must)').replace('googledns) -> googledns\n      fallback: googledns', 'googledns) -> g\n      fallback: g')
       .replace('upstream(googledns)', 'upstream(g)').replace("( 'googledns' ,", '( g ,').replace("-> 'googledns'", '-> g'))
   })
 
   it('没有块就补上', () => {
-    expect(saveUpstream('', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
-    expect(saveUpstream('dns {\n  bind: x\n}\n', 'a', 'udp://198.51.100.1')).toBe("dns {\n  bind: x\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
-    expect(saveUpstream('dns {}\n', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
+    expect(saveEntry('', 'upstream', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
+    expect(saveEntry('dns {\n  bind: x\n}\n', 'upstream', 'a', 'udp://198.51.100.1')).toBe("dns {\n  bind: x\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
+    expect(saveEntry('dns {}\n', 'upstream', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
   })
 })
 
@@ -181,5 +181,5 @@ it('默认 DNS 只在没有 dns 时补上', () => {
   const added = withDefaultDNS('global {}\n')
   expect(added.startsWith('global {}\ndns {\n  upstream {\n')).toBe(true)
   expect(defaultConfiguration()).toBe(`${added.replace('global {}\n', 'global {}\n\n')}\nrouting {}\n`)
-  expect(readSection(added, UPSTREAM).entries.map(({ tag }) => tag)).toEqual(['alidns', 'googledns'])
+  expect(readSection(added, 'dns.upstream').entries.map(({ tag }) => tag)).toEqual(['alidns', 'googledns'])
 })

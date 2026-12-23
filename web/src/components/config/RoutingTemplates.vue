@@ -34,7 +34,7 @@ function submit(): void {
       <label v-if="template.needs.includes('mac')" class="cf-form__field">
         <span>设备的 MAC 地址，一行一个</span>
         <span class="ui-input ui-textarea"><textarea v-model="macs" rows="2" placeholder="02:42:ac:11:00:02" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(error) || undefined" /></span>
-        <span v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</span>
+        <span v-if="error" class="ui-field-error" role="alert">{{ error }}</span>
       </label>
       <div v-if="template.needs.includes('group')" class="cf-form__field">
         <span>走代理时用哪个分组</span>

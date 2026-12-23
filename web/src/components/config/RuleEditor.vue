@@ -54,7 +54,7 @@ const menu = computed(() => [
   { value: 'down', label: '下移', disabled: props.last },
   { value: 'first', label: '移到最前', disabled: props.first },
   { value: 'last', label: '移到最后', disabled: props.last },
-  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '用表单改', disabled: checkRaw(raw.value) !== '' || !readForm(singleRule(raw.value), raw.value, props.set) },
+  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '表单编辑', disabled: checkRaw(raw.value) !== '' || !readForm(singleRule(raw.value), raw.value, props.set) },
   { value: 'copy', label: '复制' },
   { value: 'delete', label: '删除', danger: true },
 ])
@@ -73,7 +73,7 @@ function setOutbound(name: string): void {
 
 function checkRaw(text: string): string {
   const rule = singleRule(text)
-  if (!rule) return '要正好是一条规则，写成「条件 -> 去向」'
+  if (!rule) return '只能写一条规则，格式为「条件 -> 去向」'
   const name = parseOutbound(rule.outbound.replace(/\(.*/s, ''))?.name ?? rule.outbound
   if (!targets.some(({ value }) => value === name)) return `没有「${name}」这个${props.set.targetNoun}`
   const parsed = readForm(rule, text, props.set)
@@ -98,7 +98,7 @@ function submit(): void {
     <section v-if="raw !== null" class="ed-part">
       <span class="ui-lbl">原文</span>
       <span class="ui-input ui-textarea ed-raw"><textarea v-model="raw" rows="8" aria-label="规则原文" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(error) || undefined" /></span>
-      <p v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</p>
+      <p v-if="error" class="ui-field-error" role="alert">{{ error }}</p>
     </section>
     <template v-else>
       <section class="ed-part">
@@ -111,7 +111,7 @@ function submit(): void {
         <p v-if="target?.hint" class="ed-hint">{{ target.hint }}</p>
         <div v-if="set.flags && !target?.ruleOnly" class="ui-setrows">
           <div class="ui-setrow ui-setrow--switch">
-            <div class="ui-setrow__label"><span>不接管 DNS</span><small>符合这条规则的 DNS 查询不交给 dae 处理，用来避免绕圈。</small></div>
+            <div class="ui-setrow__label"><span>不接管 DNS</span><small>符合这条规则的 DNS 查询不交给 dae 处理，用来避免 DNS 回环。</small></div>
             <UiSwitch v-model="outbound.must" label="不接管 DNS" />
           </div>
         </div>
@@ -119,7 +119,7 @@ function submit(): void {
           <span>流量标记</span>
           <span class="ui-input"><input v-model.trim="outbound.mark" type="text" placeholder="不标记" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(error) || undefined"></span>
         </label>
-        <p v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</p>
+        <p v-if="error" class="ui-field-error" role="alert">{{ error }}</p>
       </section>
     </template>
   </EditForm>

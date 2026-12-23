@@ -20,7 +20,7 @@ func TestPrepareActivateAndReloadState(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
-		if got := request.Header.Get("User-Agent"); got != "Shadowrocket" {
+		if got := request.Header.Get("User-Agent"); !strings.HasPrefix(got, "Shadowrocket/") {
 			http.Error(writer, "unexpected ua", http.StatusForbidden)
 			return
 		}

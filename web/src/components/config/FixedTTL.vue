@@ -50,26 +50,26 @@ function add(): void {
 <template>
   <div class="ui-setrow">
     <div class="ui-setrow__label">
-      <span>固定缓存时间<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" /></span>
+      <span>固定 TTL<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" /></span>
       <small>给指定域名单独设置，不包括它的子域名。</small>
     </div>
     <div class="ui-setrow__control ttl">
       <div v-for="({ entry, domain, value }, index) in rows" :key="index" class="ttl-row">
         <span>{{ domain }}</span>
         <label class="ui-input">
-          <input :value="rejected?.domain === domain ? rejected.ttl : value" type="text" inputmode="numeric" :aria-label="`${domain} 缓存多少秒`" autocomplete="off" :aria-invalid="rejected?.domain === domain || undefined" @change="change(domain, $event)">
+          <input :value="rejected?.domain === domain ? rejected.ttl : value" type="text" inputmode="numeric" :aria-label="`${domain} TTL`" autocomplete="off" :aria-invalid="rejected?.domain === domain || undefined" @change="change(domain, $event)">
           <small>秒</small>
         </label>
         <button class="ui-icon-btn ui-icon-btn--sm" type="button" :aria-label="`去掉 ${domain}`" title="去掉" @click="content = removeTTL(content, entry)"><X :size="14" aria-hidden="true" /></button>
       </div>
       <form v-if="adding" class="ttl-row ttl-new" novalidate @submit.prevent="add" @keydown.esc="close">
         <label class="ui-input"><input ref="domainInput" v-model.trim="adding.domain" type="text" aria-label="域名" placeholder="ddns.example" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(errors.domain) || undefined"></label>
-        <label class="ui-input"><input v-model.trim="adding.ttl" type="text" inputmode="numeric" aria-label="缓存多少秒" placeholder="60" autocomplete="off" :aria-invalid="Boolean(errors.ttl) || undefined"><small>秒</small></label>
+        <label class="ui-input"><input v-model.trim="adding.ttl" type="text" inputmode="numeric" aria-label="TTL" placeholder="60" autocomplete="off" :aria-invalid="Boolean(errors.ttl) || undefined"><small>秒</small></label>
         <button class="ui-btn ui-btn--secondary" type="submit">添加</button>
-        <button class="ui-icon-btn ui-icon-btn--sm" type="button" aria-label="不加了" title="不加了" @click="close"><X :size="14" aria-hidden="true" /></button>
+        <button class="ui-icon-btn ui-icon-btn--sm" type="button" aria-label="取消添加" title="取消添加" @click="close"><X :size="14" aria-hidden="true" /></button>
       </form>
       <button v-else class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="open"><Plus :size="14" aria-hidden="true" />添加域名</button>
-      <p v-if="reason" class="ui-field-error" role="alert">没有写进配置：{{ reason }}</p>
+      <p v-if="reason" class="ui-field-error" role="alert">没有生效：{{ reason }}</p>
     </div>
   </div>
 </template>

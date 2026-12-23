@@ -36,12 +36,12 @@ function submit(): void {
         <span>名称</span>
         <span class="ui-input"><input v-model.trim="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(errors.name) || undefined"></span>
       </label>
-      <p v-if="errors.name" class="ui-field-error" role="alert">没有写进配置：{{ errors.name }}</p>
+      <p v-if="errors.name" class="ui-field-error" role="alert">{{ errors.name }}</p>
       <label class="cf-form__field">
         <span>地址</span>
         <span class="ui-input"><input v-model.trim="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(errors.url) || undefined"></span>
       </label>
-      <p v-if="errors.url" class="ui-field-error" role="alert">没有写进配置：{{ errors.url }}</p>
+      <p v-if="errors.url" class="ui-field-error" role="alert">{{ errors.url }}</p>
       <p class="ed-hint">例如 udp://198.51.100.1:53、https://dns.example/dns-query。支持 udp、tcp、tcp+udp、tls、quic、https、h3。</p>
     </section>
   </EditForm>

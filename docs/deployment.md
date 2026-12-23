@@ -222,7 +222,7 @@ server {
 面板以 root 运行，因为它要写 `/etc/dae`、向 dae 发送信号、通过 systemd 启停服务，并读取日志和 sysdump。服务单元用沙箱限制暴露面：
 
 - `ProtectSystem=strict`、`ProtectHome`、`NoNewPrivileges` 等常规加固；
-- capability 只保留 `CAP_KILL`（向 dae 发送 reload 信号）、`CAP_NET_ADMIN`（设置绕行 Mark）、`CAP_NET_RAW`（系统不允许普通 ping socket 时，ICMP 探测回退使用）；
+- capability 只保留 `CAP_KILL`（向 dae 发送 reload 信号）、`CAP_NET_ADMIN` 和 `CAP_NET_RAW`（`dae sysdump` 读取 nftables、iptables 规则时需要）；
 - 可写路径：`/etc/dae`、`/var/lib/kdae-panel`、`/usr/bin`、`/etc/systemd/system`，以及存在时的 `/usr/local/share/dae`、`/usr/share/dae`。
 
 面板启动时如果要写 rsyslog 规则（见 [dae 日志的磁盘占用](#dae-日志的磁盘占用)），会请 systemd 起一个一次性任务 `kdae-panel-syslog-rule`。它只能写 `/etc/rsyslog.d`，写完即退出，面板常驻进程的可写路径不变。

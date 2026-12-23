@@ -128,8 +128,10 @@ X-CSRF-Token: <csrfToken>
 `prepare` 请求体：
 
 ```json
-{ "tag": "my-sub", "url": "https://example.com/sub", "userAgent": "clash-verge/v2" }
+{ "tag": "my-sub", "url": "https://example.com/sub", "userAgent": "clash-verge" }
 ```
+
+`userAgent` 填 `Shadowrocket`、`clash-verge` 或 `FlClash` 时，面板下载用对应客户端真实的 UA，例如 `clash-verge/v2.6.0`；其他内容原样发送。
 
 成功时返回订阅条目，其中 `localUrl` 是写入配置用的 `file://managed.d/...` 地址。订阅要在保存配置时通过 `managedSubscriptions` 字段一起提交才会生效。下载失败返回 `502 managed_subscription_prepare_failed`。
 
@@ -247,41 +249,6 @@ X-CSRF-Token: <csrfToken>
 - `check` 包含 `current`、`latest`、`updateAvailable`、`checkedAt`，失败时带 `error`。成功结果缓存 6 小时，失败缓存 15 分钟；手动检查有 1 分钟冷却。dev 构建和 `KDAE_PANEL_DISABLE_UPDATE_CHECK=true` 时不检查。
 - `preference` 接受 `{"enabled": true|false}` 或 `{"channel": "stable"|"preview"}`。`preview` 通道包含预发布版本。
 - 执行升级可选 `{"version": "v2.0.1"}`，省略时使用检查到的最新版。自升级关闭时返回 `409 panel_self_update_disabled`。
-
-## 网络探测
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `POST` | `/net/latency` | 探测节点主机延迟 |
-
-```json
-{
-  "targets": [{ "host": "hk.example.com", "port": 443 }],
-  "maxAgeSeconds": 300
-}
-```
-
-```json
-{
-  "results": [
-    {
-      "host": "hk.example.com",
-      "port": 443,
-      "reachable": true,
-      "latencyMs": 42.7,
-      "resolvedIp": "203.0.113.8",
-      "method": "icmp",
-      "probedAt": "2026-09-17T08:00:00Z",
-      "cached": true
-    }
-  ]
-}
-```
-
-- 公网地址用 ICMP，内网地址用 TCP，`method` 标明实际方式。延迟不含域名解析时间。
-- `maxAgeSeconds`（1–86400）可选：有足够新的缓存结果时直接复用，响应带 `cached: true`。省略时每次都真实测量。
-- 单次最多 64 个目标，每个目标最多 4 秒，全局最多 16 个并发。
-- 单个目标无效只影响该条结果（`reachable: false` 并带 `error`）；目标列表为空或超过 64 个返回 `400`。
 
 ## 服务、日志与诊断
 
@@ -449,9 +416,15 @@ X-CSRF-Token: <csrfToken>
       "tcp": null,
       "udp": null
     }
+  ],
+  "subscriptions": [
+    { "tag": "sub-a", "nodes": 18, "updatedAt": "2026-12-23T04:00:00Z", "error": "" },
+    { "tag": "sub-b", "nodes": 2, "updatedAt": "2026-12-22T04:00:00Z", "error": "subscription answered HTTP 403" }
   ]
 }
 ```
+
+- `subscriptions` 来自 dae 的 `/providers`；dae 没有这个接口时是空数组，分组和节点照常返回。`error` 有内容而 `nodes` 不是 0，说明还在用之前的节点。
 
 - `policy` 是 dae 的 `policy.native` 配置表达式，例如 `select(0)`、`min_moving_avg`；`kind` 是后端给前端的操作能力，前端只按它决定按钮：
   - `select`：可以切换成员，不能取消固定；

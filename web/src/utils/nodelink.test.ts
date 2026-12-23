@@ -1,16 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { BAD_NAME, parseGroups, readSection } from './daeconf'
-import { readGroup } from './group'
-import {
-  allocateNodeTags,
-  checkNode,
-  importNodes,
-  isNodeLink,
-  nameNodes,
-  parseNodeLink,
-  readNodeLinks,
-  saveNode,
-} from './nodelink'
+import { readSection } from './daeconf'
+import { allocateNodeTags, checkNode, importNodes, isNodeLink, nameNodes, nodeName, parseNodeLink, readNodeLinks } from './nodelink'
 
 function base64(value: string): string {
   const bytes = new TextEncoder().encode(value)
@@ -107,249 +97,72 @@ describe('dae 会不会把链接当成节点（在 kdae 上逐条试过）', () 
   ])('不认：%s', (link) => expect(isNodeLink(link)).toBe(false))
 })
 
+describe('粘贴进来的', () => {
+  const read = (lines: string[], existing: string[] = []) => readNodeLinks(lines.join('\n'), existing)
+  const [a, b] = ['socks5://198.51.100.1:1080', 'socks5://198.51.100.2:1080#香港 01']
 
-describe('readNodeLinks', () => {
-  it('空行跳过，行号仍按空行算；有效链接去掉首尾空白', () => {
-    const result = readNodeLinks('  socks5://198.51.100.1:1080  \n\nnot a link\n', [])
-    expect(result.links).toEqual(['socks5://198.51.100.1:1080'])
-    expect(result.problems).toEqual(['第 3 行不是节点的分享链接，不会导入。'])
+  it('空行也占行号，前后的空格去掉', () => {
+    expect(read([` ${a} `, '', 'hello', b])).toEqual({ links: [a, b], repeated: 0, problems: ['第 3 行不是节点的分享链接'] })
   })
-
-  it('三种问题按出现顺序合并行号，可同时存在', () => {
-    const existing = ['  socks5://198.51.100.2:1080  ']
-    const text = [
-      'socks5://198.51.100.1:1080',
-      'socks5://198.51.100.2:1080',
-      'not a link',
-      '',
-      'https://feed.example.net/api/v1/subscribe?token=secret',
-      'socks5://198.51.100.1:1080',
-      'https://feed.example.net',
-      'not a link either',
-      "socks5://198.51.100.3:1080#a'b\"c",
-      'socks5://198.51.100.4:1080#trail\\',
-      'socks5://198.51.100.5:1080#fine',
-    ].join('\n')
-    const result = readNodeLinks(text, existing)
-    expect(result.links).toEqual(['socks5://198.51.100.1:1080', 'socks5://198.51.100.5:1080#fine'])
-    expect(result.problems).toEqual([
-      '第 3、8、9、10 行不是节点的分享链接，不会导入。',
-      '第 5、7 行像是网址。订阅地址请到「订阅」里添加。',
-      '第 2、6 行已经有了，不会再导入。',
-    ])
+  it('配置里有的、这次粘贴了两遍的，只数个数', () => {
+    expect(read([a, b, b, ''], [a])).toEqual({ links: [b], repeated: 2, problems: [] })
   })
-
-  it('http(s) 订阅地址按「没写端口或主机后有路径」识别；带端口的 http 节点链接仍可导入', () => {
-    const result = readNodeLinks([
-      'https://feed.example.net',
-      'https://feed.example.net:8443/path',
-      'http://feed.example.net:8080',
-      'https://feed.example.net:8443',
-      'http://198.51.100.9:8080#node',
-      'https://feed.example.net?token=x',
-    ].join('\n'), [])
-    expect(result.links).toEqual([
-      'http://feed.example.net:8080',
-      'https://feed.example.net:8443',
-      'http://198.51.100.9:8080#node',
-    ])
-    expect(result.problems).toEqual(['第 1、2、6 行像是网址。订阅地址请到「订阅」里添加。'])
+  it('订阅地址不当成节点；写了端口、没有路径的才是 http 代理', () => {
+    const web = ['https://feed.example.net', 'https://feed.example.net:8443/sub?token=x', 'http://feed.example.net/sub']
+    const proxy = ['http://198.51.100.1:8080', 'https://user:pass@198.51.100.1:8443/', 'https://198.51.100.1:8443#香港']
+    expect(read([...web, ...proxy])).toEqual({ links: proxy, repeated: 0, problems: ['第 1、2、3 行像是网址，订阅地址请到「订阅」里添加'] })
   })
-
-  it('已有链接先 trim 再比较；粘贴内容里重复的只导入第一次', () => {
-    const link = 'socks5://198.51.100.1:1080'
-    expect(readNodeLinks(`${link}\n${link}`, [`  ${link}  `])).toEqual({
-      links: [], problems: ['第 1、2 行已经有了，不会再导入。'],
-    })
-    expect(readNodeLinks(`${link}\n${link}`, [])).toEqual({
-      links: [link], problems: ['第 2 行已经有了，不会再导入。'],
-    })
-  })
-
-  it('空文本什么也没有', () => {
-    expect(readNodeLinks('', [])).toEqual({ links: [], problems: [] })
+  it('写不进配置的也不导入；行数多了只写有几行', () => {
+    expect(read([`${a}#'"`, `${a}#x\\`]).problems).toEqual(['第 1、2 行不是节点的分享链接'])
+    expect(read(['1', '2', '3', '4', '5', '6']).problems).toEqual(['有 6 行不是节点的分享链接'])
   })
 })
 
-describe('checkNode', () => {
-  const link = 'socks5://198.51.100.1:1080'
+describe('手动节点', () => {
+  const old = { name: 'hk', link: 'socks5://198.51.100.1:1080' }
 
-  it('新节点：合法的名称和链接通过；没有名称也可以空着', () => {
-    expect(checkNode({ name: 'hk01', link }, [])).toEqual({ name: '', link: '' })
-    expect(checkNode({ name: '', link }, [])).toEqual({ name: '', link: '' })
+  it('名称：没改的不管，改了就按规则来', () => {
+    expect(checkNode('hk', 'socks5://198.51.100.2:1080', [], old)).toEqual({ name: '', link: '' })
+    expect(checkNode('', old.link, [], { ...old, name: '' }).name).toBe('')
+    expect(checkNode('', old.link, [], old).name).not.toBe('')
+    expect(checkNode('jp', old.link, ['jp'], old).name).toBe('已经有「jp」这个节点')
+    expect(checkNode('direct', old.link, [], old).name).toBe('')
   })
-
-  it('名称无效用 BAD_NAME；重名提示是「已经有…这个节点」；节点可以叫 direct', () => {
-    expect(checkNode({ name: 'bad name', link }, []).name).toContain('节点名')
-    expect(checkNode({ name: 'bad name', link }, []).name).toContain(BAD_NAME)
-    expect(checkNode({ name: 'hk01', link }, ['hk01']).name).toBe('已经有「hk01」这个节点')
-    expect(checkNode({ name: 'direct', link }, ['other']).name).toBe('')
+  it('链接：没改就不检查', () => {
+    expect(checkNode('hk2', 'foo://x', [], { ...old, link: 'foo://x' }).link).toBe('')
+    expect(checkNode('hk', 'https://feed.example.net/sub', [], old).link).toBe('像是网址，订阅地址请到「订阅」里添加')
+    for (const link of ['foo://x', '', "socks5://198.51.100.1:1080#'\""]) expect(checkNode('hk', link, [], old).link).toBe('不是节点的分享链接')
   })
-
-  it('链接 # 后的名字也算名称：与别的节点重名要拦住，中文名字不按 tag 规则拦', () => {
-    const linkName = 'socks5://198.51.100.1:1080#香港01'
-    expect(checkNode({ name: '', link: linkName }, ['香港01']).name).toBe('已经有「香港01」这个节点')
-    expect(checkNode({ name: '', link: linkName }, ['other']).name).toBe('')
+  it('名称以配置里的为准，没写就用链接里的', () => {
+    expect(nodeName({ tag: 'hk', value: `${old.link}#x` })).toBe('hk')
+    expect(nodeName({ tag: null, value: `${old.link}#香港 01` })).toBe('香港 01')
+    expect(nodeName({ tag: null, value: old.link })).toBe('')
   })
-
-  it('原来有名称的节点不能清空；链接里的名字也算有名称', () => {
-    const oldNamed = { name: 'hk01', link, tag: 'hk01' }
-    expect(checkNode({ name: '', link }, [], oldNamed).name).toBe('原来有名称的节点不能清空名称')
-    const fromLink = 'socks5://198.51.100.1:1080#香港01'
-    const oldFromLink = { name: '香港01', link: fromLink, tag: null, fromLink: '香港01' }
-    expect(checkNode({ name: '', link: fromLink }, [], oldFromLink)).toEqual({ name: '', link: '' })
-    expect(checkNode({ name: '', link }, [], oldFromLink).name).toBe('原来有名称的节点不能清空名称')
+  it('导入：名称不重复，加进选中的分组', () => {
+    const text = "node {\n  a: 'socks5://198.51.100.1:1080'\n}\ngroup {\n  proxy {\n    filter: name(a)\n    policy: min\n  }\n  media {\n    filter: subtag(s)\n    policy: min\n  }\n  all {\n    policy: min\n  }\n}\n"
+    expect(importNodes(text, ['socks5://198.51.100.2:1080#a', 'socks5://198.51.100.3:1080#b'], ['proxy', 'media'])).toBe(text
+      .replace("1080'\n", "1080'\n  a_2: 'socks5://198.51.100.2:1080#a'\n  b: 'socks5://198.51.100.3:1080#b'\n")
+      .replace('name(a)', 'name(a, a_2, b)')
+      .replace('filter: subtag(s)\n    policy: min', 'filter: subtag(s)\n    policy: min\n    filter: name(a_2, b)'))
   })
-
-  it('链接没改就不检查（只改名称时旧链接不合法也能保存）', () => {
-    const old = { name: 'hk01', link: 'not a node', tag: 'hk01' }
-    expect(checkNode({ name: 'hk02', link: 'not a node' }, [], old)).toEqual({ name: '', link: '' })
-    expect(checkNode({ name: 'hk02', link }, [], old).link).toBe('')
-    expect(checkNode({ name: 'hk02', link: 'not a node' }, []).link).not.toBe('')
+  it('导入：中文名称留着，分组里也写它；重名的才另外起名', () => {
+    const text = "node {\n  a: 'socks5://198.51.100.1:1080'\n}\ngroup {\n  g {\n    filter: name(a)\n    policy: min\n  }\n}\n"
+    const links = ['socks5://198.51.100.2:1080#香港 01', 'socks5://198.51.100.3:1080#%E9%A6%99%E6%B8%AF%2001', 'socks5://198.51.100.4:1080']
+    const { entries } = readSection(importNodes(text, links, ['g']), 'node')
+    expect(entries.map(({ tag }) => tag === null)).toEqual([false, true, false, false])
+    expect(new Set(entries.map(nodeName)).size).toBe(4)
+    expect(importNodes(text, links.slice(0, 1), ['g'])).toContain("filter: name(a, '香港 01')")
+    // 链式的，dae 不看链接里的名称
+    expect(importNodes(text, ['socks5://198.51.100.6:1080 -> socks5://198.51.100.7:1080#出口'], ['g'])).not.toContain('出口)')
+    // 名称里单双引号都有，写不进分组
+    expect(importNodes(text, ['socks5://198.51.100.5:1080#%27%22'], ['g'])).toContain("filter: name(a, socks5_198.51.100.5)")
   })
-
-  it('新链接必须 isNodeLink；同时有单双引号、反斜杠结尾或换行都写不进配置', () => {
-    expect(checkNode({ name: 'hk01', link: 'not a link' }, []).link).not.toBe('')
-    expect(checkNode({ name: 'hk01', link }, []).link).toBe('')
-    expect(checkNode({ name: 'hk01', link: "socks5://198.51.100.1:1080#a'b\"c" }, []).link).not.toBe('')
-    expect(checkNode({ name: 'hk01', link: 'socks5://198.51.100.1:1080#trail\\' }, []).link).not.toBe('')
-    expect(checkNode({ name: 'hk01', link: 'socks5://198.51.100.1:1080\nextra' }, []).link).not.toBe('')
-  })
-})
-
-describe('saveNode', () => {
-  const CONFIG = [
-    'node {',
-    "  hk01: 'socks5://198.51.100.1:1080' # 主节点",
-    "  'socks5://198.51.100.2:1080#香港01'",
-    '}',
-    '',
-    'group {',
-    '  proxy {',
-    '    policy: random',
-    '    filter: name(hk01)',
-    '  }',
-    '}',
-    '',
-    'dns {',
-    '  routing {',
-    '    request {',
-    '      example.net: node(name: hk01)',
-    '    }',
-    '  }',
-    '}',
-    '',
-  ].join('\n')
-
-  it('改名时替换该行、保留行尾注释，并把分组和 DNS 里的引用一起改', () => {
-    const old = readSection(CONFIG, 'node').entries[0]
-    const saved = saveNode(CONFIG, 'hk02', old.value, old)
-    expect(saved).toContain("  hk02: 'socks5://198.51.100.1:1080' # 主节点\n")
-    expect(saved).toContain('filter: name(hk02)')
-    expect(saved).toContain('node(name: hk02)')
-    expect(saved).not.toContain('hk01')
-  })
-
-  it('CRLF 的配置替换后全部仍是 CRLF', () => {
-    const crlf = CONFIG.replaceAll('\n', '\r\n')
-    const old = readSection(crlf, 'node').entries[0]
-    const saved = saveNode(crlf, 'hk02', old.value, old)
-    expect(saved).toContain("  hk02: 'socks5://198.51.100.1:1080' # 主节点\r\n")
-    expect(saved.replaceAll('\r\n', '')).not.toContain('\n')
-  })
-
-  it('无 old 时追加到 node 段；没有名称时写裸引号链接', () => {
-    const text = 'node {\n  # 注释\n}\n'
-    const named = saveNode(text, 'new_node', 'socks5://198.51.100.3:1080')
-    expect(named).toContain("# 注释\n  new_node: 'socks5://198.51.100.3:1080'\n")
-    const anonymous = saveNode(text, '', 'socks5://198.51.100.4:1080')
-    expect(readSection(anonymous, 'node').entries[0].tag).toBeNull()
-    expect(readSection(anonymous, 'node').entries[0].value).toBe('socks5://198.51.100.4:1080')
-  })
-
-  it('旧条目的名字来自链接 # 时，改名也覆盖原文引用', () => {
-    const text = "node {\n  'socks5://198.51.100.2:1080#香港01'\n}\ngroup {\n  proxy {\n    policy: random\n    filter: name(香港01)\n  }\n}\n"
-    const old = readSection(text, 'node').entries[0]
-    const saved = saveNode(text, 'hk_01', old.value, old)
-    expect(saved).toContain("  hk_01: 'socks5://198.51.100.2:1080#香港01'")
-    expect(saved).toContain('name(hk_01)')
-    expect(saved).not.toContain('name(香港01)')
-  })
-})
-
-describe('importNodes', () => {
-  const CONFIG = [
-    'node {',
-    "  existing: 'socks5://198.51.100.1:1080'",
-    '}',
-    '',
-    'group {',
-    '  proxy {',
-    '    policy: min_moving_avg',
-    '    filter: subtag(main_sub)',
-    '  }',
-    '  auto {',
-    '    policy: random',
-    '  }',
-    '  fixed {',
-    '    policy: fixed(0)',
-    '  }',
-    '}',
-    '',
-  ].join('\n')
-
-  it('去重后按稳定标签写入 node 段，并把这些标签加进指定分组', () => {
-    const first = 'hysteria2://auth@hk.example.com:443#香港节点'
-    const second = 'trojan://p@198.51.100.4:443#jp01'
-    const tags = allocateNodeTags([first, second], ['existing'])
-    const saved = importNodes(CONFIG, [first, second, first, 'socks5://198.51.100.1:1080'], ['proxy'])
-    expect(saved.match(new RegExp(first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(1)
-    expect(saved).toContain(`  ${tags[0]}: '${first}'`)
-    expect(saved).toContain(`  ${tags[1]}: '${second}'`)
-    expect(readSection(saved, 'node').entries.map((item) => item.tag)).toEqual(['existing', tags[0], tags[1]])
-
-    const group = readGroup(parseGroups(saved).find((item) => item.name === 'proxy')!)!
-    const values = group.filters.flatMap((filter) => filter.conditions.flatMap((condition) => condition.values))
-    expect(values).toContain(tags[0])
-    expect(values).toContain(tags[1])
-    expect(saved).toContain('subtag(main_sub)')
-  })
-
-  it('不改没有选中的分组；CRLF 与注释原样保留', () => {
-    const crlf = CONFIG.replaceAll('\n', '\r\n')
-    const link = 'socks5://198.51.100.7:1080#node7'
-    const saved = importNodes(crlf, [link], [])
-    expect(saved).toContain("  node7: 'socks5://198.51.100.7:1080#node7'\r\n")
-    expect(saved).toContain('  policy: random\r\n')
-    expect(saved).toContain('  policy: fixed(0)\r\n')
-    expect(saved.replaceAll('\r\n', '')).not.toContain('\n')
-  })
-})
-
-describe('nameNodes', () => {
-  const CONFIG = [
-    'node {',
-    "  named: 'socks5://198.51.100.1:1080'",
-    "  'socks5://198.51.100.2:1080#香港01'",
-    "  'socks5://198.51.100.3:1080'",
-    "  'socks5://198.51.100.4:1080' # 无名",
-    '}',
-    '',
-  ].join('\n')
-
-  it('只给既没有 tag、链接 # 后也没有名字的节点补名称', () => {
-    const saved = nameNodes(CONFIG)
-    expect(saved).toContain("  socks5_198.51.100.3: 'socks5://198.51.100.3:1080'\n")
-    expect(saved).toContain("  socks5_198.51.100.4: 'socks5://198.51.100.4:1080' # 无名\n")
-    expect(saved).toContain("  'socks5://198.51.100.2:1080#香港01'\n")
-    expect(saved.indexOf('香港01:')).toBe(-1)
-    expect(readSection(saved, 'node').entries).toHaveLength(4)
-  })
-
-  it('CRLF 保留，且再跑一次没有变化', () => {
-    const crlf = CONFIG.replaceAll('\n', '\r\n')
-    const once = nameNodes(crlf)
-    expect(once.replaceAll('\r\n', '')).not.toContain('\n')
-    expect(nameNodes(once)).toBe(once)
+  it('只给两处都没有名称的补上', () => {
+    const text = "node {\n  a: 'socks5://198.51.100.1:1080'\n  'socks5://198.51.100.2:1080#香港 01'\n  'socks5://198.51.100.3:1080' # 家里\n  'socks5://198.51.100.3:1081'\n}\n"
+    const named = nameNodes(text)
+    expect(readSection(named, 'node').entries.filter(({ tag }) => tag)).toHaveLength(3)
+    expect(named).toContain("  'socks5://198.51.100.2:1080#香港 01'\n")
+    expect(named).toMatch(/\n {2}\S+: 'socks5:\/\/198\.51\.100\.3:1080' # 家里\n/)
+    expect(nameNodes(named)).toBe(named)
   })
 })

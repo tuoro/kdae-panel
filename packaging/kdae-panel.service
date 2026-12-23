@@ -43,8 +43,8 @@ MemoryDenyWriteExecute=true
 RestrictRealtime=true
 RestrictNamespaces=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-# CAP_NET_RAW 只用于系统禁止普通 ping socket 时回退到 raw ICMP；
-# CAP_NET_ADMIN 仍用于 dae 绕行 Mark，CAP_KILL 用于向 dae MainPID 发送 reload 信号。
+# CAP_KILL 用于向 dae 发送 reload 信号。后两个只给 dae sysdump 用：读 nftables 要 CAP_NET_ADMIN，
+# 旧版 iptables 还要 CAP_NET_RAW；去掉的话诊断包里会少这几个文件。
 CapabilityBoundingSet=CAP_KILL CAP_NET_ADMIN CAP_NET_RAW
 AmbientCapabilities=CAP_KILL CAP_NET_ADMIN CAP_NET_RAW
 # 前四个目录必须在服务启动前就存在：没有 "-" 前缀时，systemd 对不存在的路径

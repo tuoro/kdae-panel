@@ -130,7 +130,7 @@ describe('读不到节点接口时的那句话', () => {
   it('没问题就没有', () => expect(nodesNotice(null, undefined, 'none')).toBeNull())
 
   it('这个版本没有接口：不给按钮', () => {
-    const text = '现在的 dae 没有节点接口，看不到延迟，也不能切换和测速。分组照样能改。'
+    const text = '当前 dae 不支持节点接口，无法查看延迟、切换和测速，但仍可编辑。'
     expect(notice('dae_api_unsupported', undefined)).toEqual({ text })
     expect(notice('dae_api_disabled', connections(false, false))).toEqual({ text })
   })
@@ -140,8 +140,8 @@ describe('读不到节点接口时的那句话', () => {
     expect(notice('dae_api_unreachable', connections(true, false), 'restart')).toMatchObject({ text: expect.stringContaining('重启 dae'), action: 'enable' })
   })
 
-  it('dae 没有在运行：每 10 秒会自己再读，不给按钮', () => {
-    expect(notice('dae_api_unreachable', connections(true, false, false), 'none')).toEqual({ text: expect.stringMatching(/^dae 没有在运行，/) })
+  it('dae 没有运行：每 10 秒会自己再读，不给按钮', () => {
+    expect(notice('dae_api_unreachable', connections(true, false, false), 'none')).toEqual({ text: expect.stringMatching(/^dae 没有运行，/) })
   })
 
   it('还没问到 dae 的状态先说正在检查；问不到或者别的错写原因，给重试', () => {

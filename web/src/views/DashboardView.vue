@@ -266,9 +266,9 @@ function offAction(): void {
 async function switchLogLevel(): Promise<void> {
   const level = requiredLevel.value
   const confirmed = await confirm.ask({
-    title: '启用连接建立流水',
+    title: '启用连接日志',
     body: level === 'debug'
-      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接日志。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     confirmLabel: `切换为 ${level}`,
     cancelLabel: '取消',

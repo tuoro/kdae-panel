@@ -24,7 +24,7 @@ function checkDomain(value: string, prefixes: readonly string[]): string {
 function checkAddress(value: string): string {
   if (/^(?:geoip|ext):./.test(value)) return ''
   const [, ip, bits] = /^([^/]*)(?:\/(\d+))?$/.exec(value) ?? []
-  return ip && isIP(ip) && Number(bits ?? 0) <= (ip.includes(':') ? 128 : 32) ? '' : '要写成 198.51.100.7、198.51.100.0/24 或 geoip:cn 这样'
+  return ip && isIP(ip) && Number(bits ?? 0) <= (ip.includes(':') ? 128 : 32) ? '' : '格式应为 198.51.100.7、198.51.100.0/24 或 geoip:cn'
 }
 
 /** 分流规则和 DNS 规则都能按域名、按地址匹配，只是函数名和能用的前缀不一样。 */

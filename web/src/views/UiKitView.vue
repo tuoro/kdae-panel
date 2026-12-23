@@ -249,7 +249,7 @@ async function openConfirm() {
           <div class="ui-setrow__label"><span>短框</span><small>写错时框变红，原因在框下面。</small></div>
           <div class="ui-setrow__control">
             <label class="ui-input ui-setrow__short"><input type="text" value="abc" aria-label="短框" aria-invalid="true"></label>
-            <p class="ui-field-error">没有写进配置：要写成 30s、500ms、1m30s 这样的时间</p>
+            <p class="ui-field-error">没有生效：格式应为 30s、500ms、1m30s</p>
           </div>
         </div>
         <div class="ui-setrow">

@@ -510,11 +510,11 @@ export interface DaeGroup {
   members: string[]
 }
 
-/** dae 的订阅来源列表（/api/v1/providers 的摘要）；updatedAt 是 Unix 秒。 */
 export interface DaeSubscription {
   tag: string
   nodes: number
-  updatedAt: number | null
+  /** 上次成功的时间，没有是空的。 */
+  updatedAt: string
   error: string
 }
 

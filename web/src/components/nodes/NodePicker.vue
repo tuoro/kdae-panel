@@ -29,10 +29,10 @@ const sections = computed(() => {
 </script>
 
 <template>
-  <UiSheet :open="open" label="挑选节点" @close="emit('close')">
+  <UiSheet :open="open" label="选择节点" @close="emit('close')">
     <form class="ed" @submit.prevent="emit('done', chosen)">
       <header class="ed-head">
-        <h2>挑选节点</h2>
+        <h2>选择节点</h2>
         <button class="ui-icon-btn" type="button" aria-label="关闭" title="关闭" @click="emit('close')"><X :size="16" aria-hidden="true" /></button>
       </header>
       <div class="ed-part">
@@ -50,7 +50,7 @@ const sections = computed(() => {
       <footer class="ed-foot">
         <span class="pk-count">已选 {{ chosen.length }} 个</span>
         <button class="ui-btn ui-btn--secondary" type="button" @click="emit('close')">取消</button>
-        <button class="ui-btn ui-btn--secondary" type="submit">选好了</button>
+        <button class="ui-btn ui-btn--secondary" type="submit">确定</button>
       </footer>
     </form>
   </UiSheet>

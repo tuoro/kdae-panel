@@ -9,9 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tuoro/kdae-panel/internal/daeconfig"
 )
@@ -52,7 +50,7 @@ type Node struct {
 type Subscription struct {
 	Tag       string `json:"tag"`
 	Nodes     int    `json:"nodes"`
-	UpdatedAt *int64 `json:"updatedAt"`
+	UpdatedAt string `json:"updatedAt"`
 	Error     string `json:"error"`
 }
 
@@ -252,8 +250,8 @@ func (c *Client) subscriptions(ctx context.Context, settings daeconfig.APISettin
 	for _, provider := range page.Providers {
 		if provider.Kind != "inline" {
 			subscriptions = append(subscriptions, Subscription{
-				Tag: provider.Name, Nodes: provider.NodeCount, UpdatedAt: observedUnix(provider.UpdatedAt),
-				Error: sanitizeSubscriptionError(cmp.Or(provider.LastError.Message, provider.LastError.Code)),
+				Tag: provider.Name, Nodes: provider.NodeCount, UpdatedAt: provider.UpdatedAt,
+				Error: hideURLs(cmp.Or(provider.LastError.Message, provider.LastError.Code)),
 			})
 		}
 	}
@@ -261,82 +259,13 @@ func (c *Client) subscriptions(ctx context.Context, settings daeconfig.APISettin
 }
 
 var (
-	getErrorPrefix = regexp.MustCompile(`^Get "(?:[^"\\]|\\.)*":\s*`)
-	urlInError     = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+	fetchPrefix = regexp.MustCompile(`^Get "[^"]*": `)
+	fullURL     = regexp.MustCompile(`[A-Za-z][\w+.-]*://(?:[^\s/"'?#@]*@)?(\[[^\]]*\]|[^\s/"'?#:]*)[^\s"']*`)
 )
 
-const urlTrailingPunctuation = ".,;:!?)]}，。；：！？）】》」』"
-
-// sanitizeSubscriptionError 清掉订阅错误里的 URL 细节：去掉 Go 的 Get "…": 前缀，
-// 其他位置只留主机名，路径、查询、端口和凭据都不能外传。
-func sanitizeSubscriptionError(message string) string {
-	message = getErrorPrefix.ReplaceAllString(message, "")
-	return urlInError.ReplaceAllStringFunc(message, urlHostname)
-}
-
-// urlHostname 把匹配到的 URL 换成主机名，句读标点原样保留。
-func urlHostname(raw string) string {
-	host := hostnameFromURL(raw)
-	if host == "" {
-		// 标点可能让 URL 解析失败：从末尾逐个剥掉再试，但返回时补回去。
-		candidate := raw
-		for len(candidate) > 0 {
-			last, size := utf8.DecodeLastRuneInString(candidate)
-			if !strings.ContainsRune(urlTrailingPunctuation, last) {
-				break
-			}
-			candidate = candidate[:len(candidate)-size]
-			if host = hostnameFromURL(candidate); host != "" {
-				return host + raw[len(candidate):]
-			}
-		}
-		// 连主机名都解析不出来就整段丢掉，宁可不留说明也不能把凭据带出去。
-		return ""
-	}
-	suffix := ""
-	for len(raw) > 0 {
-		last, size := utf8.DecodeLastRuneInString(raw)
-		if !strings.ContainsRune(urlTrailingPunctuation, last) {
-			break
-		}
-		trimmed := raw[:len(raw)-size]
-		if hostnameFromURL(trimmed) != host {
-			break
-		}
-		suffix = string(last) + suffix
-		raw = trimmed
-	}
-	return host + suffix
-}
-
-// hostnameFromURL 优先用 net/url 取主机名；坏端口等让它报错时再从 authority 里拆。
-func hostnameFromURL(raw string) string {
-	if parsed, err := url.Parse(raw); err == nil {
-		if host := parsed.Hostname(); host != "" {
-			return host
-		}
-	}
-	colon := strings.Index(raw, "://")
-	if colon < 0 {
-		return ""
-	}
-	authority := raw[colon+3:]
-	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
-		authority = authority[:end]
-	}
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		authority = authority[at+1:]
-	}
-	if strings.HasPrefix(authority, "[") {
-		if end := strings.IndexByte(authority, ']'); end > 1 {
-			return authority[1:end]
-		}
-		return ""
-	}
-	if port := strings.LastIndexByte(authority, ':'); port >= 0 {
-		authority = authority[:port]
-	}
-	return authority
+// hideURLs 只留主机名：服务商常把密钥写在路径、参数或者用户名里。
+func hideURLs(message string) string {
+	return fullURL.ReplaceAllString(fetchPrefix.ReplaceAllString(message, ""), "$1")
 }
 
 func (c *Client) SetSelection(ctx context.Context, settings daeconfig.APISettings, groupID, memberID string) error {

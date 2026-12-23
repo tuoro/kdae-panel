@@ -33,7 +33,7 @@ function remove(index: number): void {
     </div>
     <UiSelect v-else-if="kindOf(row.name).options" v-model="row.text" :options="kindOf(row.name).options!" :label="kindOf(row.name).label" />
     <span v-else class="ui-input ui-textarea"><textarea v-model="row.text" :rows="Math.min(12, Math.max(2, row.text.split('\n').length))" :aria-label="kindOf(row.name).label" :placeholder="kindOf(row.name).placeholder" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(row.error) || undefined" /></span>
-    <p v-if="row.error" class="ui-field-error" role="alert">没有写进配置：{{ row.error }}</p>
+    <p v-if="row.error" class="ui-field-error" role="alert">{{ row.error }}</p>
     <p v-if="kindOf(row.name).hint" class="ed-hint">{{ kindOf(row.name).hint }}</p>
   </div>
   <slot />
