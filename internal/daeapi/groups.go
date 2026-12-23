@@ -1,6 +1,7 @@
 package daeapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -224,41 +225,36 @@ func (c *Client) Groups(ctx context.Context, settings daeconfig.APISettings) (Gr
 		}
 		groups = append(groups, group)
 	}
-	subscriptions := make([]Subscription, 0)
-	var providers struct {
+	return GroupsResponse{Groups: groups, Nodes: nodes, Subscriptions: c.subscriptions(ctx, settings)}, nil
+}
+
+// subscriptions 读不到就是空的，不耽误看节点。/providers 里的 url_redacted 在 kdae 上是带密钥的完整地址，不能往外传。
+func (c *Client) subscriptions(ctx context.Context, settings daeconfig.APISettings) []Subscription {
+	var page struct {
 		Providers []struct {
-			Name      string  `json:"name"`
-			Kind      string  `json:"kind"`
-			NodeCount int     `json:"node_count"`
-			UpdatedAt *string `json:"updated_at"`
-			LastError *struct {
+			Name      string `json:"name"`
+			Kind      string `json:"kind"`
+			NodeCount int    `json:"node_count"`
+			UpdatedAt string `json:"updated_at"`
+			LastError struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
 			} `json:"last_error"`
 		} `json:"providers"`
 	}
-	if err := c.get(ctx, settings, "/api/v1/providers", nil, &providers); err == nil {
-		for _, provider := range providers.Providers {
-			if provider.Kind == "inline" {
-				continue
-			}
-			item := Subscription{Tag: provider.Name, Nodes: provider.NodeCount}
-			if provider.UpdatedAt != nil {
-				if at, err := time.Parse(time.RFC3339, *provider.UpdatedAt); err == nil {
-					seconds := at.Unix()
-					item.UpdatedAt = &seconds
-				}
-			}
-			if provider.LastError != nil {
-				item.Error = provider.LastError.Message
-				if item.Error == "" {
-					item.Error = provider.LastError.Code
-				}
-			}
-			subscriptions = append(subscriptions, item)
+	subscriptions := make([]Subscription, 0)
+	if err := c.get(ctx, settings, "/api/v1/providers", nil, &page); err != nil {
+		return subscriptions
+	}
+	for _, provider := range page.Providers {
+		if provider.Kind != "inline" {
+			subscriptions = append(subscriptions, Subscription{
+				Tag: provider.Name, Nodes: provider.NodeCount, UpdatedAt: observedUnix(provider.UpdatedAt),
+				Error: cmp.Or(provider.LastError.Message, provider.LastError.Code),
+			})
 		}
 	}
-	return GroupsResponse{Groups: groups, Nodes: nodes, Subscriptions: subscriptions}, nil
+	return subscriptions
 }
 
 func (c *Client) SetSelection(ctx context.Context, settings daeconfig.APISettings, groupID, memberID string) error {

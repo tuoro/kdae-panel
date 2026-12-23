@@ -1,1 +1,0 @@
-import{Gr as e,jr as t,wr as n}from"./index-BkqHuyJe.js";import{t as r}from"./AuthForm-BZ6h9H3G.js";var i=t({__name:`LoginView`,setup(t){return(t,i)=>(e(),n(r,{mode:`login`}))}});export{i as default};

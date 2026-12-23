@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addRoutingRule, parseRoutingRules, readSection, setFallback } from './daeconf'
-import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, findUses, FIXED_TTL, removeTTL, requestRules, responseRules, saveUpstream, setTTL, UPSTREAM, withDefaultDNS } from './dns'
+import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, saveUpstream, setTTL, UPSTREAM, withDefaultDNS } from './dns'
+import { findReferences } from './references'
 import { formatRule, readFallback, readForm, singleRule, type RuleSet } from './rules'
 import { readSettings, setSetting } from './settings'
 
@@ -52,11 +53,11 @@ describe('上游', () => {
   })
 
   it('数出用到的地方：去向、其余和上游条件，不算域名、节点名和注释', () => {
-    const lines = (name: string) => findUses(DNS, name).map(({ start }) => DNS.slice(0, start).split('\n').length)
+    const lines = (name: string) => findReferences(DNS, 'upstream', name).map(({ start }) => DNS.slice(0, start).split('\n').length)
     expect(lines('googledns')).toEqual([14, 15, 16, 19, 20, 20])
     expect(lines('alidns')).toEqual([13, 20])
     expect(lines('nosuch')).toEqual([])
-    expect(findUses('dns {\n}\n', 'a')).toEqual([])
+    expect(findReferences('dns {\n}\n', 'upstream', 'a')).toEqual([])
   })
 
   it('加、改地址、改名；其余一个字不变', () => {

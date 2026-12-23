@@ -13,7 +13,7 @@ export interface ConditionKind {
   fn?: string
   /** 一行就是一个值，里面的逗号不拆。 */
   whole?: boolean
-  /** 从现有的东西里挑，不能随便写。 */
+  /** 从现有的东西里挑，不能自己写。 */
   pick?: boolean
   label: string
   hint?: string
@@ -69,76 +69,11 @@ function takeAll(pattern: RegExp, text: string): RegExpExecArray[] | null {
   return found
 }
 
-const BARE_ARG = /^[^\s'"(),]+$/
-const KEY_ARG = /^([a-z_]\w*)\s*:/
-const FN_ARG = /^([A-Za-z_]\w*)/
-
-/** 表达式里每个参数：哪个函数、什么前缀、值、在原文里的位置。认不出就是 null。 */
-export interface Argument { fn: string; key: string; value: string; start: number; end: number }
-
-/** 把 `name(keyword: 'a', b) && !subtag(x)` 拆成参数；位置指向原文里的值（含引号）。 */
-export function readArguments(expression: string): Argument[] | null {
-  const args: Argument[] = []
-  let index = 0
-  let calls = 0
-  const skip = () => { while (index < expression.length && /\s/.test(expression[index])) index += 1 }
-  while (true) {
-    skip()
-    if (index >= expression.length) return calls ? args : null
-    if (calls && !expression.startsWith('&&', index)) return null
-    if (calls) index += 2
-    skip()
-    if (expression[index] === '!') { index += 1; skip() }
-    const fn = FN_ARG.exec(expression.slice(index))
-    if (!fn) return null
-    index += fn[0].length
-    skip()
-    if (expression[index] !== '(') return null
-    index += 1
-    calls += 1
-    skip()
-    if (expression[index] === ')') { index += 1; continue }
-    while (true) {
-      skip()
-      const key = KEY_ARG.exec(expression.slice(index))
-      if (key) {
-        index += key[0].length
-        skip()
-      }
-      let raw = ''
-      const valueStart = index
-      if (expression[index] === "'" || expression[index] === '"') {
-        const quoted = new RegExp(`^${STRING}`).exec(expression.slice(index))
-        if (!quoted) return null
-        raw = quoted[0]
-        index += raw.length
-      } else {
-        const end = expression.indexOf(',', index)
-        const close = expression.indexOf(')', index)
-        let boundary = end < 0 ? close : close < 0 ? end : Math.min(end, close)
-        if (boundary < 0) return null
-        while (boundary > index && /\s/.test(expression[boundary - 1])) boundary -= 1
-        raw = expression.slice(index, boundary)
-        if (!raw) return null
-        if (raw.includes('(') || raw.includes(')') || raw.includes("'") || raw.includes('"')) return null
-        index = boundary
-      }
-      const end = index
-      if (!raw.startsWith("'") && !raw.startsWith('"') && !BARE_ARG.test(raw)) return null
-      skip()
-      args.push({ fn: fn[0], key: key?.[1] ?? '', value: unquote(raw), start: valueStart, end })
-      if (expression[index] === ',') { index += 1; skip(); if (expression[index] === ')') return null; continue }
-      if (expression[index] !== ')') return null
-      index += 1
-      break
-    }
-  }
-}
-
 const prefixOf = (value: string, kind: ConditionKind) => kind.prefixes?.find((prefix) => value.startsWith(`${prefix}:`)) ?? ''
 
 /** 框里的内容拆成一个个值：换行和逗号都算分隔，正则里的逗号除外。 */
-export function splitValues(text: string): string[] {
+export function splitValues(text: string, whole = false): string[] {
+  if (whole) return text.split('\n').map((line) => line.trim()).filter(Boolean)
   return text.split('\n')
     .flatMap((line) => /^\s*(?:\w+_)?regex:/.test(line) ? line : line.split(/[,，]/))
     .map((value) => value.trim().replace(/^([a-z]\w*):\s+/i, '$1:'))
@@ -163,7 +98,7 @@ function parseValues(args: string, kind: ConditionKind): string[] | null {
     const prefix = written === kind.implied ? '' : written
     const value = (prefix && `${prefix}:`) + (quoted ? unquote(quoted) : bare)
     // domain('geosite:cn') 是名字就叫这个的域名，不是那份列表
-    if (prefixOf(value, kind) !== prefix || splitValues(value).join('\n') !== value) return null
+    if (!value || prefixOf(value, kind) !== prefix || splitValues(value, kind.whole).join('\n') !== value) return null
     values.push(value)
   }
   if (kind.options && !(values.length === 1 && kind.options.some((option) => option.value === values[0]))) return null
@@ -173,12 +108,20 @@ function parseValues(args: string, kind: ConditionKind): string[] | null {
 export function parseConditions(match: string, kinds: readonly ConditionKind[]): Condition[] | null {
   const conditions: Condition[] = []
   for (const [, not, name, args] of takeAll(CALL, match) ?? []) {
-    const kind = kinds.find((item) => item.name === name || item.alias === name)
-    const values = kind && parseValues(args, kind)
-    if (!values) return null
-    conditions.push({ name: kind.name, not: not === '!', values })
+    const [found] = kinds.flatMap((kind) => {
+      const values = (kind.fn ?? kind.name) === name || kind.alias === name ? parseValues(args, kind) : null
+      return values ? { name: kind.name, not: not === '!', values } : []
+    })
+    if (!found) return null
+    conditions.push(found)
   }
   return conditions.length ? conditions : null
+}
+
+/** 每个参数写在哪个函数里、带什么前缀，不管种类表里有没有；认不出就是 null。 */
+export function readArguments(match: string): { fn: string; key: string; value: string }[] | null {
+  const calls = takeAll(CALL, match)?.map(([, , fn, args]) => takeAll(VALUE, args)?.map(([, key = '', quoted, bare]) => ({ fn, key, value: quoted ? unquote(quoted) : bare })))
+  return calls?.every((args) => args !== undefined) ? calls.flat() : null
 }
 
 export function parseOutbound(text: string): Outbound | null {
@@ -217,8 +160,8 @@ export function readFallback(text: string, { path, fallback }: Pick<RuleSet, 'pa
   return parseOutbound(plain.name) ?? plain
 }
 
-export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]): string {
-  const calls = conditions.map(({ name, not, values }) => {
+export function formatConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): string {
+  return conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
     const args = values.map((value) => {
       const own = prefixOf(value, kind)
@@ -226,10 +169,11 @@ export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly C
       const prefix = own || (kind.implied ?? '')
       return (prefix && `${prefix}:`) + (BARE.test(text) ? text : quote(text))
     })
-    return `${not ? '!' : ''}${name}(${args.join(', ')})`
-  })
-  return `${calls.join(' && ')} -> ${formatOutbound(outbound)}`
+    return `${not ? '!' : ''}${kind.fn ?? name}(${args.join(', ')})`
+  }).join(' && ')
 }
+
+export const formatRule = ({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]) => `${formatConditions(conditions, kinds)} -> ${formatOutbound(outbound)}`
 
 /** 原文正好是一条规则就返回它，前后只能再有注释。 */
 export function singleRule(raw: string): RoutingRule | null {

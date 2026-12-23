@@ -599,7 +599,7 @@ export function splice(text: string, start: number, end: number, replacement: st
 }
 
 /** 文件既有的换行风格,插入新行时沿用它。 */
-function lineEnding(text: string): string {
+export function lineEnding(text: string): string {
   return text.includes('\r\n') && !/[^\r]\n/.test(text) ? '\r\n' : '\n'
 }
 
@@ -663,20 +663,24 @@ function insertAfter(text: string, at: number, line: string): string {
   return splice(text, end, end, lineEnding(text) + line)
 }
 
-/** 向节内追加若干行，缩进和已有的内容一致；节不存在时在文末创建，缺的上级块一起补上。 */
+/** 向节内追加若干行；节不存在时在文末创建，缺的上级块一起补上。 */
 export function appendToSection(text: string, path: string, lines: string[]): string {
-  const newline = lineEnding(text)
   const section = findSection(text, path)
-  if (!section) {
-    const block = (name: string) => [`${name} {`, ...lines.map((line) => INDENT + line), '}']
-    const dot = path.lastIndexOf('.')
-    if (dot > 0) return appendToSection(text, path.slice(0, dot), block(path.slice(dot + 1)))
-    const gap = text === '' || /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
-    return text + gap + block(path).join(newline) + newline
-  }
-  const outer = INDENT.repeat(path.split('.').length - 1)
+  if (section) return appendTo(text, section, lines)
+  const newline = lineEnding(text)
+  const block = (name: string) => [`${name} {`, ...lines.map((line) => INDENT + line), '}']
+  const dot = path.lastIndexOf('.')
+  if (dot > 0) return appendToSection(text, path.slice(0, dot), block(path.slice(dot + 1)))
+  const gap = text === '' || /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
+  return text + gap + block(path).join(newline) + newline
+}
+
+/** 写在块的最后，缩进和已有的内容一致。 */
+function appendTo(text: string, section: Section, lines: string[]): string {
+  const newline = lineEnding(text)
+  const outer = /^[ \t]*/.exec(text.slice(text.lastIndexOf('\n', section.nameStart) + 1))![0]
   const body = text.slice(section.bodyStart, section.bodyEnd)
-  const indent = /^[ \t]+(?=\S)/m.exec(body.slice(body.indexOf('\n') + 1))?.[0] ?? outer + INDENT
+  const indent = /\n([ \t]+)(?=\S)/.exec(body)?.[1] ?? outer + INDENT
   const block = lines.map((line) => indent + line + newline).join('')
   // `}` 自己占一行就插在那一行前面，不然先换行
   const own = /\n[ \t]*$/.exec(body)
@@ -780,20 +784,12 @@ export function removeSection(text: string, section: Section): string {
   return splice(text, lineStart, lineEnd < text.length ? lineEnd + 1 : lineEnd, '')
 }
 
-/** 在子分组内已有声明之后插入一行,保持界面顺序与文件顺序一致。 */
-function addDeclaration(text: string, group: Group, declaration: string): string {
-  const lastDeclaration = [group.policy, ...group.filters]
-    .filter((property): property is GroupProperty => property !== null)
-    .reduce((furthest, property) => Math.max(furthest, property.lineEnd), -1)
-  return insertAfter(text, lastDeclaration < 0 ? group.section.bodyStart : lastDeclaration, INDENT + INDENT + declaration)
-}
-
 export function setGroupPolicy(text: string, group: Group, policy: string): string {
   if (group.policy) {
     if (!group.policy.editable) return text
     return splice(text, group.policy.valueStart, group.policy.valueEnd, policy)
   }
-  return addDeclaration(text, group, 'policy: ' + policy)
+  return appendTo(text, group.section, ['policy: ' + policy])
 }
 
 /** 替换第 index 条 filter;value 为空则删除该行,index 超出范围则追加一条。 */
@@ -804,7 +800,8 @@ export function setGroupFilter(text: string, group: Group, index: number, value:
     if (value === '') {
       const before = text.slice(existing.lineStart, existing.declarationStart)
       const after = text.slice(existing.declarationEnd, existing.lineEnd)
-      if (before.trim() === '' && after.trim() === '') {
+      // 这一行的行尾注释说的就是它，跟着一起去掉
+      if (before.trim() === '' && /^\s*(#|$)/.test(after)) {
         return removeLine(text, existing.lineStart, existing.lineEnd)
       }
       return splice(text, existing.declarationStart, existing.declarationEnd, '')
@@ -812,5 +809,5 @@ export function setGroupFilter(text: string, group: Group, index: number, value:
     return splice(text, existing.valueStart, existing.valueEnd, value)
   }
   if (value === '') return text
-  return addDeclaration(text, group, 'filter: ' + value)
+  return appendTo(text, group.section, ['filter: ' + value])
 }

@@ -2,9 +2,8 @@ import type { ConditionKind } from './rules'
 import { isIP } from './settings'
 
 /** dae 用 Go 的正则。写错的能通过校验，到重载才失败，所以在这里拦；Go 独有的写法先换成浏览器认识的再查。 */
-export function checkRegex(pattern: string, lookaround = false): string {
-  if (!lookaround && /\(\?<?[=!]/.test(pattern)) return '正则里不能用前后查找'
-  if (/\\[1-9]/.test(pattern)) return '正则里不能用反向引用'
+export function checkRegex(pattern: string): string {
+  if (/\(\?<?[=!]|\\[1-9]/.test(pattern)) return '正则里不能用前后查找和反向引用'
   try {
     new RegExp(pattern.replace(/\(\?P</g, '(?<').replace(/\(\?[imsU-]+([:)])/g, (_, end) => end === ':' ? '(?:' : ''))
     return ''

@@ -1,7 +1,7 @@
 import { addressKind, domainKind } from './conditions'
-import { appendToSection, BAD_NAME, findSection, isValidTag, maskComments, quote, readSection, removeLine, removeSection, replaceLine, setSectionBody, splice, STRING, unquote, type Entry } from './daeconf'
+import { appendToSection, BAD_NAME, findSection, isValidTag, quote, readSection, removeLine, removeSection, replaceLine, setSectionBody, unquote, type Entry } from './daeconf'
+import { renameReferences } from './references'
 import type { ConditionKind, RuleSet, Target } from './rules'
-import { findReferences, renameReferences } from './references'
 import { integer, isIP, toggle, type SettingField } from './settings'
 
 const REQUEST = 'dns.routing.request'
@@ -94,11 +94,6 @@ export function checkUpstreamName(name: string, others: readonly string[]): stri
   if (RESERVED.includes(name)) return `「${name}」在 dae 里另有意思，换个名字`
   return others.includes(name) ? `已经有「${name}」这个上游` : ''
 }
-
-const TOKEN = new RegExp(`${STRING}|->|[(),:]|[^\\s'"(),:]+`, 'g')
-
-/** 旧页面还在用；实现只有 references.ts 一处。 */
-export const findUses = (text: string, name: string): { start: number; end: number }[] => findReferences(text, 'upstream', name)
 
 /** 改一个上游，不给原来的就是新加；改了名字，用到它的规则一起改。 */
 export function saveUpstream(text: string, name: string, url: string, old?: Entry): string {

@@ -18,7 +18,8 @@ import { useMobileViewport } from '../composables/useMobileViewport'
 import { useRules } from '../composables/useRules'
 import { useSettings } from '../composables/useSettings'
 import { lineAt, readSection, removeLine } from '../utils/daeconf'
-import { DNS_FIELDS, findUses, requestRules, responseRules, saveUpstream, UPSTREAM } from '../utils/dns'
+import { DNS_FIELDS, requestRules, responseRules, saveUpstream, UPSTREAM } from '../utils/dns'
+import { findReferences } from '../utils/references'
 
 const phone = useMobileViewport(640)
 const { loading, content, document } = injectConfigDraft()
@@ -30,7 +31,7 @@ const section = computed(() => readSection(content.value, UPSTREAM))
 const savedUpstreams = computed(() => new Set(readSection(document.value?.content ?? '', UPSTREAM).entries.map(({ tag, value }) => `${tag} ${value}`)))
 const upstreams = computed(() => section.value.entries.map((entry, index) => ({
   entry, key: `${UPSTREAM} ${index}`, name: entry.tag ?? '', url: entry.value,
-  uses: entry.tag ? findUses(content.value, entry.tag).length : 0, changed: !savedUpstreams.value.has(`${entry.tag} ${entry.value}`),
+  uses: entry.tag ? findReferences(content.value, 'upstream', entry.tag).length : 0, changed: !savedUpstreams.value.has(`${entry.tag} ${entry.value}`),
 })))
 const names = computed(() => [...new Set(upstreams.value.flatMap(({ name }) => name || []))])
 
