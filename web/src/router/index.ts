@@ -24,13 +24,20 @@ const router = createRouter({
       component: () => import('../components/AppShell.vue'),
       children: [
         { path: '', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
-        { path: 'nodes', name: 'nodes', component: () => import('../views/NodesView.vue') },
         { path: 'connections', name: 'connections', component: () => import('../views/ConnectionsView.vue') },
         {
           path: '',
           component: () => import('../components/ConfigWorkspace.vue'),
           children: [
             { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
+            {
+              path: 'nodes', component: () => import('../views/NodesView.vue'),
+              children: [
+                { path: '', name: 'nodes', component: () => import('../views/NodeGroupsView.vue') },
+                { path: 'subscriptions', name: 'node-subscriptions', component: () => import('../views/NodesPendingView.vue') },
+                { path: 'manual', name: 'node-manual', component: () => import('../views/NodesPendingView.vue') },
+              ],
+            },
             { path: 'rules', name: 'routing-rules', component: () => import('../views/RulesView.vue') },
             { path: 'dns', name: 'dns', component: () => import('../views/DNSView.vue') },
             { path: 'global', name: 'global-settings', component: () => import('../views/GlobalView.vue') },

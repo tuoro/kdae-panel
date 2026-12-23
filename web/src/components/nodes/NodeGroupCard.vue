@@ -16,20 +16,24 @@ import {
 import UiCard from '../ui/UiCard.vue'
 import UiTabs, { type UiTabItem } from '../ui/UiTabs.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   group: DaeGroup
   nodesById: Map<string, DaeNode>
   expanded: boolean
   busy: boolean
   probe?: ProbeState
   error?: string
-}>()
+  editable?: boolean
+  editing?: boolean
+  dirty?: boolean
+}>(), { editable: true, editing: false, dirty: false })
 
 const emit = defineEmits<{
   toggle: []
   select: [nodeID: string]
   unpin: []
   probe: [memberIDs: string[]]
+  edit: []
 }>()
 
 const sortItems: UiTabItem[] = [
@@ -123,13 +127,14 @@ function startProbe(): void {
 </script>
 
 <template>
-  <UiCard flush class="nd-card">
+  <UiCard flush class="nd-card" :class="{ on: editing }">
     <header class="nd-head" :class="{ 'nd-head--pinned': pinned }">
       <button class="nd-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentID" @click="emit('toggle')">
         <span class="nd-copy">
           <span class="nd-title">
             <span>{{ group.name }}</span>
             <span class="ui-tag" :class="{ 'ui-tag--warn': pinned }">{{ label }}</span>
+            <i v-if="dirty" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
           </span>
           <span class="nd-sub ui-dots">
             <template v-if="!randomGroup">
@@ -142,10 +147,13 @@ function startProbe(): void {
         </span>
         <ChevronDown class="nd-chev" :size="16" aria-hidden="true" />
       </button>
-      <button
-        v-if="pinned" class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline nd-unpin"
-        type="button" @click="requestUnpin"
-      >取消固定</button>
+      <span v-if="editable" class="nd-act">
+        <button
+          v-if="pinned" class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline"
+          type="button" @click="requestUnpin"
+        >取消固定</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" @click="emit('edit')">编辑</button>
+      </span>
     </header>
 
     <p v-if="error" class="nd-note nd-note--error" role="status">{{ error }}</p>

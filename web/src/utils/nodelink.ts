@@ -108,6 +108,11 @@ function parseShadowsocksR(rest: string): NodeLinkInfo {
   }
 }
 
+/** dae 认识的分享链接协议；用于草稿里的节点预览，坏协议不算节点。 */
+export function isKnownProtocol(protocol: string): boolean {
+  return KNOWN_PROTOCOLS.has(protocol.toLowerCase())
+}
+
 export function parseNodeLink(link: string): NodeLinkInfo | null {
   const trimmed = link.trim()
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(trimmed)

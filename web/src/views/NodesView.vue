@@ -1,88 +1,61 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Server, TriangleAlert } from '@lucide/vue'
+import { computed, onMounted, provide, ref, watch } from 'vue'
+import { Info } from '@lucide/vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 import { getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
 import type { ConnectionsResponse } from '../types/api'
-import { useConfirm } from '../composables/useConfirm'
+import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useNativeAPI } from '../composables/useNativeAPI'
+import { useNodeData, nodeDataKey, nodeStateKey } from '../composables/useNodeData'
 import { useNodeGroups } from '../composables/useNodeGroups'
-import { isUnavailable, nodePageEmptyState, unavailableCount } from '../utils/nodeGroups'
-import UiCard from '../components/ui/UiCard.vue'
-import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
-import UiSkeleton from '../components/ui/UiSkeleton.vue'
-import NodeGroupCard from '../components/nodes/NodeGroupCard.vue'
+import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
 
-const confirm = useConfirm()
+const route = useRoute()
+const router = useRouter()
+const draft = injectConfigDraft()
 const state = useNodeGroups()
-const {
-  groups,
-  nodes,
-  nodesById,
-  probeStates,
-  groupErrors,
-  loaded,
-  failure,
-  notice,
-  actionPending,
-} = state
+provide(nodeStateKey, state)
+const data = useNodeData(state, draft)
+provide(nodeDataKey, data)
 
 const connections = ref<ConnectionsResponse | null>(null)
 const connectionsReading = ref(false)
-const expandedIDs = ref<string[]>([])
-let defaultExpanded = false
-
 const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable } = useNativeAPI(connections, state.reload)
 
-const loading = computed(() => !loaded.value && !failure.value)
+// 订阅和手动节点的路由先建好，标签到下一轮再出现。
+const tabs: UiTabItem[] = [{ value: '/nodes', label: '分组' }]
+const active = computed(() => route.path)
 const facts = computed<UiFact[]>(() => {
-  if (!loaded.value) return []
-  const groupCount = groups.value.length
-  const nodeCount = nodes.value.length
-  const unavailable = unavailableCount(nodes.value)
-  return [
-    { label: '分组', value: `${groupCount} 个`, tail: '分组' },
-    { label: '节点', value: `${nodeCount} 个`, tail: '节点' },
-    { label: '不可用', value: `${unavailable} 个`, tail: '不可用' },
+  const value = data.facts.value
+  const list: UiFact[] = [
+    { label: '分组', value: `${value.groups} 个`, tail: '分组' },
+    { label: '节点', value: `${value.nodes} 个`, tail: '节点' },
   ]
+  if (value.unavailable !== null) list.push({ label: '不可用', value: `${value.unavailable} 个`, tail: '不可用' })
+  return list
 })
-const emptyState = computed(() => nodePageEmptyState(
-  failure.value,
-  connections.value,
-  apiPrompt.value,
-  connectionsReading.value,
-))
 
-function toggleGroup(groupID: string): void {
-  expandedIDs.value = expandedIDs.value.includes(groupID)
-    ? expandedIDs.value.filter((id) => id !== groupID)
-    : [...expandedIDs.value, groupID]
-}
-
-async function handleSelect(groupID: string, nodeID: string): Promise<void> {
-  const group = groups.value.find((item) => item.id === groupID)
-  const node = nodes.value.find((item) => item.id === nodeID)
-  if (!group || !node || !group.members.includes(nodeID)) {
-    await state.reload()
-    return
+const problem = computed(() => state.failure.value ?? (state.notice.value ? { code: '', message: state.notice.value } : null))
+const unsupported = '现在的 dae 没有节点接口，看不到延迟，也不能切换和测速。分组照样能改。'
+const notice = computed(() => {
+  if (!problem.value) return null
+  const p = problem.value
+  if (p.code === 'groups_unsupported' || (connections.value?.nativeApi && !connections.value.nativeApi.enabled && !connections.value.nativeApi.supported)) {
+    return { text: unsupported, action: false, retry: false }
   }
-  if (isUnavailable(node)) {
-    const confirmed = await confirm.ask({
-      title: '切换到不可用节点？',
-      body: `「${node.name}」当前不可用，切换后新连接可能连不上。`,
-      confirmLabel: '仍要切换',
-      cancelLabel: '取消',
-    })
-    if (!confirmed) return
-    const latest = groups.value.find((item) => item.id === groupID)
-    if (!latest || !latest.members.includes(nodeID)) {
-      await state.reload()
-      return
-    }
+  if (!connections.value && connectionsReading.value && (p.code === 'dae_api_disabled' || p.code === 'dae_api_unreachable')) {
+    return { text: '正在检查 dae API 的状态…', action: false, retry: false }
   }
-  await state.selectNode(groupID, nodeID)
-}
+  if (connections.value && !connections.value.serviceRunning) {
+    return { text: '连不上 dae API：dae 没有在运行；请先启动 dae，这里会自动更新。', action: false, retry: true }
+  }
+  if (apiPrompt.value === 'offer') return { text: 'dae 的节点接口没有开启，看不到延迟，也不能切换和测速。分组照样能改。', action: true, retry: false }
+  if (apiPrompt.value === 'restart') return { text: '配置里已经开启了节点接口，重启 dae 后生效；重启会断开现有连接几秒。', action: true, retry: false }
+  if (p.code === 'dae_api_unauthorized') return { text: p.message, action: false, retry: false }
+  return { text: p.message || '读取节点失败', action: false, retry: true }
+})
 
 async function readConnections(): Promise<void> {
   connectionsReading.value = true
@@ -94,72 +67,35 @@ async function readConnections(): Promise<void> {
     connectionsReading.value = false
   }
 }
-
-// 每次读失败都重新问一次 dae 的状态，说明文字跟着变，不用手动刷新。
-watch(failure, (problem) => {
-  if (problem?.code === 'dae_api_disabled' || problem?.code === 'dae_api_unreachable') void readConnections()
+watch([state.failure, state.notice], ([failure, notice]) => {
+  if (failure || notice) void readConnections()
 })
-
-watch(groups, (list) => {
-  if (!defaultExpanded && list.length > 0) {
-    defaultExpanded = true
-    const first = list.find((group) => group.kind === 'select') ?? list[0]
-    expandedIDs.value = [first.id]
-  }
+// 保存并重载后接口里的分组名和成员会变，立刻重读一次，分组不用等下一个 10 秒。
+watch(() => draft.status.value.kind, (kind) => {
+  if (kind === 'saved') void state.reload()
 })
-
+async function retry(): Promise<void> {
+  await state.reload()
+  await readConnections()
+}
 onMounted(state.start)
 </script>
 
 <template>
-  <div class="nodes-page">
+  <div class="page-stack nodes-frame">
     <UiPageHeader title="节点">
-      <template #meta><UiFacts v-if="facts.length" :facts="facts" /></template>
+      <template v-if="!draft.loading.value" #meta><UiFacts :facts="facts" /></template>
+      <template #actions><div id="nodes-actions" class="cf-actions" /></template>
     </UiPageHeader>
-
-    <UiCard v-if="emptyState" class="nd-empty-card">
-      <UiEmpty :icon="Server" :title="emptyState.title" :desc="emptyState.desc">
-        <button
-          v-if="emptyState.action" class="ui-btn ui-btn--primary" type="button"
-          :disabled="apiEnabling" :aria-busy="apiEnabling || undefined" @click="confirmEnable()"
-        >{{ apiEnabling ? '处理中…' : apiActionLabel }}</button>
-        <button v-else-if="emptyState.retry" class="ui-btn ui-btn--secondary" type="button" @click="void state.reload()">重试</button>
-      </UiEmpty>
-    </UiCard>
-
-    <template v-else>
-      <UiCard v-if="loading" class="nd-empty-card">
-        <UiSkeleton :lines="4" label="正在读取节点" />
-      </UiCard>
-
-      <template v-else>
-        <p v-if="notice" class="ui-notice ui-notice--off" role="status">
-          <TriangleAlert :size="16" aria-hidden="true" />
-          <span>本次刷新失败：{{ notice }}。页面保留上一次的数据。</span>
-        </p>
-
-        <div v-if="groups.length" class="nd">
-          <NodeGroupCard
-            v-for="group in groups" :key="group.id"
-            :group="group"
-            :nodes-by-id="nodesById"
-            :expanded="expandedIDs.includes(group.id)"
-            :busy="actionPending"
-            :probe="probeStates[group.id]"
-            :error="groupErrors[group.id]"
-            @toggle="toggleGroup(group.id)"
-            @select="(nodeID) => void handleSelect(group.id, nodeID)"
-            @unpin="void state.unpinGroup(group.id)"
-            @probe="(memberIDs) => void state.probeGroup(group.id, memberIDs)"
-          />
-        </div>
-
-        <UiCard v-else class="nd-empty-card">
-          <UiEmpty :icon="Server" title="还没有分组" desc="dae 配置里还没有分组，加好后这里会自动更新。" />
-        </UiCard>
-      </template>
-    </template>
-
-    <p v-if="groups.length" class="nd-foot">在这里切换只在 dae 运行期间有效，重载或重启后恢复配置里的设置。已有连接不会断开。</p>
+    <UiTabs :model-value="active" :items="tabs" label="节点" @update:model-value="router.push($event)" />
+    <div v-if="notice" class="ui-notice ui-notice--off nd-notice" role="status">
+      <Info :size="16" aria-hidden="true" />
+      <span>{{ notice.text }}</span>
+      <span v-if="notice.action || notice.retry" class="nd-notice-act">
+        <button v-if="notice.action" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" :disabled="apiEnabling" @click="confirmEnable()">{{ apiActionLabel }}</button>
+        <button v-if="notice.retry" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="retry">重试</button>
+      </span>
+    </div>
+    <RouterView />
   </div>
 </template>

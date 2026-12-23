@@ -281,24 +281,14 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }))
     await page.goto('/proxy')
     await expect(page.locator('.cf-save-dock')).toContainText('配置里没有 dns，已加入默认设置')
-    // 订阅与分组不再强制等高：订阅通常只有一两行，被撑到与分组齐平后下半是
-    // 空的。两张卡仍应在同一行起始，高度则各随内容。
-    const [subscriptionBox, groupBox] = await Promise.all([
-      page.getByTestId('subscriptions-card').boundingBox(),
-      page.getByTestId('groups-card').boundingBox(),
-    ])
+    const subscriptionBox = await page.getByTestId('subscriptions-card').boundingBox()
     expect(subscriptionBox).not.toBeNull()
-    expect(groupBox).not.toBeNull()
-    expect(Math.abs(subscriptionBox!.y - groupBox!.y)).toBeLessThanOrEqual(1)
-    for (const [toolbar, content] of [
-      ['subscription-add', 'subscription-list'],
-      ['group-add', 'group-list'],
-    ] as const) {
+    {
       const positions = await Promise.all([
-        page.getByTestId(toolbar).evaluate((element) => element.getBoundingClientRect().top),
-        page.getByTestId(content).first().evaluate((element) => element.getBoundingClientRect().top),
+        page.getByTestId('subscription-add').evaluate((element) => element.getBoundingClientRect().top),
+        page.getByTestId('subscription-list').first().evaluate((element) => element.getBoundingClientRect().top),
       ])
-      expect(positions[0], `${toolbar} 应固定在内容区上方`).toBeLessThan(positions[1])
+      expect(positions[0], 'subscription-add 应固定在内容区上方').toBeLessThan(positions[1])
     }
 
     const savebar = page.locator('.cf-save-dock .ui-savebar')
@@ -341,27 +331,32 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.locator('.desktop-nav').getByRole('link', { name: '代理配置' }).click()
 
-    const groups = page.getByTestId('groups-card')
+    await page.locator('.desktop-nav').getByRole('link', { name: '节点', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes$/)
+    await page.getByRole('button', { name: '新建分组', exact: true }).click()
+    const newGroupEditor = page.locator('form.ed')
     for (const [name, problem] of [['代理', '分组名只能用英文字母'], ['direct', '「direct」在 dae 里另有意思'], ['proxy', '']]) {
-      await groups.getByPlaceholder('新分组名，如 proxy').fill(name)
-      await groups.getByRole('button', { name: '新建' }).click()
-      if (problem) await expect(page.locator('.n-message').filter({ hasText: problem })).toBeVisible()
+      await newGroupEditor.getByLabel('名称', { exact: true }).fill(name)
+      await newGroupEditor.getByRole('button', { name: '完成', exact: true }).click()
+      if (problem) await expect(newGroupEditor.getByRole('alert').first()).toContainText(problem)
     }
+    // 重名的表单分组也要拦住；取消未保存的新分组。
+    await page.getByRole('button', { name: '新建分组', exact: true }).click()
+    const duplicateEditor = page.locator('form.ed')
+    await duplicateEditor.getByLabel('名称', { exact: true }).fill('proxy')
+    await duplicateEditor.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(duplicateEditor.getByRole('alert').first()).toContainText('已经有「proxy」这个分组')
+    await duplicateEditor.getByRole('button', { name: '取消', exact: true }).click()
+    await page.locator('dialog[open]', { hasText: '放弃没填完的修改？' }).getByRole('button', { name: '放弃', exact: true }).click()
+    await expect(page.locator('.nd-card').filter({ hasText: 'proxy' })).toBeVisible()
+    await page.locator('.desktop-nav').getByRole('link', { name: '代理配置' }).click()
+    await expect(page).toHaveURL(/\/proxy$/)
 
     await page.getByRole('button', { name: '导入节点' }).click()
     await page.getByPlaceholder(/vmess/).fill(NODE_LINKS)
     await expect(page.getByTestId('import-node-groups')).toContainText('proxy')
     await page.getByRole('button', { name: '加入配置' }).click()
     await expect(page.getByText('e2e-node.example.com').first()).toBeVisible()
-    const groupItem = groups.locator('.group-item', { hasText: 'proxy' })
-    await groupItem.locator('.group-row').first().locator('.n-base-selection').first().click()
-    await clickVisibleOption(page, '固定节点')
-    const fixedGroupModal = page.getByTestId('group-editor-modal')
-    await expect(fixedGroupModal.getByRole('spinbutton')).toHaveCount(0)
-    await fixedGroupModal.getByTestId('group-fixed-node-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'SG-01')
-    await fixedGroupModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(groupItem.getByText('SG-01', { exact: true })).toBeVisible()
     // 原文编辑收进溢出菜单：它是高级逃生口，不该和"导入节点"抢卡片头的位置
     await page.getByTestId('nodes-card').getByRole('button', { name: '更多节点操作' }).click()
     await page.locator('.n-dropdown-option').filter({ hasText: '编辑原文' }).click()
@@ -382,40 +377,53 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await subscriptionModal.getByRole('button', { name: '确定' }).click()
     await expect(subscriptionRow).toContainText('e2e-updated')
 
-    await groupItem.getByRole('button', { name: '编辑' }).click()
-    const groupModal = page.getByTestId('group-editor-modal')
-    await groupModal.getByTestId('group-policy-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'min_moving_avg')
-    await groupModal.getByRole('button', { name: '选择节点' }).click()
-    await groupModal.getByTestId('group-node-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'E2E-01')
-    await groupModal.getByRole('button', { name: '订阅节点' }).click()
-    await groupModal.getByTestId('group-subscription-node-source').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'e2e_sub')
-    await groupModal.getByTestId('group-subscription-node-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'SUB-HK')
-    await groupModal.getByRole('button', { name: '整份订阅' }).click()
-    await groupModal.getByTestId('group-subscription-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, 'e2e_sub')
-    await groupModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(groupItem).toContainText('节点：E2E-01')
-    await expect(groupItem).toContainText('订阅 e2e_sub：SUB-HK')
-    await expect(groupItem).toContainText('订阅：e2e_sub')
+    await page.locator('.desktop-nav').getByRole('link', { name: '节点', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes$/)
+    const proxyCard = page.locator('.nd-card').filter({ hasText: 'proxy' })
+    await proxyCard.getByRole('button', { name: '编辑', exact: true }).click()
+    const groupEditor = page.locator('form.ed')
+    await expect(groupEditor).toContainText('没有条件，用全部节点')
+    // 空的条件下不能保存；去掉最后一组条件就回到「全部节点」。
+    await groupEditor.getByRole('button', { name: '添加条件', exact: true }).click()
+    await groupEditor.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(groupEditor.getByRole('alert').first()).toContainText('这里还没有填')
+    await groupEditor.getByRole('button', { name: '去掉这个条件', exact: true }).click()
+    await expect(groupEditor).toContainText('没有条件，用全部节点')
+    await groupEditor.getByRole('button', { name: '添加条件', exact: true }).click()
+    await groupEditor.getByRole('button', { name: '添加订阅', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'e2e_sub', exact: true }).click()
+    await groupEditor.getByRole('button', { name: '添加条件', exact: true }).click()
+    const secondCondition = groupEditor.getByRole('group', { name: '条件 2' })
+    await secondCondition.getByLabel('条件种类').selectOption('name')
+    await groupEditor.getByRole('button', { name: '添加', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: '挑选节点' })
+    await picker.getByRole('checkbox', { name: 'E2E-01', exact: true }).check()
+    await picker.getByRole('button', { name: '选好了', exact: true }).click()
+    await groupEditor.getByRole('button', { name: '修正延迟', exact: true }).click()
+    const latencyInput = groupEditor.getByLabel('比较时延迟加上', { exact: true })
+    await latencyInput.fill('abc')
+    await groupEditor.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(groupEditor.getByRole('alert').filter({ hasText: '延迟要填数字' })).toBeVisible()
+    await latencyInput.fill('200')
+    await groupEditor.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(proxyCard).toContainText('订阅 e2e_sub')
+    await expect(proxyCard).toContainText('节点 E2E-01')
 
     await page.setViewportSize({ width: 390, height: 844 })
-    await groupItem.getByRole('button', { name: '编辑', exact: true }).click()
-    const mobileGroupModal = page.getByTestId('group-editor-modal')
-    const mobileNodePicker = mobileGroupModal.getByTestId('group-node-picker-mobile')
-    await expect(mobileNodePicker).toHaveText('已选择 1 个节点')
-    await mobileNodePicker.click()
-    const mobileNodeDrawer = page.locator('.mobile-node-picker-drawer')
-    await expect(mobileNodeDrawer).toBeVisible()
-    await mobileNodeDrawer.getByPlaceholder('搜索节点名称、协议或地址').fill('E2E')
-    await expect(mobileNodeDrawer.locator('.mobile-node-picker-option')).toHaveCount(1)
-    await expect(mobileNodeDrawer).toContainText('E2E-01')
-    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
-    await mobileNodeDrawer.getByRole('button', { name: '完成' }).click()
-    await mobileGroupModal.getByRole('button', { name: '取消' }).click()
+    await proxyCard.getByRole('button', { name: '编辑', exact: true }).click()
+    const mobileGroupSheet = page.getByRole('dialog', { name: '分组 proxy' })
+    await expect(mobileGroupSheet).toBeVisible()
+    expect(await mobileGroupSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileGroupSheet.getByRole('button', { name: '添加', exact: true }).click()
+    const mobilePicker = page.getByRole('dialog', { name: '挑选节点' })
+    await expect(mobilePicker).toBeVisible()
+    await expect(mobilePicker.getByRole('checkbox', { name: 'E2E-01', exact: true })).toBeChecked()
+    await mobilePicker.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobilePicker).toHaveCount(0)
+    await expect(mobileGroupSheet).toBeVisible()
+    await expect(mobileGroupSheet.getByRole('button', { name: '添加', exact: true })).toBeFocused()
+    await mobileGroupSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobileGroupSheet).toHaveCount(0)
     await page.setViewportSize({ width: 1600, height: 900 })
 
     await page.getByRole('link', { name: '分流规则', exact: true }).click()
@@ -444,9 +452,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(saved).toContain(NODE_LINK)
     expect(saved).toContain(`E2E-01: '${NODE_LINK}'`)
     expect(saved).toContain("e2e_sub: 'https-file://example.com/e2e-updated'")
-    expect(saved).toContain('filter: name(E2E-01)')
-    expect(saved).toContain('filter: subtag(e2e_sub)')
-    expect(saved).toContain('filter: subtag(e2e_sub) && name(SUB-HK)')
+    expect(saved).toContain('filter: subtag(e2e_sub) && name(E2E-01)')
     expect(saved).toContain('domain(geosite:gfw) -> proxy')
     expect(saved).toContain('log_level: debug')
     expect(saved).toContain('lan_interface: eth0')
@@ -2215,14 +2221,14 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByTestId('mobile-node-list')).toBeVisible()
     await expect(page.getByTestId('mobile-subscription-list')).toBeVisible()
 
-    await page.getByTestId('groups-card').locator('.group-item', { hasText: 'proxy' })
-      .getByRole('button', { name: '编辑', exact: true }).click()
-    const mobileGroupModal = page.getByTestId('group-editor-modal')
-    await mobileGroupModal.getByTestId('group-policy-picker').locator('.n-base-selection').click()
-    await clickVisibleOption(page, '固定节点')
-    expect(await mobileGroupModal.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    await expect(mobileGroupModal.locator('.group-fixed-node-hint')).toBeVisible()
-    await mobileGroupModal.getByRole('button', { name: '取消' }).click()
+    await page.goto('/nodes')
+    await expect(page.getByRole('heading', { name: '节点', exact: true })).toBeVisible()
+    await page.locator('.nd-card').filter({ hasText: 'proxy' }).getByRole('button', { name: '编辑', exact: true }).click()
+    const mobileGroupSheet = page.getByRole('dialog', { name: '分组 proxy' })
+    await expect(mobileGroupSheet).toBeVisible()
+    expect(await mobileGroupSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileGroupSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobileGroupSheet).toHaveCount(0)
 
     await page.goto('/dns')
     // 名称独占一行，不会被挤成竖排
@@ -2604,6 +2610,11 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
     await route.continue()
   })
 
+  const nodeTestConfig = "group {\n  选择 {\n    policy: select(0)\n  }\n  自动 {\n    policy: min_moving_avg\n  }\n}\nrouting {\n  fallback: 选择\n}\n"
+  await page.route('**/api/v1/config', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({ path: '/etc/dae/config.dae', content: nodeTestConfig, hash: 'node-test', size: nodeTestConfig.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z' }),
+  }))
   await page.goto('/nodes')
   await expect(page.getByRole('heading', { name: '节点', exact: true })).toBeVisible()
   await expect(page.locator('.nd')).toContainText('选择')

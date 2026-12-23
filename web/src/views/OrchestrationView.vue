@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { Info, TriangleAlert } from '@lucide/vue'
-import { NGrid, NGridItem, NSpin } from 'naive-ui'
+import { NSpin } from 'naive-ui'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import SubscriptionsCard from '../components/orchestration/SubscriptionsCard.vue'
-import GroupsCard from '../components/orchestration/GroupsCard.vue'
 import NodesCard from '../components/orchestration/NodesCard.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useConfigReload } from '../composables/useConfigReload'
@@ -33,15 +32,9 @@ const reloadConfig = useConfigReload()
     <NSpin :show="loading || (managedSubscriptions === null && !managedError)">
       <div class="page-stack">
         <NodesCard v-model="content" />
-        <!-- 不再强制等高：订阅通常只有一两行，被右侧分组撑高后下半是空的 -->
-        <NGrid responsive="screen" cols="1 l:2" :x-gap="16" :y-gap="16">
-          <NGridItem v-if="managedSubscriptions !== null || !managedError">
-            <SubscriptionsCard v-if="managedSubscriptions !== null" v-model="content" v-model:managed="managedSubscriptions" :dirty="dirty" />
-          </NGridItem>
-          <NGridItem>
-            <GroupsCard v-model="content" />
-          </NGridItem>
-        </NGrid>
+        <template v-if="managedSubscriptions !== null || !managedError">
+          <SubscriptionsCard v-if="managedSubscriptions !== null" v-model="content" v-model:managed="managedSubscriptions" :dirty="dirty" />
+        </template>
       </div>
     </NSpin>
   </div>

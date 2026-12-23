@@ -1,1 +1,0 @@
-import{Gr as e,jr as t,wr as n}from"./index-CpMRK9V4.js";import{t as r}from"./AuthForm-DWwSYOfp.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(e(),n(r,{mode:`setup`}))}});export{i as default};
