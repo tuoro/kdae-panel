@@ -1,1 +1,0 @@
-import{h as e}from"./index-B1Ztf_aG.js";function t(){let t=e();return e=>t.push({path:`/config`,hash:`#L${e}`})}export{t};

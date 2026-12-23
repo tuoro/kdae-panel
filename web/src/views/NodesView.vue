@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { Info, TriangleAlert } from '@lucide/vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { getJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
-import type { ConnectionsResponse } from '../types/api'
+import { useAPINotice } from '../composables/useAPINotice'
 import { injectConfigDraft } from '../composables/useConfigDraft'
-import { useNativeAPI } from '../composables/useNativeAPI'
 import { provideNodePage } from '../composables/useNodePage'
 import { parseGroups } from '../utils/daeconf'
-import { nodesNotice, unavailableCount } from '../utils/nodeGroups'
+import { nodesNoticeOptions, unavailableCount } from '../utils/nodeGroups'
 import PageNotice from '../components/PageNotice.vue'
 import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
@@ -32,14 +30,7 @@ const facts = computed<UiFact[]>(() => [
   ] : [{ label: '节点', value: `${nodes.value.length} 个`, tail: '节点' }]),
 ])
 
-const connections = ref<ConnectionsResponse | null>()
-const enableError = ref('')
-const { prompt, actionLabel, enabling, confirmEnable } = useNativeAPI(connections, live.reload, (message) => { enableError.value = message })
-const notice = computed(() => nodesNotice(live.failure.value, connections.value, prompt.value))
-// 每次读失败都重新问一次 dae 的状态，说明文字跟着变，不用手动刷新
-watch(live.failure, async (failure) => {
-  if (failure) connections.value = await getJSON<ConnectionsResponse>('/api/v1/connections', { timeoutMs: SLOW_POLL_TIMEOUT_MS }).catch(() => null)
-})
+const { notice, enableError, actionLabel, enabling, confirmEnable } = useAPINotice(live.failure, live.reload, nodesNoticeOptions)
 </script>
 
 <template>
