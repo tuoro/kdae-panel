@@ -104,6 +104,16 @@ describe('ruleTestView', () => {
     ])
   })
 
+  it('取决于来源设备的最后一条命中规则也写都不符合时', () => {
+    const view = asOutcomes(ruleTestView(trace([
+      result('192.0.2.1', '', [rule(5, "mac('02:42:ac:11:00:02') -> ai"), rule(6, 'domain(example.com) -> proxy', true)], ['src_mac']),
+    ]), groups(), set, target, upstreams))
+    expect(view.rows).toEqual([
+      { left: '符合第 6 条时', outbound: 'ai', detail: '来源设备 02:42:ac:11:00:02' },
+      { left: '都不符合时', outbound: 'proxy', detail: '第 7 条 域名 example.com' },
+    ])
+  })
+
   it('两种都有：多地址列表左边带地址，缺 src_mac 仍列出来源设备', () => {
     const view = asOutcomes(ruleTestView(trace([
       result('192.0.2.1', '', [rule(5, "mac('02:42:ac:11:00:02') -> ai"), rule(-1, 'fallback: direct')], ['src_mac']),

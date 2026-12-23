@@ -139,15 +139,16 @@ function outcomeRows(outcomes: ReturnType<typeof traceOutcomes>, set: RuleSet): 
       })
       continue
     }
-    for (const candidate of outcome.candidates) {
+    outcome.candidates.forEach((candidate, index) => {
       const { label, detail } = candidateText(candidate, set)
-      const when = candidate.index === -1 ? '都不符合时' : `符合${label}时`
+      const last = index === outcome.candidates.length - 1
+      const when = last ? '都不符合时' : `符合${label}时`
       rows.push({
         left: outcomes.length > 1 ? `${addressLabel(outcome.addresses)} · ${when}` : when,
         outbound: targetLabel(set, candidate.outbound),
-        detail,
+        detail: last && candidate.index >= 0 ? `${label} ${detail}` : detail,
       })
-    }
+    })
   }
   return rows
 }

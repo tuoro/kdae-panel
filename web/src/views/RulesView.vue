@@ -23,22 +23,22 @@ import { useRuleHitFocus } from '../composables/useRuleHitFocus'
 import { useRuleTest } from '../composables/useRuleTest'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { useRules } from '../composables/useRules'
-import { parseGroups, readSection, setSectionBody } from '../utils/daeconf'
-import { upstreamURL } from '../utils/dns'
+import { parseGroups, setSectionBody } from '../utils/daeconf'
+import { upstreamNames } from '../utils/dns'
 import { findRuleIndex, ruleTestHighlight, ruleTestView } from '../utils/ruleTest'
 import { routingRules } from '../utils/routing'
 import { targetLabel } from '../utils/rules'
 
 const phone = useMobileViewport(640)
 const route = useRoute()
-const { loading, content, dirty, status } = injectConfigDraft()
+const { loading, content, document, dirty, status } = injectConfigDraft()
 const editing = useEditing()
 const { key, opened, editor, edit } = editing
 const groups = computed(() => parseGroups(content.value).map(({ name }) => name))
 const set = computed(() => routingRules(groups.value))
 const rules = useRules(set, editing)
 const test = useRuleTest()
-const upstreams = computed(() => new Map(readSection(content.value, 'dns.upstream').entries.flatMap(({ tag, value }) => tag ? [[upstreamURL(value), tag] as const] : [])))
+const upstreams = computed(() => upstreamNames(document.value?.content ?? ''))
 const view = computed(() => {
   const result = test.result.value
   return result ? ruleTestView(result.trace, test.groups.value, set.value, result.target, upstreams.value) : null
@@ -79,9 +79,6 @@ function done(text: string): void {
 }
 
 const templates = ref(false)
-function startTest(): void {
-  void edit('test')
-}
 watch(() => status.value.kind, (kind) => { if (kind === 'saved') test.clear() })
 useRuleHitFocus(test.result, computed(() => highlight.value.index), shown, () => { query.value = target.value = '' })
 
@@ -121,11 +118,11 @@ function useTemplate(body: string): void {
       <template v-if="!loading" #meta><UiFacts :facts="facts" /></template>
       <template v-if="!loading" #actions>
         <PageAction v-if="phone" :icon="Plus" label="添加规则" @click="rules.edit('new')" />
-        <PageAction v-if="phone" :icon="FlaskConical" label="规则测试" @click="startTest" />
+        <PageAction v-if="phone" :icon="FlaskConical" label="规则测试" @click="edit('test')" />
         <SectionPlans kind="routing" :replaces="`${rules.rows.length} 条规则`" :phone="phone" :extra="[{ value: 'templates', label: '常用模板' }]" @applied="key = ''" @extra="templates = true" />
         <template v-if="!phone">
           <button class="ui-btn ui-btn--secondary" type="button" @click="templates = true">常用模板</button>
-          <PageAction :icon="FlaskConical" label="规则测试" @click="startTest" />
+          <PageAction :icon="FlaskConical" label="规则测试" @click="edit('test')" />
           <PageAction :icon="Plus" label="添加规则" @click="rules.edit('new')" />
         </template>
       </template>

@@ -133,12 +133,12 @@ describe('useConnectionRule', () => {
     })
   })
 
-  it('域名连接从 entry.address 取 IP 并去掉方括号，端口优先用 entry.port', async () => {
+  it('域名连接从 entry.address 取 IP 并去掉方括号，端口从地址里取', async () => {
     postJSON.mockResolvedValueOnce(trace())
     setup({ host: 'api.example.com', address: '[2001:db8::9]:8443', port: 443, process: 'curl' })
     await vi.advanceTimersByTimeAsync(300)
     expect(postJSON.mock.calls[0]?.[1]).toEqual({
-      network: 'tcp', domain: 'api.example.com', address: '2001:db8::9', port: 443,
+      network: 'tcp', domain: 'api.example.com', address: '2001:db8::9', port: 8443,
       client: '192.0.2.10', clientPort: 0, process: 'curl',
     })
   })

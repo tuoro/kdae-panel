@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addRoutingRule, parseRoutingRules, readSection, setFallback } from './daeconf'
-import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, setTTL, upstreamURL, withDefaultDNS } from './dns'
+import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, setTTL, upstreamNames, upstreamURL, withDefaultDNS } from './dns'
 import { findReferences, saveEntry } from './references'
 import { formatRule, readFallback, readForm, singleRule, type RuleSet } from './rules'
 import { readSettings, setSetting } from './settings'
@@ -216,5 +216,14 @@ describe('upstreamURL', () => {
 
   it('看不懂的值原样返回', () => {
     expect(upstreamURL('dns.example.com')).toBe('dns.example.com')
+  })
+})
+
+describe('upstreamNames', () => {
+  it('从配置原文得到补全后的上游地址和名称', () => {
+    expect([...upstreamNames("dns {\n  upstream {\n    googledns: 'udp://192.0.2.53'\n    other: 'https://dns.example.com'\n  }\n}\n")]).toEqual([
+      ['udp://192.0.2.53:53', 'googledns'],
+      ['https://dns.example.com:443/dns-query', 'other'],
+    ])
   })
 })

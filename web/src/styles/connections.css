@@ -46,7 +46,9 @@
 .cn-detail__meta { margin: var(--s-1) 0 0; color: var(--l-ink-3); font-size: var(--t-2); }
 .cn-detail__head > .ui-tag, .cn-detail__head > .ui-icon-btn { flex: 0 0 auto; }
 .cn-detail__facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
-.cn-detail__facts.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (min-width: 641px) {
+  .cn-detail__facts.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .cn-detail__fact { display: grid; align-content: start; gap: var(--s-1); padding: var(--s-3) var(--s-4); border-radius: var(--r-2); background: var(--l-canvas); }
 .cn-detail__fact b { color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-medium); line-height: var(--lh-tight); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .cn-detail__fact b.cn-detail__multi { color: var(--l-ink-2); font-size: var(--t-3); font-weight: var(--w-normal); }

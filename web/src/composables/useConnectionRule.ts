@@ -27,8 +27,8 @@ export function connectionTraceRequest(entry: ConnectionEntry): TraceRequest {
   const host = entry.host ?? ''
   const parsed = parseTarget(entry.address ?? '')!
   return {
-    network: entry.network, domain: isIP(host) ? '' : host, address: isIP(host) ? host : parsed.address!,
-    port: entry.port ?? parsed.port, client: entry.client, clientPort: 0, process: entry.process ?? '',
+    network: entry.network, domain: isIP(host) ? '' : host, address: parsed.address!,
+    port: parsed.port, client: entry.client, clientPort: 0, process: entry.process ?? '',
   }
 }
 

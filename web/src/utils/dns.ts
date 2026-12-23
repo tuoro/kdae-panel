@@ -44,6 +44,11 @@ export function upstreamURL(value: string): string {
   return authority
 }
 
+/** 配置原文里的上游地址（补全成 dae 日志形态）→ 名称。 */
+export function upstreamNames(text: string): Map<string, string> {
+  return new Map(readSection(text, 'dns.upstream').entries.flatMap(({ tag, value }) => tag ? [[upstreamURL(value), tag] as const] : []))
+}
+
 function checkBind(value: string): string {
   const { scheme, host, port } = parseEndpoint(value) ?? {}
   const right = scheme ? /^(?:udp|tcp)(?:\+(?:udp|tcp))*$/.test(scheme) : host && isIP(host.replace(/[[\]]/g, ''))
