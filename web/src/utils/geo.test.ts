@@ -1,198 +1,122 @@
 import { describe, expect, it } from 'vitest'
 import { APIError } from '../api/client'
-import type { GeoFile, GeoResidual, GeoSourceInfo, GeoStatus, InstallJob, ScheduleStatus } from '../types/api'
-import { formatBytes, formatInterval, formatRecentTime } from './format'
-import { geoFacts, geoFieldError, geoFileRows, geoNotice, geoSourceInput, geoSourceRows, geoSwitchConfirm } from './geo'
+import type { GeoFile, GeoResidual, GeoSourceInfo, GeoStatus, InstallJob } from '../types/api'
+import { formatBytes, formatRecentTime } from './format'
+import { geoCurrentSource, geoFacts, geoFilePlaces, geoJobText, geoNotice, geoSourceError, geoSourceInput, geoSourceRows, geoSwitchConfirm } from './geo'
 
-const source = (patch: Partial<GeoSourceInfo> = {}): GeoSourceInfo => ({ source: 'loyalsoldier', label: 'Loyalsoldier', repositories: ['Loyalsoldier/geoip'], note: '分类更细，每天发布', ...patch })
+const source = (name: GeoSourceInfo['source']): GeoSourceInfo => ({ source: name, label: `${name} 的名字`, repositories: [], note: '' })
 const status = (patch: Partial<GeoStatus> = {}): GeoStatus => ({
-  sources: [source(), source({ source: 'v2fly', label: 'v2fly', repositories: ['v2fly/geoip'] })],
-  defaultSource: 'loyalsoldier', targetDir: '/etc/dae', searchPath: ['/etc/dae'], files: [], updatable: true, serviceState: 'active', ...patch,
+  sources: [source('loyalsoldier'), source('v2fly')], defaultSource: 'loyalsoldier', targetDir: '/etc/dae', searchPath: ['/etc/dae'], files: [], updatable: true, serviceState: 'active', ...patch,
 })
-const managed = { source: 'loyalsoldier' as const, tag: '202612222214', updatedAt: '2026-12-22T04:00:00Z' }
-const file = (patch: Partial<GeoFile> = {}): GeoFile => ({ name: 'geoip.dat', path: '/etc/dae/geoip.dat', present: true, size: 1024 * 1024, modTime: '2026-12-22T04:00:00Z', targetPath: '/etc/dae/geoip.dat', ...patch })
+const managed = { source: 'v2fly' as const, tag: '202612222214', updatedAt: '2026-12-22T04:00:00Z' }
+const gone = { ...managed, source: 'custom:0123456789abcdef' as const }
+const file = (patch: Partial<GeoFile> = {}): GeoFile => ({ name: 'geoip.dat', path: '/etc/dae/geoip.dat', present: true, size: 1, modTime: '', targetPath: '/etc/dae/geoip.dat', ...patch })
 const job = (patch: Partial<InstallJob> = {}): InstallJob => ({ phase: 'downloading', source: 'loyalsoldier', ...patch })
 const residual = (patch: Partial<GeoResidual> = {}): GeoResidual => ({
-  path: '/etc/dae/geosite.dat.kdae-panel-previous', kind: 'rollback', size: 100, modTime: '2026-12-22T04:00:00Z',
-  targetPath: '/etc/dae/geosite.dat', restorable: false, deletable: false, ...patch,
+  path: '/etc/dae/geosite.dat.kdae-panel-previous', kind: 'rollback', size: 1024, modTime: '', targetPath: '/etc/dae/geosite.dat', restorable: false, deletable: false, ...patch,
 })
-const schedule = (patch: Partial<ScheduleStatus> = {}): ScheduleStatus => ({ enabled: true, intervalMinutes: 1440, ...patch })
+const lost = residual({ restorable: true })
+const temporary = residual({ path: '/etc/dae/.kdae-panel-geo-a', kind: 'temporary', targetPath: undefined, deletable: true })
 
 describe('页头', () => {
-  it('更新过才有来源和版本，上次更新带一个只给手机看的「更新」尾巴', () => {
-    const facts = geoFacts(status({ managed }), schedule())
-    expect(facts.map((fact) => fact.label)).toEqual(['来源', '版本', '上次更新', '自动更新'])
-    expect(facts[0].value).toBe('Loyalsoldier')
-    expect(facts[1].value).toBe('202612222214')
-    expect(facts[2].value).toBe(formatRecentTime(managed.updatedAt))
-    expect(facts[2].tail).toBe('更新')
-    expect(facts[3]).toMatchObject({ value: formatInterval(1440), tail: '自动更新' })
+  const values = (...args: Parameters<typeof geoFacts>) => geoFacts(...args).map((fact) => [fact.label, fact.value])
+  it('更新过：来源、版本、上次更新、自动更新', () => {
+    expect(values(status({ managed }), { enabled: true, intervalMinutes: 1440 }))
+      .toEqual([['来源', 'v2fly 的名字'], ['版本', managed.tag], ['上次更新', formatRecentTime(managed.updatedAt)], ['自动更新', '每天']])
   })
-
-  it('没有更新过不显示来源和版本，上次更新写「没有更新过」', () => {
-    const facts = geoFacts(status())
-    expect(facts.map((fact) => fact.label)).toEqual(['上次更新'])
-    expect(facts[0].value).toBe('没有更新过')
-    expect(facts[0].tail).toBeUndefined()
+  it('没更新过就没有来源和版本；自动更新还没读到就不写', () => {
+    expect(values(status(), { enabled: false, intervalMinutes: 1440 })).toEqual([['上次更新', '没有更新过'], ['自动更新', '不自动更新']])
+    expect(values(status())).toHaveLength(1)
   })
-
-  it('关掉自动更新就写「不自动更新」；读不到设置时不编一个状态', () => {
-    const off = geoFacts(status(), schedule({ enabled: false })).find((fact) => fact.label === '自动更新')
-    expect(off).toMatchObject({ label: '自动更新', value: '不自动更新' })
-    expect(off?.tail).toBeUndefined()
-    const unknown = geoFacts(status(), undefined).find((fact) => fact.label === '自动更新')
-    expect(unknown).toBeUndefined()
-  })
-
-  it('来源被删掉时不用一个空值糊过去', () => {
-    const facts = geoFacts(status({ managed: { ...managed, source: 'custom:0123456789abcdef' } }))
-    expect(facts[0]).toMatchObject({ label: '来源', value: '已删除的来源' })
+  it('来源被删了也不冒充别的来源', () => {
+    expect(values(status({ managed: gone }))[0]).toEqual(['来源', '已删除'])
   })
 })
 
-describe('数据文件', () => {
-  it('有文件写大小、时间和路径，没有的写「没有安装」并指出下次写到哪里', () => {
-    const [present, missing] = geoFileRows([
-      file(),
-      file({ name: 'geosite.dat', present: false, path: undefined, size: undefined, modTime: undefined, targetPath: '/etc/dae/geosite.dat' }),
-    ])
-    expect(present).toMatchObject({ missing: false, size: formatBytes(1024 * 1024), time: formatRecentTime('2026-12-22T04:00:00Z'), path: '/etc/dae/geoip.dat', notes: [] })
-    expect(missing).toMatchObject({ missing: true, size: '没有安装', time: '', path: '' })
-    expect(missing.notes).toEqual(['下次会写到别的地方：/etc/dae/geosite.dat'])
-  })
+it('立即更新用正在用的来源，没更新过用默认的，被删了就没有', () => {
+  expect(geoCurrentSource(status({ managed }))).toBe('v2fly')
+  expect(geoCurrentSource(status())).toBe('loyalsoldier')
+  expect(geoCurrentSource(status({ managed: gone }))).toBeUndefined()
+})
 
-  it('写的位置不一样、有被遮住的同名文件，都用小字说出来', () => {
-    const [row] = geoFileRows([file({ shadowed: ['/usr/share/dae/geoip.dat'], targetPath: '/var/lib/dae/geoip.dat' })])
-    expect(row.notes).toHaveLength(2)
-    expect(row.notes.join(' ')).toContain('/usr/share/dae/geoip.dat')
-    expect(row.notes.join(' ')).toContain('/var/lib/dae/geoip.dat')
-  })
-
-  it('同一个位置又没有遮住的就不多说', () => {
-    expect(geoFileRows([file()])[0].notes).toEqual([])
-  })
+it('文件在哪里：换地方、缺少、有没用到的副本都说出来', () => {
+  expect(geoFilePlaces(file())).toEqual(['/etc/dae/geoip.dat'])
+  expect(geoFilePlaces(file({ targetPath: '/a/geoip.dat', shadowed: ['/b/geoip.dat'] }))).toEqual(['/etc/dae/geoip.dat', '更新后写到 /a/geoip.dat', '另有一份没有用到：/b/geoip.dat'])
+  expect(geoFilePlaces(file({ present: false, path: undefined }))).toEqual(['更新后写到 /etc/dae/geoip.dat'])
 })
 
 describe('来源行', () => {
-  it('正在用的那一行是「更新」，没用过时谁都不算使用中', () => {
-    expect(geoSourceRows(status({ managed })).map((row) => row.using)).toEqual([true, false])
+  it('只有正在用的那一个是使用中', () => {
+    expect(geoSourceRows(status({ managed })).map((row) => row.using)).toEqual([false, true])
     expect(geoSourceRows(status()).map((row) => row.using)).toEqual([false, false])
   })
-
-  it('任务只写在对应来源那一行，用更新或切换说这次操作', () => {
-    const rows = geoSourceRows(status({ managed }), job({ source: 'v2fly' }))
-    expect(rows[0].job).toBeUndefined()
-    expect(rows[1].job?.source).toBe('v2fly')
-    expect(rows[1].verb).toBe('切换')
-    expect(geoSourceRows(status({ managed }), job())[0].verb).toBe('更新')
-    expect(geoSourceRows(status(), job())[0].verb).toBe('切换')
+  it('进行中和失败的任务写在它那一行，做完的不写', () => {
+    const shown = (phase: InstallJob['phase']) => geoSourceRows(status({ managed }), job({ phase })).map((row) => row.job?.phase)
+    expect(shown('downloading')).toEqual(['downloading', undefined])
+    expect(shown('applying')).toEqual(['applying', undefined])
+    expect(shown('failed')).toEqual(['failed', undefined])
+    expect(shown('done')).toEqual([undefined, undefined])
   })
-
-  it('结束的、别的来源的任务不留在行里', () => {
-    expect(geoSourceRows(status(), job({ phase: 'done' })).every((row) => !row.job)).toBe(true)
-    expect(geoSourceRows(status(), job({ source: 'gone' })).every((row) => !row.job)).toBe(true)
-    expect(geoSourceRows(status({ managed }), job({ phase: 'failed' }))[0].job?.phase).toBe('failed')
-  })
-
-  it('下载和落盘说不同的话，dae 没运行时落盘要等启动', () => {
-    expect(geoSourceRows(status(), job())[0].text).toBe('正在下载并校验')
-    expect(geoSourceRows(status(), job({ phase: 'applying' }))[0].text).toBe('正在写入并重新加载 dae')
-    expect(geoSourceRows(status({ serviceState: 'inactive' }), job({ phase: 'applying' }))[0].text).toBe('正在写入，dae 启动后生效')
+  it('dae 没运行就不说重新加载', () => {
+    expect(geoJobText(status(), job())).toBe('正在下载并校验')
+    expect(geoJobText(status(), job({ phase: 'applying' }))).toContain('重新加载 dae')
+    expect(geoJobText(status({ serviceState: 'inactive' }), job({ phase: 'applying' }))).not.toContain('dae')
   })
 })
 
 describe('页头下面的提示', () => {
-  it('正在用的来源被删掉最要紧，压过残留和 problem', () => {
-    const notice = geoNotice(status({ managed: { ...managed, source: 'custom:0123456789abcdef' }, residuals: [residual({ restorable: true })], problem: '坏了' }))
-    expect(notice?.lines).toEqual(['正在用的来源已经被删掉，自动更新不会运行。在下面选一个来源切换。'])
+  it('文件不见了最要紧，恢复的是说到的那一份', () => {
+    const second = residual({ path: '/etc/dae/geoip.dat.kdae-panel-previous', targetPath: '/etc/dae/geoip.dat', restorable: true })
+    const notice = geoNotice(status({ managed: gone, residuals: [temporary, lost, second], problem: '坏了' }), false)
+    expect(notice).toMatchObject({ tone: 'err', action: '恢复', residual: { path: lost.path } })
+    expect(notice?.lines).toHaveLength(1)
+    expect(notice?.lines[0]).toContain('/etc/dae/geosite.dat 不见了')
+  })
+  it('来源被删了要换一个，没有按钮', () => {
+    const notice = geoNotice(status({ managed: gone, residuals: [temporary], warnings: ['后端的长句子'] }), false)
+    expect(notice?.lines).toHaveLength(1)
+    expect(notice?.lines[0]).toContain('来源已经删掉了')
     expect(notice?.action).toBeUndefined()
   })
-
-  it('能恢复的残留用错误色，说哪个文件不见了，并记下要恢复哪一份', () => {
-    const notice = geoNotice(status({ residuals: [residual({ restorable: true })] }))
-    expect(notice).toMatchObject({ tone: 'err', action: '恢复', act: 'restore', path: '/etc/dae/geosite.dat.kdae-panel-previous' })
-    expect(notice?.lines[0]).toContain('geosite.dat 不见了')
+  it('用不到的文件说个数和总大小，清理不带路径', () => {
+    const notice = geoNotice(status({ residuals: [temporary, residual({ deletable: true })], problem: '坏了' }), false)
+    expect(notice).toMatchObject({ action: '清理', residual: {} })
+    expect(notice?.residual?.path).toBeUndefined()
+    expect(notice?.lines[0]).toContain(`2 个用不到的文件（${formatBytes(2048)}）`)
   })
-
-  it('两个都缺就把名字一起说；恢复只处理第一份，重载后还能看到另一份', () => {
-    const notice = geoNotice(status({ residuals: [
-      residual({ restorable: true }),
-      residual({ path: '/etc/dae/geoip.dat.kdae-panel-previous', targetPath: '/etc/dae/geoip.dat', restorable: true }),
-    ] }))
-    expect(notice?.lines[0]).toContain('geosite.dat、geoip.dat 不见了')
-    expect(notice?.path).toBe('/etc/dae/geosite.dat.kdae-panel-previous')
-  })
-
-  it('能清理的残留说个数和总大小，并给清理按钮', () => {
-    const notice = geoNotice(status({ residuals: [
-      residual({ path: '/etc/dae/.kdae-panel-geo-a', kind: 'temporary', targetPath: undefined, size: 12 * 1024 * 1024, deletable: true }),
-      residual({ path: '/etc/dae/.kdae-panel-geo-b', kind: 'temporary', targetPath: undefined, size: 10 * 1024 * 1024, deletable: true }),
-    ] }))
-    expect(notice?.action).toBe('清理')
-    expect(notice?.act).toBe('cleanup')
-    expect(notice?.lines[0]).toContain('2 个临时文件')
-    expect(notice?.lines[0]).toContain(formatBytes(22 * 1024 * 1024))
-  })
-
-  it('可恢复的压过可清理的，只显示最重要的一条', () => {
-    const notice = geoNotice(status({ residuals: [residual({ restorable: true }), residual({ path: '/etc/dae/.kdae-panel-geo-a', kind: 'temporary', deletable: true })] }))
-    expect(notice?.act).toBe('restore')
-  })
-
-  it('两样都处理不了就把路径写出来，请人到主机上检查', () => {
-    const notice = geoNotice(status({ residuals: [residual()] }))
-    expect(notice?.action).toBeUndefined()
+  it('动不了的残留写出路径', () => {
+    const notice = geoNotice(status({ residuals: [residual()], problem: '坏了' }), false)
     expect(notice?.lines[0]).toContain('/etc/dae/geosite.dat.kdae-panel-previous')
-    expect(notice?.lines[0]).toContain('主机上检查')
+    expect(notice?.action).toBeUndefined()
   })
-
-  it('没有残留时说 problem，只有 warnings 用提醒色', () => {
-    expect(geoNotice(status({ problem: '不可写', warnings: ['提醒'] }))).toMatchObject({ tone: 'err', lines: ['不可写', '提醒'] })
-    expect(geoNotice(status({ warnings: ['提醒'] }))).toMatchObject({ lines: ['提醒'] })
-    expect(geoNotice(status({ warnings: ['提醒'] }))?.tone).toBeUndefined()
-    expect(geoNotice(status())).toBeUndefined()
+  it('问题用红色，只有提醒用提醒色', () => {
+    expect(geoNotice(status({ problem: '不可写', warnings: ['提醒'] }), false)).toEqual({ tone: 'err', lines: ['不可写', '提醒'] })
+    expect(geoNotice(status({ warnings: ['提醒'] }), false)).toEqual({ tone: undefined, lines: ['提醒'] })
+    expect(geoNotice(status(), false)).toBeUndefined()
   })
-
-  it('任务进行中不把中途的 problem 和 warnings 当故障', () => {
-    expect(geoNotice(status({ problem: '坏了', warnings: ['提醒'] }), job())).toBeUndefined()
+  it('任务进行中，中途的残留和问题不是故障', () => {
+    expect(geoNotice(status({ residuals: [temporary], problem: '坏了', warnings: ['提醒'] }), true)).toBeUndefined()
   })
 })
 
-describe('切换确认', () => {
-  it('dae 在跑：两段都说清代价和分类变化', () => {
-    const request = geoSwitchConfirm(status(), 'v2fly')
-    expect(request.title).toBe('切换到 v2fly')
-    expect(request.confirmLabel).toBe('切换')
-    expect(request.body).toHaveLength(2)
-    expect(request.body[0]).toContain('已有连接不会断开')
-    expect(request.body[1]).toContain('同名分类')
-  })
-
-  it('dae 没在跑：说明启动后生效，也检查不了用到的分类', () => {
-    const request = geoSwitchConfirm(status({ serviceState: 'inactive' }), 'v2fly')
-    expect(request.body[0]).toContain('dae 启动后生效')
-    expect(request.body[1]).toContain('检查不了')
-  })
-
-  it('认不出来源时仍然用 source 当标题', () => {
-    expect(geoSwitchConfirm(status(), 'custom:gone').title).toBe('切换到 custom:gone')
-  })
+it('切换前按 dae 有没有在运行说后果', () => {
+  const [running, stopped] = [status(), status({ serviceState: 'inactive' })].map((each) => geoSwitchConfirm(each, 'v2fly'))
+  expect(running.title).toBe('切换到 v2fly 的名字')
+  expect(running.body[0]).toContain('已有连接不会断开')
+  expect(running.body[1]).toContain('自动恢复现在的数据')
+  expect(stopped.body[0]).toContain('dae 启动后生效')
+  expect(stopped.body[1]).not.toContain('自动恢复')
 })
 
-describe('自定义来源的错误', () => {
-  it('后端指出 field 就带回对应的框', () => {
-    const error = new APIError(400, { error: { code: 'invalid_geo_source', message: '地址不是公网 HTTPS', details: { field: 'geoipUrl' } } })
-    expect(geoFieldError(error)).toEqual({ field: 'geoipUrl', message: '地址不是公网 HTTPS' })
+describe('编辑来源', () => {
+  it('后端说了是哪个框就放到那个框，没说就放在最下面', () => {
+    expect(geoSourceError(new APIError(400, { error: { code: 'invalid_geo_source', message: '不是 HTTPS', details: { field: 'geoipUrl' } } }))).toEqual({ geoipUrl: '不是 HTTPS' })
+    expect(geoSourceError(new APIError(409, { error: { code: 'x', message: '满了' } }))).toEqual({ other: '满了' })
+    expect(geoSourceError(new Error('断网'))).toEqual({ other: '断网' })
   })
-
-  it('不认识的 field 和普通错误都不落到某个框下面', () => {
-    expect(geoFieldError(new APIError(400, { error: { message: '满了', details: { field: 'nope' } } })).field).toBeUndefined()
-    expect(geoFieldError(new Error('网断了'))).toEqual({ field: undefined, message: '网断了' })
-  })
-
-  it('编辑时把五个字段都带回来，新建为空', () => {
-    const saved = { id: '0123456789abcdef', source: 'custom:0123456789abcdef' as const, label: '自建', geoipUrl: 'https://a.example.com/geoip.dat', geoipSha256Url: 'https://a.example.com/ip.sum', geositeUrl: 'https://a.example.com/geosite.dat', geositeSha256Url: 'https://a.example.com/site.sum' }
-    expect(geoSourceInput(saved)).toEqual({ label: '自建', geoipUrl: saved.geoipUrl, geoipSha256Url: saved.geoipSha256Url, geositeUrl: saved.geositeUrl, geositeSha256Url: saved.geositeSha256Url })
-    expect(geoSourceInput()).toEqual({ label: '', geoipUrl: '', geoipSha256Url: '', geositeUrl: '', geositeSha256Url: '' })
+  it('只带要保存的五项，新建是空的', () => {
+    const input = { label: '自建', geoipUrl: 'a', geoipSha256Url: 'b', geositeUrl: 'c', geositeSha256Url: 'd' }
+    expect(geoSourceInput({ ...input, id: '1', source: 'custom:1' })).toEqual(input)
+    expect(Object.values(geoSourceInput())).toEqual(['', '', '', '', ''])
   })
 })

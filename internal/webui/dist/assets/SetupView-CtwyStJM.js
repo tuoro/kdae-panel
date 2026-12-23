@@ -1,0 +1,1 @@
+import{J as e,R as t,j as n}from"./index-DCdVR4Jj.js";import{t as r}from"./AuthForm-CQRM6vMy.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(e(),n(r,{mode:`setup`}))}});export{i as default};

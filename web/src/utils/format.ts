@@ -68,38 +68,18 @@ export function shortHash(value?: string): string {
   return value ? value.slice(0, 12) : '—'
 }
 
-/** 保存时间和备份列表用：今天/昨天显示相对日期，其余显示月-日（跨年带年份）。 */
+/** 昨天、今天、明天说相对日期，其余显示月-日（跨年带年份）。 */
 export function formatRecentTime(value?: string, now = Date.now()): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime()) || !Number.isFinite(now)) return '—'
   const pad = (part: number) => String(part).padStart(2, '0')
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
   const today = new Date(now)
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
-  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const days = Math.round((start - day) / 86400000)
-  if (days === 0) return `今天 ${time}`
-  if (days === 1) return `昨天 ${time}`
-  if (date.getFullYear() === today.getFullYear()) return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
-}
-
-/** 登录有效期这类将来的时间：今天/明天说相对日期，其余给日期。 */
-export function formatDueTime(value?: string, now = Date.now()): string {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime()) || !Number.isFinite(now)) return '—'
-  const pad = (part: number) => String(part).padStart(2, '0')
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  const today = new Date(now)
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
-  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const days = Math.round((day - start) / 86400000)
-  if (days === 0) return `今天 ${time}`
-  if (days === 1) return `明天 ${time}`
-  const monthDay = `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
-  return date.getFullYear() === today.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`
+  const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+    - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000)
+  const year = date.getFullYear() === today.getFullYear() ? '' : `${date.getFullYear()}-`
+  const day = ['昨天', '今天', '明天'][days + 1] ?? `${year}${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 /** 自动更新的间隔：每 30 分钟、每小时、每天、每 2 周；除不尽就用小一级的单位。 */

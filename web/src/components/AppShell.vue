@@ -9,9 +9,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, ty
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import { useAuthStore } from '../stores/auth'
-import { panelCheckOutcome, panelReleaseUrl, panelUpdateBlocked, panelUpdateKey, usePanelUpdate } from '../composables/usePanelUpdate'
+import { panelUpdateKey, usePanelUpdate } from '../composables/usePanelUpdate'
+import { panelReleaseUrl } from '../utils/panelUpdate'
 import BrandMark from './BrandMark.vue'
-import UiBusy from './ui/UiBusy.vue'
 import UiTabs, { type UiTabItem } from './ui/UiTabs.vue'
 
 type NavItem = { to: string; label: string; icon: Component }
@@ -76,13 +76,7 @@ function isMobileCurrent(item: (typeof mobileNav)[number]): boolean {
 const signingOut = ref(false)
 const panelUpdate = usePanelUpdate()
 provide(panelUpdateKey, panelUpdate)
-const { payload: updatePayload, run: updateRun } = panelUpdate
-const updateOutcome = computed(() => panelCheckOutcome(updatePayload.value?.check))
-const updateAvailable = computed(() => updateOutcome.value.kind === 'available')
-const updateVersion = computed(() => updateOutcome.value.kind === 'available' ? updateOutcome.value.version : '')
-const updateBlocked = computed(() => updateAvailable.value ? panelUpdateBlocked(updatePayload.value?.status) : '')
-const panelVersion = computed(() => updatePayload.value?.check.current || updatePayload.value?.status?.current || '')
-const updateBusyText = computed(() => updateRun.value.kind === 'downloading' ? '正在下载并校验' : '正在重启面板')
+const { payload: updatePayload, view: updateView } = panelUpdate
 
 function closePopovers(): void {
   document.querySelectorAll<HTMLElement>('[popover]:popover-open').forEach((popover) => popover.hidePopover())
@@ -116,6 +110,7 @@ watch(() => currentNavItem.value?.label, (label) => {
 }, { immediate: true })
 watch(() => route.fullPath, closePopovers)
 onMounted(() => {
+  void panelUpdate.load()
   window.addEventListener('kdae-panel:auth-expired', handleExpired)
 })
 onBeforeUnmount(() => {
@@ -138,9 +133,9 @@ onBeforeUnmount(() => {
         </template>
       </nav>
       <div class="app-header__actions">
-        <span v-if="panelVersion" class="app-sidebar__version">面板 {{ panelVersion }}</span>
+        <span v-if="updatePayload" class="app-sidebar__version">面板 {{ updatePayload.check.current }}</span>
         <div class="header-actions__buttons">
-          <div v-if="updateAvailable" class="notification-center">
+          <div v-if="updateView.version" class="notification-center">
             <button
               class="header-button" type="button" aria-label="面板有新版本" title="面板有新版本"
               aria-haspopup="dialog" aria-controls="update-popover" popovertarget="update-popover"
@@ -149,21 +144,12 @@ onBeforeUnmount(() => {
                 <Bell :size="18" aria-hidden="true" /><span class="notification-badge" aria-hidden="true"></span>
               </span>
             </button>
-            <section v-if="updatePayload" id="update-popover" class="app-popover notification-popover" popover="auto" role="dialog" aria-label="面板更新">
-              <h2>面板有新版本 <span class="mono">{{ updateVersion }}</span></h2>
-              <p>现在是 {{ updatePayload.check.current }}。</p>
-              <p v-if="updateBlocked">{{ updateBlocked }}</p>
-              <p v-if="updateRun.kind === 'downloading' || updateRun.kind === 'restarting'" role="status">
-                <UiBusy :text="updateBusyText" :started-at="updatePayload.job?.startedAt" />
-              </p>
-              <p v-else-if="updateRun.kind === 'failed'" class="ui-field-error" role="alert">更新失败：{{ updateRun.reason }}</p>
-              <p v-else-if="updateRun.kind === 'timeout'" class="ui-field-error" role="alert">面板没有回来，请刷新页面看看版本。</p>
-              <div class="notification-popover__actions" @click.capture="closePopovers">
-                <a :href="panelReleaseUrl(updateVersion)" target="_blank" rel="noopener">发布说明</a>
-                <button
-                  v-if="!updateBlocked && updateRun.kind !== 'downloading' && updateRun.kind !== 'restarting'"
-                  class="ui-btn ui-btn--primary ui-btn--sm" type="button" @click="panelUpdate.confirmUpdate()"
-                >更新</button>
+            <section id="update-popover" class="app-popover notification-popover" popover="auto" role="dialog" aria-label="面板更新">
+              <h2>面板{{ updateView.title }}</h2>
+              <p>现在是 {{ updatePayload?.check.current }}。</p>
+              <div class="notification-popover__actions" @click="closePopovers">
+                <RouterLink class="ui-btn ui-btn--secondary ui-btn--sm" to="/settings">去更新</RouterLink>
+                <a class="ui-btn ui-btn--text ui-btn--sm" :href="panelReleaseUrl(updateView.version)" target="_blank" rel="noopener">发布说明</a>
               </div>
             </section>
           </div>

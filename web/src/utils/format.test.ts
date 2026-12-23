@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatDueTime, formatElapsedSince, formatInterval, formatMetric } from './format'
+import { formatBytes, formatElapsedSince, formatInterval, formatMetric, formatRecentTime } from './format'
 
 describe('formatBytes', () => {
   it('允许运行指标保留固定精度', () => {
@@ -39,17 +39,16 @@ describe('formatElapsedSince', () => {
   })
 })
 
-describe('formatDueTime', () => {
-  it('今天和明天说相对日期，其余给日期', () => {
-    const now = new Date(2026, 7, 1, 10, 0).getTime()
-    expect(formatDueTime(new Date(2026, 7, 1, 18, 3).toISOString(), now)).toBe('今天 18:03')
-    expect(formatDueTime(new Date(2026, 7, 2, 6, 3).toISOString(), now)).toBe('明天 06:03')
-    expect(formatDueTime(new Date(2026, 7, 5, 6, 3).toISOString(), now)).toBe('08-05 06:03')
+describe('formatRecentTime', () => {
+  it('昨天、今天、明天说相对日期，其余给日期，跨年带年份', () => {
+    const now = new Date(2026, 11, 30, 10, 0).getTime()
+    const at = (year: number, month: number, day: number) => formatRecentTime(new Date(year, month - 1, day, 6, 3).toISOString(), now)
+    expect([at(2026, 12, 28), at(2026, 12, 29), at(2026, 12, 30), at(2026, 12, 31), at(2027, 1, 1)])
+      .toEqual(['12-28 06:03', '昨天 06:03', '今天 06:03', '明天 06:03', '2027-01-01 06:03'])
   })
 
   it('缺失或非法时间给破折号', () => {
-    expect(formatDueTime(undefined)).toBe('—')
-    expect(formatDueTime('不是时间')).toBe('—')
+    expect([formatRecentTime(undefined), formatRecentTime('不是时间')]).toEqual(['—', '—'])
   })
 })
 

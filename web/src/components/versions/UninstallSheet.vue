@@ -11,7 +11,7 @@ watch(() => props.open, () => Object.assign(purge, { purgeConfig: false, purgeGe
 
 <template>
   <UiSheet :open="open" label="卸载 dae" @close="emit('close')">
-    <form class="cf-dialog sys-uninstall" @submit.prevent="emit('confirm', { ...purge })">
+    <form class="cf-dialog sys-dialog" @submit.prevent="emit('confirm', { ...purge })">
       <header class="cf-dialog__head"><h2>卸载 dae</h2></header>
       <div class="cf-dialog__body">
         <p>dae 会停止，经过它的连接立即断开。可执行文件和服务会删掉，以后可以在这一页重新安装。</p>

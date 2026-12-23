@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
-import { Check, Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
+import { Check, ScrollText, TriangleAlert } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
+import UiPassword from '../components/ui/UiPassword.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiSelect from '../components/ui/UiSelect.vue'
@@ -46,7 +47,7 @@ const segments: UiTabItem[] = [
 const segment = ref('all')
 const text = ref('')
 const errorText = ref('admin@')
-const visible = ref(false)
+const password = ref('demo-password')
 const demoLevel = ref('info')
 const demoFacts = [{ label: '最近一条', value: '15:53:07' }, { label: '警告', value: '1 条', dot: 'warn' as const }]
 const demoDiagnostics: DiagnosticItem[] = [
@@ -117,13 +118,8 @@ async function openConfirm() {
           <div class="ui-input"><input id="ui-kit-text" v-model="text" placeholder="输入内容" /></div>
         </div>
         <div class="ui-kit__field">
-          <label for="ui-kit-password">带后缀按钮</label>
-          <div class="ui-input">
-            <input id="ui-kit-password" :type="visible ? 'text' : 'password'" value="demo-password" />
-            <button class="ui-input__affix" type="button" :aria-label="visible ? '隐藏密码' : '显示密码'" :aria-pressed="visible" @click="visible = !visible">
-              <EyeOff v-if="visible" :size="16" aria-hidden="true" /><Eye v-else :size="16" aria-hidden="true" />
-            </button>
-          </div>
+          <label for="ui-kit-password">密码和 Token</label>
+          <UiPassword id="ui-kit-password" v-model="password" />
         </div>
         <div class="ui-kit__field">
           <label for="ui-kit-error">错误（提交或离开字段后显示）</label>

@@ -133,6 +133,52 @@ func TestRateLimitedResponsesWrapErrRateLimited(t *testing.T) {
 	}
 }
 
+// slowBody 先给一点内容，之后一直等到请求被取消。
+type slowBody struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		return copy(p, "half"), nil
+	}
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*slowBody) Close() error { return nil }
+
+func TestTimeoutsAreExplainedWithoutGoWording(t *testing.T) {
+	cases := map[string]struct {
+		transport roundTripFunc
+		want      string
+	}{
+		"下载到一半": {func(request *http.Request) (*http.Response, error) {
+			response := jsonResponse(http.StatusOK, "", nil)
+			response.Body = &slowBody{ctx: request.Context()}
+			return response, nil
+		}, "网络太慢，没能在时限内下载完"},
+		"一直没有响应": {func(request *http.Request) (*http.Response, error) {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		}, "连接超时"},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			client := testHTTPClient(test.transport, time.Now)
+			client.validateTarget = func(context.Context, string) error { return nil }
+			_, err := client.download(ctx, "https://github.com/a/b", 1<<20)
+			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "deadline") {
+				t.Fatalf("错误 = %v，期望说明「%s」", err, test.want)
+			}
+		})
+	}
+}
+
 func TestCachedJSONCoalescesConcurrentRequests(t *testing.T) {
 	gate := make(chan struct{})
 	var requests atomic.Int32

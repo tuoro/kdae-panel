@@ -5,7 +5,7 @@ import { jobBusy } from '../utils/job'
 import { useJobPolling } from './useJobPolling'
 
 /** 一份状态和它的后台任务：读状态、发起任务、轮询到结束。dae 版本和 Geo 数据共用。 */
-export function useTask<T extends { job?: InstallJob }>(url: string, settled: () => void) {
+export function useTask<T extends { job?: InstallJob }>(url: string, settled = () => {}) {
   const data = shallowRef<T>()
   /** 任务进行中状态会来回变，页面停在开始前的样子，结束了再换。 */
   const held = shallowRef<T>()

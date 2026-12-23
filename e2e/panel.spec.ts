@@ -193,7 +193,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(reopenedRow).toBeVisible()
     await expect(reopenedRow).toContainText('assets.example.com')
 
-    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await reopenedRow.getByRole('button', { name: 'E2E 自建规则 的操作', exact: true }).click()
     await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
     const editSheet = page.locator('form.ed')
     await expect(editSheet.getByLabel('名称', { exact: true })).toHaveValue('E2E 自建规则')
@@ -202,7 +202,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
     await expect(reopenedRow).toBeVisible()
-    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await reopenedRow.getByRole('button', { name: 'E2E 自建规则 的操作', exact: true }).click()
     await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
     const mobileSheet = page.locator('dialog[open]')
     await expect(mobileSheet).toBeVisible()
@@ -211,7 +211,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(mobileSheet).toHaveCount(0)
     await page.setViewportSize({ width: 1600, height: 900 })
 
-    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await reopenedRow.getByRole('button', { name: 'E2E 自建规则 的操作', exact: true }).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
     await page.locator('dialog.confirm[open]').getByRole('button', { name: '删除', exact: true }).click()
     await expect(page.locator('.cf-row.gr').filter({ hasText: 'E2E 自建规则' })).toHaveCount(0)
@@ -238,7 +238,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }
     await page.route('**/api/v1/dae/geo', residualRoute)
     await page.reload()
-    await expect(page.getByText('geosite.dat 不见了，还留着更新前的一份。')).toBeVisible()
+    await expect(page.getByText('/etc/dae/geosite.dat 不见了，还留着更新前的那一份。')).toBeVisible()
     await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible()
     await page.unroute('**/api/v1/dae/geo', residualRoute)
 
@@ -260,7 +260,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }
     await page.route('**/api/v1/dae/geo', cleanupRoute)
     await page.reload()
-    await expect(page.getByText(/上次更新中断，留下了 1 个临时文件/)).toBeVisible()
+    await expect(page.getByText(/上次更新中断，留下了 1 个用不到的文件/)).toBeVisible()
     await expect(page.getByRole('button', { name: '清理', exact: true })).toBeVisible()
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
@@ -1312,12 +1312,12 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(tokenInput).toHaveAttribute('placeholder', 'github_pat_…')
     await tokenInput.fill('github_pat_e2e0123456789abcdefghijklmnop')
     await page.locator('#github').getByRole('button', { name: '保存', exact: true }).click()
-    await expect(page.getByText('GitHub Token 已保存并立即生效')).toBeVisible()
+    await expect(page.getByText('已保存，马上生效。')).toBeVisible()
     await expect(tokenInput).toHaveValue('')
     await expect(tokenInput).toHaveAttribute('placeholder', '已保存，填新的可以替换')
     await page.getByRole('button', { name: '清除 GitHub Token', exact: true }).click()
     await page.locator('dialog.confirm[open]').getByRole('button', { name: '清除', exact: true }).click()
-    await expect(page.getByText('GitHub Token 已清除')).toBeVisible()
+    await expect(page.getByText('已清除。', { exact: true })).toBeVisible()
     await expect(tokenInput).toHaveAttribute('placeholder', 'github_pat_…')
 
     const forcedPanelCheck = page.waitForResponse((response) =>
@@ -1344,13 +1344,21 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(passwordSheet.getByLabel('当前密码', { exact: true })).toBeVisible()
     await expect(passwordSheet.getByLabel('新密码', { exact: true })).toBeVisible()
     await expect(passwordSheet.getByLabel('确认新密码', { exact: true })).toBeVisible()
+    await passwordSheet.getByLabel('当前密码', { exact: true }).fill('not-the-password')
+    await passwordSheet.getByLabel('新密码', { exact: true }).fill('short')
+    await passwordSheet.getByRole('button', { name: '修改密码', exact: true }).click()
+    await expect(passwordSheet.getByRole('alert')).toHaveText(['至少 12 个字符', '两次输入的不一样'])
+    await passwordSheet.getByLabel('新密码', { exact: true }).fill('another-password-1')
+    await passwordSheet.getByLabel('确认新密码', { exact: true }).fill('another-password-1')
+    await passwordSheet.getByRole('button', { name: '修改密码', exact: true }).click()
+    await expect(passwordSheet.getByRole('alert')).toHaveText(['当前密码不正确'])
     await passwordSheet.getByRole('button', { name: '取消', exact: true }).click()
     await expect(passwordSheet).toHaveCount(0)
 
     for (const width of [320, 390, 641, 900, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
-      const clipped = await page.locator('.settings-page .ui-btn').evaluateAll((buttons) =>
+      const clipped = await page.locator('.sys .ui-btn').evaluateAll((buttons) =>
         buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent?.trim()))
       expect(clipped).toEqual([])
     }
@@ -1358,7 +1366,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
 
     const panelUpdate = page.waitForRequest((request) =>
       request.url().endsWith('/api/v1/panel/update') && request.method() === 'POST')
-    await page.getByTestId('panel-update').click()
+    await page.locator('.sys').getByRole('button', { name: '更新', exact: true }).click()
     const dialog = page.locator('dialog.confirm[open]')
     await expect(dialog).toContainText('下载并校验后重启面板，这一页会断开几秒，dae 和代理不受影响。')
     const restarted = page.waitForEvent('load')
@@ -2393,7 +2401,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/service')
   })
 
-  await test.step('外框更新提示：发布说明、更新动作和确认框', async () => {
+  await test.step('外框更新提示：发布说明，去设置页更新', async () => {
     const targetPanelVersion = 'v1.0.0'
     await page.route('**/api/v1/panel/update', (route) => {
       if (route.request().method() !== 'GET') return route.continue()
@@ -2417,15 +2425,14 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       await expect(popover).toContainText('现在是 v0.9.6')
       await expect(popover.getByRole('link', { name: '发布说明', exact: true }))
         .toHaveAttribute('href', 'https://github.com/tuoro/kdae-panel/releases/tag/v1.0.0')
-      await popover.getByRole('button', { name: '更新', exact: true }).click()
+      await popover.getByRole('link', { name: '去更新', exact: true }).click()
+      await expect(page).toHaveURL(/\/settings$/)
       await expect(popover).not.toBeVisible()
-      await expect(page.locator('[popover]:popover-open')).toHaveCount(0)
+      await page.locator('.sys').getByRole('button', { name: '更新', exact: true }).click()
       const dialog = page.locator('dialog.confirm[open]')
       await expect(dialog).toContainText(`更新面板到 ${targetPanelVersion}`)
-      await expect(dialog).toContainText('下载并校验后重启面板，这一页会断开几秒，dae 和代理不受影响。')
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
-      await expect(popover).not.toBeVisible()
     }
     await page.unroute('**/api/v1/panel/update')
     await page.setViewportSize({ width: 1600, height: 1120 })

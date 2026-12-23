@@ -13,24 +13,23 @@
 .cf-row.gr { grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 3fr) 7rem; }
 .sr > * { min-width: 0; overflow-wrap: anywhere; }
 .sr .m { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
-.sr .m b { font-family: var(--f-mono); }
+.vr .m b, .vo .m b { font-family: var(--f-mono); }
 .sr .d { color: var(--l-ink-2); font-size: var(--t-2); }
 .sr .d small { display: block; margin-top: 2px; }
 .sr .t { color: var(--l-ink-3); font-size: var(--t-2); font-variant-numeric: tabular-nums; }
 .sr .a { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-1); }
 .sr .ui-field-error { font-size: var(--t-2); }
 .sr .warn { color: var(--warn-l); }
-.sr .sz { font-variant-numeric: tabular-nums; }
-.cf-title > .ui-icon-btn { margin-left: auto; }
-.sys-uninstall p { margin: 0; color: var(--l-ink-2); font-size: var(--t-3); line-height: var(--lh-base); }
-.sys-uninstall .ui-checkbox { display: flex; }
-.ui-sheet__panel:has(.sys-uninstall) { width: min(27rem, 100%); }
+.sr .z { font-variant-numeric: tabular-nums; }
+.sys-dialog p:not(.ui-field-error) { margin: 0; color: var(--l-ink-2); font-size: var(--t-3); line-height: var(--lh-base); }
+.sys-dialog .ui-checkbox { display: flex; }
+.ui-sheet__panel:has(.sys-dialog) { width: min(27rem, 100%); }
 @container rules (max-width: 40rem) {
   .cf-row.sr { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding-block: var(--s-3); }
   .sr .a { grid-area: 1 / 2 / 3; }
   .sr .d, .vo .t { grid-area: 2 / 1; }
   .vr .t { grid-area: 3 / 1; }
-  .fr .sz { grid-area: 1 / 2; text-align: right; }
+  .fr .z { grid-area: 1 / 2; text-align: right; }
   .fr .d { grid-area: 2 / 1; }
   .fr .t { grid-area: 2 / 2; text-align: right; }
   .gr .d { grid-area: 2 / 1; }

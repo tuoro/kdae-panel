@@ -1,0 +1,1 @@
+var e=e=>e?.phase===`downloading`||e?.phase===`applying`,t=e=>e?.phase===`failed`;function n(e){let t=e?.trim()||`未知原因`,n=t.match(/^(.+?)(?:：|: )(.+)$/s);return n?[n[1],n[2]]:[t]}export{t as n,n as r,e as t};

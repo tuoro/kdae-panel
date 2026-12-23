@@ -108,7 +108,8 @@ function act(): void {
 async function install({ version, action }: VersionRow): Promise<void> {
   const { serviceActive } = status.value!
   const provision = data.value?.provision
-  const download = version.cached ? '' : '先下载并校验，再'
+  // 首次安装还要服务文件和 Geo 数据，本机只存了程序，要重新下载。
+  const download = version.cached && status.value!.ready ? '' : '先下载并校验，再'
   const accepted = await confirm.ask(action === '安装' ? {
     title: `安装 ${version.label}`,
     body: [`${download}把 dae 装到 ${provision?.binaryPath}，并写入服务和 Geo 数据。`, '装好后不会自动启动，先写好配置再启动。'],
