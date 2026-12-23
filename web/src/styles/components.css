@@ -234,6 +234,7 @@
 .ui-menu__item:disabled { color: var(--l-ink-3); cursor: default; }
 .ui-menu__item:disabled > svg { color: var(--l-ink-3); }
 .ui-menu__item--danger, .ui-menu__item--danger > svg { color: var(--err-l); }
+.ui-menu__item > .ui-menu__check { margin-left: auto; color: var(--accent); }
 .ui-menu__sep { margin: var(--s-1) 0; border-top: 1px solid var(--l-hair); }
 .ui-menu--pop { position: fixed; inset: auto; top: var(--menu-y, 0); left: var(--menu-x, 0); margin: 0; overflow: visible; }
 .ui-menu--pop:not(:popover-open) { display: none; }

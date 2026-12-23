@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 来源仓库：tuoro/kixdns-panel（web/src/components/ui/UiMenu.vue）；GPL-3.0。
-import { MoreHorizontal } from '@lucide/vue'
+import { Check, MoreHorizontal } from '@lucide/vue'
 import type { Component } from 'vue'
 import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import UiLeave from './UiLeave.vue'
@@ -12,6 +12,8 @@ export interface UiMenuItem {
   icon?: Component
   danger?: boolean
   disabled?: boolean
+  /** 几项里选一项时写上，选中的那一项打勾。 */
+  checked?: boolean
 }
 
 // 菜单：默认的触发按钮是「…」，也可以换成自己的内容（子项行的序号就是一个「调整顺序」菜单）。
@@ -180,9 +182,10 @@ defineExpose({ close: () => hide(false) })
         <div class="ui-menu__list">
           <template v-for="(item, index) in items" :key="item.value">
             <div v-if="item.danger && index > 0 && !items[index - 1]?.danger" class="ui-menu__sep" role="separator"></div>
-            <button class="ui-menu__item" :class="{ 'ui-menu__item--danger': item.danger }" type="button" role="menuitem" tabindex="-1" :disabled="item.disabled" @click="choose(item)">
+            <button class="ui-menu__item" :class="{ 'ui-menu__item--danger': item.danger }" type="button" :role="item.checked === undefined ? 'menuitem' : 'menuitemradio'" :aria-checked="item.checked" tabindex="-1" :disabled="item.disabled" @click="choose(item)">
               <component :is="item.icon" v-if="item.icon" :size="14" aria-hidden="true" />
               <span>{{ item.label }}<small v-if="item.description">{{ item.description }}</small></span>
+              <Check v-if="item.checked" class="ui-menu__check" :size="14" aria-hidden="true" />
             </button>
           </template>
         </div>

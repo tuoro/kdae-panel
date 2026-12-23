@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { getJSON, postJSON, setCSRFToken } from '../api/client'
+import { APIError, getJSON, postJSON, setCSRFToken } from '../api/client'
 import type { AuthStatus } from '../types/api'
 
 interface Credentials {
@@ -17,6 +17,8 @@ export const useAuthStore = defineStore('auth', {
     bootstrapAuthorized: false,
     user: undefined as AuthStatus['user'],
     expiresAt: undefined as string | undefined,
+    /** 登录到期被退出来的，登录页要说明。 */
+    expired: false,
   }),
   actions: {
     applyStatus(status: AuthStatus) {
@@ -27,6 +29,7 @@ export const useAuthStore = defineStore('auth', {
       this.bootstrapAuthorized = Boolean(status.bootstrapAuthorized)
       this.user = status.user
       this.expiresAt = status.expiresAt
+      this.expired = false
       setCSRFToken(status.csrfToken || '')
     },
     async bootstrap(force = false) {
@@ -54,18 +57,19 @@ export const useAuthStore = defineStore('auth', {
       this.applyStatus(status)
     },
     async logout() {
-      try {
-        await postJSON<void>('/api/v1/auth/logout')
-      } finally {
-        this.clearSession()
-      }
+      // 服务端说没有登录，就当作已经退出。
+      await postJSON<void>('/api/v1/auth/logout').catch((error) => {
+        if (!(error instanceof APIError && error.status === 401)) throw error
+      })
+      this.clearSession()
     },
     async changePassword(currentPassword: string, newPassword: string) {
       const status = await postJSON<AuthStatus>('/api/v1/auth/password', { currentPassword, newPassword })
       this.applyStatus(status)
     },
-    clearSession() {
+    clearSession(expired = false) {
       this.loaded = true
+      this.expired = expired
       this.authenticated = false
       this.user = undefined
       this.expiresAt = undefined

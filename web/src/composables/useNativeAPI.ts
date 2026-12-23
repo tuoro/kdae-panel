@@ -1,5 +1,4 @@
 import { computed, ref, type Ref } from 'vue'
-import { useMessage } from 'naive-ui'
 import { postJSON } from '../api/client'
 import type { ConnectionsResponse, NativeAPIResult } from '../types/api'
 import { useConfirm } from './useConfirm'
@@ -16,41 +15,27 @@ export function nativeAPIPrompt(data: ConnectionsResponse | null | undefined): N
   return data.nativeApi.supported ? 'offer' : 'none'
 }
 
-export interface NativeAPIOptions {
-  /** 需要把失败原因放到页面自己的提示位时用；给了就不再弹消息。 */
-  onError?: (message: string) => void
-}
-
-/** 连接页、概览页和节点页共用同一套说明和确认流程。 */
+/** 连接页、概览页和节点页共用同一套说明和确认流程；没成功时把原因交给页面的 showError，重新开始时给空串清掉上一次的。 */
 export function useNativeAPI(
   data: Ref<ConnectionsResponse | null | undefined>,
   reload: () => Promise<void>,
-  options: NativeAPIOptions = {},
+  showError: (message: string) => void,
 ) {
   const confirm = useConfirm()
-  const message = useMessage()
   const enabling = ref(false)
   const prompt = computed(() => nativeAPIPrompt(data.value))
   const actionLabel = computed(() => prompt.value === 'restart' ? '重启 dae' : '开启 API')
 
   async function enable() {
     enabling.value = true
+    showError('')
     try {
       const result = await postJSON<NativeAPIResult>('/api/v1/connections/native-api')
-      if (result.reachable || result.deferred) {
-        if (!options.onError) message.success(result.message)
-      } else if (options.onError) {
-        options.onError(result.message)
-      } else {
-        message.warning(result.message)
-      }
-      await reload()
+      if (!result.reachable && !result.deferred) showError(result.message)
     } catch (error) {
-      const text = error instanceof Error ? error.message : '开启 dae API 失败'
-      if (options.onError) options.onError(text)
-      else message.error(text, { duration: 15_000, closable: true })
-      await reload()
+      showError((error as Error).message)
     } finally {
+      await reload()
       enabling.value = false
     }
   }

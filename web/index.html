@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#171a22" />
+    <!-- 手机浏览器地址栏和顶栏同色（tokens.css 的 --l-surface），选了外观时由 theme.ts 只留一条。 -->
+    <meta name="theme-color" data-theme="light" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" data-theme="dark" media="(prefers-color-scheme: dark)" content="#171a22" />
     <meta name="description" content="kdae 管理面板" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>kdae</title>

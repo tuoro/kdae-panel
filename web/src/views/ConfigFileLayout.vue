@@ -28,7 +28,7 @@ const facts = computed<UiFact[]>(() => {
 </script>
 
 <template>
-  <div class="page-stack cf-page">
+  <div class="cf-page">
     <UiPageHeader title="配置文件">
       <template v-if="!loading" #meta><UiFacts :facts="facts" /></template>
       <template #actions><div id="config-file-actions" class="cf-actions" /></template>

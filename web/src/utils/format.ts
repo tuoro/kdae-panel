@@ -64,10 +64,6 @@ export function formatDateTime(value?: string): string {
   }).format(date)
 }
 
-export function shortHash(value?: string): string {
-  return value ? value.slice(0, 12) : '—'
-}
-
 /** 昨天、今天、明天说相对日期，其余显示月-日（跨年带年份）。 */
 export function formatRecentTime(value?: string, now = Date.now()): string {
   if (!value) return '—'

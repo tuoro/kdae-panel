@@ -2,7 +2,7 @@
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
 import { Check, ScrollText, TriangleAlert } from '@lucide/vue'
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
 import UiPassword from '../components/ui/UiPassword.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
@@ -22,17 +22,10 @@ import UiBusy from '../components/ui/UiBusy.vue'
 import JobState from '../components/JobState.vue'
 import PageNotice from '../components/PageNotice.vue'
 import { useConfirm } from '../composables/useConfirm'
+import { setTheme, theme, THEMES, type Theme } from '../utils/theme'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
 import DiagnosticRow from '../components/DiagnosticRow.vue'
-type Theme = 'dark' | 'light'
-const theme = ref<Theme>('dark')
-const themes: UiTabItem[] = [
-  { value: 'dark', label: '深色' },
-  { value: 'light', label: '浅色' },
-]
-watch(theme, (value) => { document.documentElement.dataset.theme = value }, { immediate: true })
-onBeforeUnmount(() => { document.documentElement.dataset.theme = 'dark' })
 const tabs: UiTabItem[] = [
   { value: 'overview', label: '运行情况' },
   { value: 'ranking', label: '查询排行' },
@@ -60,6 +53,7 @@ const menuItems: UiMenuItem[] = [
   { value: 'stop', label: '停止', danger: true },
 ]
 const menuPicked = ref('')
+const themeItems = computed<UiMenuItem[]>(() => THEMES.map((item) => ({ ...item, checked: item.value === theme.value })))
 const switches = ref([false, true])
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
@@ -82,7 +76,7 @@ async function openConfirm() {
         <h1>UI 组件清单</h1>
         <p>仅 DEV 可用。用来核对已搬零件的两套主题与各种状态；生产构建不包含本页。</p>
       </div>
-      <UiTabs v-model="theme" :items="themes" label="预览主题" variant="segment" />
+      <UiTabs :model-value="theme" :items="THEMES.map(({ value, label }) => ({ value, label }))" label="外观" variant="segment" @update:model-value="setTheme($event as Theme)" />
     </header>
     <section class="ui-kit__section">
       <h2>按钮 / 加载</h2>
@@ -105,6 +99,7 @@ async function openConfirm() {
       <h2>菜单与数字</h2>
       <div class="ui-kit__row">
         <UiMenu :items="menuItems" label="示例更多操作" size="md" @select="(value) => (menuPicked = value)" />
+        <UiMenu :items="themeItems" label="示例单选菜单" size="md" @select="setTheme($event as Theme)" />
         <UiNumber :value="numberValue" />
         <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="changeNumber">数字变化</button>
         <span v-if="menuPicked" class="ui-kit__hint">菜单选了：{{ menuPicked }}</span>

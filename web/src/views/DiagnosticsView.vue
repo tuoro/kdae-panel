@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Download, RefreshCw, ShieldCheck, TriangleAlert } from '@lucide/vue'
-import { useMessage } from 'naive-ui'
+import { Download, RefreshCw, ShieldCheck } from '@lucide/vue'
 import { getDownload, getJSON } from '../api/client'
 import type { DiagnosticLevel, DiagnosticReport } from '../types/api'
 import { formatDateTime } from '../utils/format'
@@ -11,8 +10,8 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import DiagnosticRow from '../components/DiagnosticRow.vue'
+import PageNotice from '../components/PageNotice.vue'
 
-const message = useMessage()
 const loading = ref(true)
 const exporting = ref(false)
 const errorText = ref('')
@@ -48,6 +47,7 @@ async function load(): Promise<void> {
 }
 async function exportSysdump(): Promise<void> {
   exporting.value = true
+  errorText.value = ''
   try {
     const response = await getDownload('/api/v1/diagnostics/sysdump')
     const url = URL.createObjectURL(response.blob)
@@ -56,9 +56,8 @@ async function exportSysdump(): Promise<void> {
     anchor.download = response.filename
     anchor.click()
     URL.revokeObjectURL(url)
-    message.success('诊断归档已生成')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '生成诊断归档失败')
+    errorText.value = `导出失败：${(error as Error).message}`
   } finally {
     exporting.value = false
   }
@@ -83,9 +82,7 @@ onMounted(() => { void load() })
       </template>
     </UiPageHeader>
 
-    <p v-if="errorText" class="ui-notice ui-notice--err log-notice" role="alert">
-      <TriangleAlert :size="16" aria-hidden="true" /><span>{{ errorText }}</span>
-    </p>
+    <PageNotice v-if="errorText" :notice="{ tone: 'err', lines: [errorText] }" />
     <UiSkeleton v-if="loading && !report" :lines="6" label="正在读取诊断" />
     <UiEmpty v-else-if="!report" :icon="ShieldCheck" title="还没有诊断结果" desc="点击重新检查生成报告。" />
     <UiCard v-else flush class="diag-card">

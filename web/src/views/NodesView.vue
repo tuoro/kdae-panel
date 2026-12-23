@@ -9,6 +9,7 @@ import { useNativeAPI } from '../composables/useNativeAPI'
 import { provideNodePage } from '../composables/useNodePage'
 import { parseGroups } from '../utils/daeconf'
 import { nodesNotice, unavailableCount } from '../utils/nodeGroups'
+import PageNotice from '../components/PageNotice.vue'
 import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
@@ -32,7 +33,8 @@ const facts = computed<UiFact[]>(() => [
 ])
 
 const connections = ref<ConnectionsResponse | null>()
-const { prompt, actionLabel, enabling, confirmEnable } = useNativeAPI(connections, live.reload)
+const enableError = ref('')
+const { prompt, actionLabel, enabling, confirmEnable } = useNativeAPI(connections, live.reload, (message) => { enableError.value = message })
 const notice = computed(() => nodesNotice(live.failure.value, connections.value, prompt.value))
 // 每次读失败都重新问一次 dae 的状态，说明文字跟着变，不用手动刷新
 watch(live.failure, async (failure) => {
@@ -47,6 +49,7 @@ watch(live.failure, async (failure) => {
       <template #actions><div id="nodes-actions" class="cf-actions" /></template>
     </UiPageHeader>
     <UiTabs :model-value="route.path" :items="tabs" label="节点" @update:model-value="router.push($event)" />
+    <PageNotice v-if="enableError" :notice="{ tone: 'err', lines: [enableError] }" />
     <div v-if="notice" class="ui-notice ui-notice--off" role="status">
       <Info :size="16" aria-hidden="true" />
       <span>{{ notice.text }}</span>
