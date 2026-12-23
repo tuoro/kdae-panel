@@ -84,3 +84,8 @@ export function formatInterval(minutes: number): string {
   const count = minutes / size
   return count === 1 ? `每${unit}` : `每 ${count} ${unit}`
 }
+
+/** DNS 查询耗时：不到一秒用毫秒，满一秒用「5.0 秒」。 */
+export function formatElapsedMs(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} 秒` : `${Math.round(ms)} ms`
+}

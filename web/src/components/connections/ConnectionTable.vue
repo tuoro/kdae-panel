@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
 import UiNewItemsBanner from '../ui/UiNewItemsBanner.vue'
 import type { ConnectionEntry } from '../../types/api'
 import { formatMetric } from '../../utils/format'
 import { formatLogTime } from '../../utils/logs'
 import { connectionDurationText, connectionFast, connectionRate, connectionTarget } from '../../utils/connections'
+import { useListNavigation } from '../../composables/useListNavigation'
 
 const props = defineProps<{
   rows: ConnectionEntry[]
@@ -20,35 +20,16 @@ const emit = defineEmits<{
   'show-latest': []
 }>()
 const atTop = defineModel<boolean>('atTop', { default: true })
-const list = ref<HTMLDivElement | null>(null)
-function onScroll(): void {
-  const el = list.value
-  if (!el) return
-  atTop.value = el.scrollTop <= 4
-  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 400) emit('load-more')
-}
-
-watch(atTop, (top) => {
-  if (top && list.value) list.value.scrollTop = 0
-})
-
-// 关掉详情后，焦点回到刚才那一行。
-watch(() => props.selectedId, (id, previous) => {
-  if (!id && previous) list.value?.querySelector<HTMLElement>(`[data-id="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true })
+const { list, onScroll, move } = useListNavigation({
+  rows: () => props.rows,
+  selectedId: () => props.selectedId,
+  atTop,
+  onSelect: (row) => emit('select', row),
+  onLoadMore: () => emit('load-more'),
 })
 
 // 只列最近 15 分钟的，不写日期。
 const clock = (at: string) => formatLogTime(at, new Date(at))
-
-function move(index: number, delta: number): void {
-  const next = props.rows[index + delta]
-  if (!next) return
-  emit('select', next)
-  void nextTick(() => {
-    const buttons = list.value?.querySelectorAll<HTMLButtonElement>('.cn-row')
-    buttons?.[index + delta]?.focus()
-  })
-}
 </script>
 
 <template>

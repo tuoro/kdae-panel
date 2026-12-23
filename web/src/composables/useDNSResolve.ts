@@ -43,6 +43,13 @@ export function useDNSResolve(upstreams: () => ReadonlyMap<string, string>) {
     controller = null
   }
 
+  function clear(): void {
+    cancel()
+    rows.value = []
+    banner.value = ''
+    invalid.value = ''
+  }
+
   async function run(): Promise<void> {
     const parsed = parseTarget(domain.value)
     if (!parsed?.domain) {
@@ -85,10 +92,7 @@ export function useDNSResolve(upstreams: () => ReadonlyMap<string, string>) {
           banner.value = dnsResolveBanner(response.results)
           rows.value = rows.value.map((row) => {
             const types = ruleTypes(response, names, row.name)
-            if (!types.length) return row
-            const merged = new Set<DNSResolveType>([...(row.rule ?? []), ...types])
-            const rule = (['A', 'AAAA'] as const).filter((type) => merged.has(type))
-            return row.state === 'pending' ? { ...row, state: 'done', response, rule } : { ...row, rule }
+            return types.length ? { ...row, rule: types } : row
           })
         })
         .catch(() => {
@@ -99,7 +103,7 @@ export function useDNSResolve(upstreams: () => ReadonlyMap<string, string>) {
     if (controller === current) controller = null
   }
 
-  return { domain, invalid, rows, banner, run, cancel }
+  return { domain, invalid, rows, banner, run, cancel, clear }
 }
 
 export type DNSResolve = ReturnType<typeof useDNSResolve>

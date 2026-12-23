@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DNSRecord } from '../types/api'
-import { dnsLogFacts, dnsLogFilter, dnsLogMatches, dnsLogPage } from './dnsLogView'
+import { dnsLogFacts, dnsLogFilter, dnsLogMatches } from './dnsLogView'
 
 const record = (overrides: Partial<DNSRecord> = {}): DNSRecord => ({
   id: '2026-12-23T23:15:56Z:dl_1',
@@ -90,8 +90,8 @@ describe('dnsLogFacts', () => {
     }))
     expect(dnsLogFacts(records, 342)).toEqual([
       { label: '最近查询', value: '1,000 条', hideMobile: true },
-      { label: '缓存命中', value: '62%' },
-      { label: '失败', value: '3 条' },
+      { label: '缓存命中', value: '62%', lead: '缓存命中' },
+      { label: '失败', value: '3 条', lead: '失败' },
       { label: '缓存', value: '342 条', hideMobile: true },
     ])
   })
@@ -104,21 +104,12 @@ describe('dnsLogFacts', () => {
   it('没有记录时不显示缓存命中，没有缓存条数时不显示缓存', () => {
     expect(dnsLogFacts([], null)).toEqual([
       { label: '最近查询', value: '0 条', hideMobile: true },
-      { label: '失败', value: '0 条' },
+      { label: '失败', value: '0 条', lead: '失败' },
     ])
     expect(dnsLogFacts([], 0)).toEqual([
       { label: '最近查询', value: '0 条', hideMobile: true },
-      { label: '失败', value: '0 条' },
+      { label: '失败', value: '0 条', lead: '失败' },
       { label: '缓存', value: '0 条', hideMobile: true },
     ])
-  })
-})
-
-describe('dnsLogPage', () => {
-  it('只取前 limit 条，不改原列表', () => {
-    const records = Array.from({ length: 5 }, (_, index) => record({ id: String(index) }))
-    expect(ids(dnsLogPage(records, 2))).toEqual(['0', '1'])
-    expect(records).toHaveLength(5)
-    expect(dnsLogPage(records, 200)).toHaveLength(5)
   })
 })

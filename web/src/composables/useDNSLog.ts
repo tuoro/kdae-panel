@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS } from '../api/client'
 import type { DNSCacheFlushResponse, DNSCacheResponse, DNSLogResponse, DNSRecord } from '../types/api'
 import { useVisiblePolling } from './useVisiblePolling'
@@ -17,18 +17,9 @@ function failureOf(caught: unknown): DNSLogFailure {
   return { code: caught instanceof APIError ? caught.code : '', message }
 }
 
-/** 新记录在前，按 id 去重，只留最近 1000 条。 */
+/** 新记录在前，拼起来只留最近 1000 条。游标不会读到重复记录。 */
 function mergeRecords(...lists: readonly (readonly DNSRecord[])[]): DNSRecord[] {
-  const seen = new Set<string>()
-  const merged: DNSRecord[] = []
-  for (const list of lists) {
-    for (const record of list) {
-      if (seen.has(record.id)) continue
-      seen.add(record.id)
-      merged.push(record)
-    }
-  }
-  return merged.slice(0, DNS_LOG_LIMIT)
+  return lists.flat().slice(0, DNS_LOG_LIMIT)
 }
 
 /** DNS 查询日志的数据层：3 秒可见轮询，最多留 1000 条。 */
@@ -36,11 +27,9 @@ export function useDNSLog() {
   const records = shallowRef<DNSRecord[]>([])
   const waiting = shallowRef<DNSRecord[]>([])
   const loaded = ref(false)
-  const error = ref('')
   const failure = ref<DNSLogFailure | null>(null)
   const atTop = ref(true)
   const cacheEntries = ref<number | null>(null)
-  const hasNew = computed(() => waiting.value.length > 0)
   let cacheRead = 0
 
   function applyWaiting(): void {
@@ -71,12 +60,10 @@ export function useDNSLog() {
       }
       // 已经回到顶部时，之前攒着的也一起放出来。
       if (atTop.value && waiting.value.length) applyWaiting()
-      error.value = ''
       failure.value = null
     } catch (caught) {
       if (signal.aborted) return
       failure.value = failureOf(caught)
-      error.value = failure.value.message
     } finally {
       if (!signal.aborted) loaded.value = true
     }
@@ -102,5 +89,5 @@ export function useDNSLog() {
     return response.deleted
   }
 
-  return { records, waiting, hasNew, loaded, error, failure, atTop, cacheEntries, start, stop, poll, applyWaiting, loadCache, flushCache }
+  return { records, waiting, loaded, failure, atTop, cacheEntries, start, stop, poll, applyWaiting, loadCache, flushCache }
 }

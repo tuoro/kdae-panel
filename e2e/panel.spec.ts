@@ -2718,6 +2718,7 @@ test('查询日志从列表到详情到解析测试到清空缓存（电脑和�
     return route.fulfill(json({ results: [
       result('A', 'tcp+udp://192.0.2.54:53', 30, ['192.0.2.1']),
       result('AAAA', 'tcp+udp://192.0.2.54:53', 30, ['2001:db8::54']),
+      { type: 'A', status: 'ASIS_UNAVAILABLE', upstream: 'asis', elapsed_ms: 0, elapsedMs: 0, answers: [] },
     ] }))
   })
 
@@ -2729,8 +2730,24 @@ test('查询日志从列表到详情到解析测试到清空缓存（电脑和�
     await page.goto('/dns/log')
     await expect(page.getByRole('heading', { name: 'DNS', exact: true })).toBeVisible()
     await expect(page.locator('.ql .cn-row')).toHaveCount(2)
+    if (width === 1440) {
+      const rows = page.locator('.ql .cn-row')
+      await rows.first().focus()
+      await page.keyboard.press('ArrowDown')
+      await expect(rows.nth(1)).toBeFocused()
+      await expect(rows.nth(1)).toHaveAttribute('aria-current', 'true')
+      await page.keyboard.press('ArrowUp')
+      await expect(rows.first()).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(rows.first()).toBeFocused()
+      await expect(rows.first()).not.toHaveAttribute('aria-current', 'true')
+    }
     await expect(page.locator('.ui-facts')).toContainText('失败')
     await expect(page.locator('.ui-facts')).toContainText('缓存')
+    if (width === 390) {
+      await expect(page.locator('.ui-fact__lead').filter({ hasText: '缓存命中' })).toBeVisible()
+      await expect(page.locator('.ui-fact__lead').filter({ hasText: '失败' })).toBeVisible()
+    }
     await page.locator('.ql .cn-row').first().click()
     const detail = width === 390 ? page.getByRole('dialog', { name: '查询详情' }) : page.locator('.cn-detail')
     await expect(detail).toContainText('192.0.2.1')
@@ -2741,24 +2758,91 @@ test('查询日志从列表到详情到解析测试到清空缓存（电脑和�
     await expect(detail).toContainText('缓存 60 秒')
     await detail.getByRole('button', { name: '解析测试', exact: true }).click()
     const resolve = page.getByRole('dialog', { name: '解析测试' })
+    await expect(resolve.locator('input')).toBeFocused()
     await expect(resolve).toContainText('alidns')
     await expect(resolve).toContainText('googledns')
     await expect(resolve).toContainText('按规则使用')
     await expect(resolve).toContainText('192.0.2.53')
     await expect(resolve).toContainText('2001:db8::53')
+    const banner = resolve.locator('.ui-notice--off')
+    await expect(banner).toBeVisible()
+    await expect(banner.locator('svg')).toBeVisible()
+    await expect(banner.locator('span')).toContainText('DNS 请求规则把这个域名交给设备原来的 DNS 服务器')
+    if (width === 390) {
+      const lines = await banner.locator('span').evaluate((el) => {
+        const style = getComputedStyle(el)
+        return el.getBoundingClientRect().height / parseFloat(style.lineHeight)
+      })
+      expect(lines).toBeLessThanOrEqual(2.1)
+    }
     await resolve.getByRole('button', { name: '关闭', exact: true }).click()
     if (width === 390) {
       await detail.getByRole('button', { name: '关闭详情', exact: true }).click()
     }
+    await page.locator('#dns-actions').getByRole('button', { name: '解析测试', exact: true }).click()
+    const resolveAgain = page.getByRole('dialog', { name: '解析测试' })
+    await expect(resolveAgain.locator('input')).toHaveValue('example.com')
+    await expect(resolveAgain.locator('.ql-rows')).toHaveCount(0)
+    await expect(resolveAgain.locator('.ui-notice--off')).toHaveCount(0)
+    await resolveAgain.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '清空缓存', exact: true }).click()
     await expect(page.getByText('清空 DNS 缓存？', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '清空', exact: true }).click()
-    await expect(page.getByText('已清空 342 条', { exact: true })).toBeVisible()
+    await expect(page.getByText('已清空', { exact: true })).toBeVisible()
+    await expect(page.getByText('已清空 342 条', { exact: true })).toHaveCount(0)
     await expect.poll(() => cacheReads).toBeGreaterThanOrEqual(2)
     await expect(page.locator('.ui-facts')).toContainText('0 条')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+    if (width === 1440) {
+      const overflowY = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)
+      expect(overflowY).toBeLessThanOrEqual(1)
+    }
   }
+})
+
+test('查询日志没开 API 时页头留空，dae 没运行时给去概览启动', async ({ page }) => {
+  await e2eLogin(page)
+  const config = [
+    'global { log_level: info }',
+    'dns { upstream { alidns: \'udp://192.0.2.53\' } }',
+    'routing { fallback: direct }',
+  ].join('\n')
+  const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) })
+  let running = true
+  let code = 'dae_api_disabled'
+  await page.route('**/api/v1/config', (route) => route.fulfill(json({
+    path: '/etc/dae/config.dae', content: config, hash: 'dns-no-api', size: config.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z',
+  })))
+  await page.route('**/api/v1/connections*', (route) => route.fulfill(json({
+    serviceRunning: running, source: 'log', nativeApi: { supported: true, enabled: false, reachable: false },
+  })))
+  await page.route('**/api/v1/dae/dns/log**', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code, message: 'dae API 没有开启' } }),
+  }))
+  await page.route('**/api/v1/dae/dns/cache', (route) => route.fulfill(json({ entries: 0 })))
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/dns/log')
+  await expect(page.getByText('查询日志还看不到', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '开启 API', exact: true })).toBeVisible()
+  await expect(page.locator('.ui-ph__meta')).toBeHidden()
+  await expect(page.locator('.ui-ph__actions')).toBeHidden()
+
+  running = false
+  code = 'dae_api_unreachable'
+  await page.goto('/dns/log')
+  await expect(page.getByText('dae 没有运行', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '去概览启动' })).toBeVisible()
+  await expect(page.locator('.ui-ph__meta')).toBeHidden()
+  await expect(page.locator('.ui-ph__actions')).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/dns/log')
+  await expect(page.getByText('dae 没有运行', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '去概览启动' })).toBeVisible()
+  await expect(page.locator('.ui-ph__meta')).toBeHidden()
+  await expect(page.locator('.ui-ph__actions')).toBeHidden()
 })
 
 test('连接详情在手机上仍是单列', async ({ page }) => {

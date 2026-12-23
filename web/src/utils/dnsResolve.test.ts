@@ -172,3 +172,20 @@ describe('dnsResolveBanner', () => {
     expect(dnsResolveBanner([])).toBe('')
   })
 })
+
+describe('resolveRowView 规则与耗时补充', () => {
+  it('还在查的行也显示规则标注', () => {
+    expect(resolveRowView({ name: 'googledns', state: 'pending', rule: ['A'] }).rule).toBe('A 按规则使用')
+    expect(resolveRowView({ name: 'googledns', state: 'pending', rule: ['A', 'AAAA'] }).rule).toBe('按规则使用')
+  })
+
+  it('超过一秒的耗时写秒', () => {
+    const response = {
+      results: [
+        { type: 'A', status: 'NOERROR', upstream: '', elapsedMs: 5000, answers: [] },
+        { type: 'AAAA', status: 'NOERROR', upstream: '', elapsedMs: 1000, answers: [] },
+      ],
+    }
+    expect(resolveRowView({ name: 'googledns', state: 'done', response }).elapsed).toBe('5.0 秒')
+  })
+})

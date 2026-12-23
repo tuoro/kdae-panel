@@ -327,6 +327,24 @@ describe('useDNSResolve 失败', () => {
   })
 })
 
+describe('useDNSResolve 关闭', () => {
+  it('清掉结果但保留域名', async () => {
+    const calls = defer()
+    const test = use()
+    test.domain.value = 'example.com'
+    const pending = test.run()
+    callOf(calls, 'googledns').resolve(query())
+    callOf(calls, 'alidns').resolve(query())
+    callOf(calls, '').resolve(query())
+    await pending
+    test.clear()
+    expect(test.domain.value).toBe('example.com')
+    expect(test.rows.value).toEqual([])
+    expect(test.banner.value).toBe('')
+    expect(test.invalid.value).toBe('')
+  })
+})
+
 describe('useDNSResolve 规则', () => {
   it('A、AAAA 都交给同一上游时标「按规则使用」，直连结果晚到会覆盖响应但保留标注', async () => {
     const calls = defer()
@@ -340,7 +358,7 @@ describe('useDNSResolve 规则', () => {
     callOf(calls, '').resolve(rule)
     await flush()
     expect(test.rows.value).toEqual([
-      { name: 'googledns', state: 'done', response: rule, rule: ['A', 'AAAA'] },
+      { name: 'googledns', state: 'pending', rule: ['A', 'AAAA'] },
       { name: 'alidns', state: 'pending' },
     ])
     const direct = query(result({ type: 'A', answers: [answer('A', '192.0.2.9')] }))
@@ -348,6 +366,29 @@ describe('useDNSResolve 规则', () => {
     callOf(calls, 'alidns').resolve(query())
     await pending
     expect(test.rows.value[0]).toEqual({ name: 'googledns', state: 'done', response: direct, rule: ['A', 'AAAA'] })
+  })
+
+  it('规则只标上游，不把规则请求的结果填进还在查的行；A 和 AAAA 不同上游分别标', async () => {
+    const calls = defer()
+    const test = use()
+    test.domain.value = 'example.com'
+    const pending = test.run()
+    const rule = query(
+      result({ type: 'A', upstream: GOOGLE, answers: [answer('A', '192.0.2.1')] }),
+      result({ type: 'AAAA', upstream: ALI, answers: [answer('AAAA', '2001:db8::1')] }),
+    )
+    callOf(calls, '').resolve(rule)
+    await flush()
+    expect(test.rows.value).toEqual([
+      { name: 'googledns', state: 'pending', rule: ['A'] },
+      { name: 'alidns', state: 'pending', rule: ['AAAA'] },
+    ])
+    expect(test.rows.value[0].response).toBeUndefined()
+    callOf(calls, 'googledns').resolve(query(result({ type: 'A', answers: [answer('A', '192.0.2.9')] })))
+    callOf(calls, 'alidns').resolve(query(result({ type: 'AAAA', answers: [answer('AAAA', '2001:db8::9')] })))
+    await pending
+    expect(test.rows.value[0].response?.results[0].answers[0].data).toBe('192.0.2.9')
+    expect(test.rows.value[1].response?.results[0].answers[0].data).toBe('2001:db8::9')
   })
 
   it('A、AAAA 交给不同上游时分别标注，已到的直连结果不被覆盖', async () => {
@@ -365,7 +406,7 @@ describe('useDNSResolve 规则', () => {
     callOf(calls, '').resolve(rule)
     await flush()
     expect(test.rows.value).toEqual([
-      { name: 'googledns', state: 'done', response: rule, rule: ['A'] },
+      { name: 'googledns', state: 'pending', rule: ['A'] },
       { name: 'alidns', state: 'done', response: directAli, rule: ['AAAA'] },
     ])
     const directGoogle = query(result({ answers: [answer('A', '192.0.2.9')] }))

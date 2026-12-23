@@ -100,15 +100,13 @@
 }
 
 /* DNS 查询日志：沿用连接页的表格和详情 */
-.ql { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4); }
-@media (min-width: 861px) { .ql { height: calc(100dvh - var(--s-6) - var(--s-7)); } }
-.ql > .ui-notice { flex: 0 0 auto; }
-.ql-cache-btn { min-width: 8.5rem; justify-content: center; }
 .ql .cn-head, .ql .cn-row { grid-template-columns: 4.5rem minmax(12rem, 1.8fr) 3.5rem 7.5rem minmax(10rem, 1.6fr) minmax(6rem, .8fr) 4.5rem; }
 .ql .cn-row .ql-time { color: var(--l-ink-3); }
 .ql .cn-row .bad { color: var(--err-l); }
 .ql .cn-row .dim { color: var(--l-ink-3); }
-.ql .cn-bar .ql-end { margin-left: auto; }
+.ql .cn-row > .ql-name { color: var(--l-ink); }
+.ql .cn-row > .ql-type { color: var(--l-ink-3); font-size: var(--t-2); }
+.ql .cn-row > .ql-end { text-align: right; }
 .ql-name i { display: none; margin-left: var(--s-2); color: var(--l-ink-3); font-size: var(--t-1); font-style: normal; }
 .ql-test .ui-sheet__panel { width: min(36rem, 100%); }
 .ql-rows { display: grid; border-radius: var(--r-2); background: var(--l-canvas); }
@@ -123,7 +121,6 @@
 @media (max-width: 640px) {
   .ql .cn-bar .cn-search { flex: 1 1 100%; }
   .ql .cn-bar .cn-seg { flex: 1 1 60%; }
-  .ql .cn-bar .ql-end { display: none; }
   .ql .cn-card .cn-list .cn-row { grid-template-columns: minmax(0, 1fr) auto; gap: calc(var(--s-1) / 2) var(--s-3); }
   .ql .cn-row > span { display: none; }
   .ql .cn-row > .ql-name { display: block; grid-area: 1 / 1; font-size: var(--t-3); color: var(--l-ink); }
@@ -139,3 +136,7 @@
   .ql .cn-head > :is(:nth-child(3), :nth-child(4), :nth-child(7)), .ql .cn-row > :is(:nth-child(3), :nth-child(4), :nth-child(7)) { display: none; }
   .ql .ql-name i { display: inline; }
 }
+
+#dns-facts:empty, #dns-actions:empty { display: none; }
+.ui-ph__meta:has(> #dns-facts:empty), .ui-ph__actions:has(> #dns-actions:empty) { display: none; }
+.ui-ph--actions:has(> .ui-ph__actions:has(> #dns-actions:empty)) { grid-template-columns: minmax(0, 1fr); }

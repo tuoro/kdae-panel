@@ -1,1 +1,0 @@
-import{H as e,X as t,dt as n}from"./index-Du-HcRZI.js";var r=Symbol(`dnsHeader`);function i(){let e={facts:n([]),cacheBusy:n(!1),cacheDone:n(``)};return t(r,e),e}function a(){let t=e(r);if(!t)throw Error(`DNS 页头只能在 DNS 页里用`);return t}export{i as n,a as t};

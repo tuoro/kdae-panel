@@ -1,5 +1,6 @@
 import type { DNSQueryResponse, DNSQueryResult } from '../types/api'
 import { dnsResult } from './dnsLog'
+import { formatElapsedMs } from './format'
 
 export type DNSResolveType = 'A' | 'AAAA'
 
@@ -61,7 +62,7 @@ function ruleText(rule: readonly DNSResolveType[] | undefined): string {
 /** 把一行解析结果翻成视图要的 A、AAAA、耗时和规则标注。 */
 export function resolveRowView(row: DNSResolveRow): DNSResolveRowView {
   if (row.state === 'pending') {
-    return { a: { ...PENDING }, aaaa: { ...PENDING }, elapsed: '', rule: '' }
+    return { a: { ...PENDING }, aaaa: { ...PENDING }, elapsed: '', rule: ruleText(row.rule) }
   }
   if (row.state === 'error') {
     return {
@@ -81,7 +82,7 @@ export function resolveRowView(row: DNSResolveRow): DNSResolveRowView {
   return {
     a: typeView(response, 'A'),
     aaaa: typeView(response, 'AAAA'),
-    elapsed: times.length ? `${Math.round(Math.max(...times))} ms` : '',
+    elapsed: times.length ? formatElapsedMs(Math.max(...times)) : '',
     rule: ruleText(row.rule),
   }
 }

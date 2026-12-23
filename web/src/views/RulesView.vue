@@ -17,6 +17,7 @@ import RuleList from '../components/config/RuleList.vue'
 import RuleTest from '../components/config/RuleTest.vue'
 import SectionPlans from '../components/config/SectionPlans.vue'
 import { useAPINotice } from '../composables/useAPINotice'
+import { isAPINoticeProblem } from '../utils/apiNotice'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useEditing } from '../composables/useEditing'
 import { useRuleHitFocus } from '../composables/useRuleHitFocus'
@@ -45,7 +46,7 @@ const view = computed(() => {
 })
 const highlight = computed(() => view.value ? ruleTestHighlight(view.value, rules.rows, rules.fallback, dirty.value) : { index: null, stale: false })
 const port = computed(() => test.result.value?.target.port ?? 443)
-const apiFailure = computed(() => test.failure.value && ['dae_api_disabled', 'dae_api_unreachable', 'dae_api_unsupported'].includes(test.failure.value.code) ? test.failure.value : null)
+const apiFailure = computed(() => isAPINoticeProblem(test.failure.value) ? test.failure.value : null)
 const api = useAPINotice(apiFailure, test.run, {
   without: '无法测试规则，但仍可编辑。',
   unsupported: '当前 dae 不支持规则测试，请升级。',

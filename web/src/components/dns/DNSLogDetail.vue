@@ -5,6 +5,7 @@ import { X } from '@lucide/vue'
 import type { DNSRecord } from '../../types/api'
 import { dnsResult, dnsSource } from '../../utils/dnsLog'
 import { formatLogTime } from '../../utils/logs'
+import { formatElapsedMs } from '../../utils/format'
 
 const props = defineProps<{
   record: DNSRecord
@@ -27,12 +28,9 @@ const ttlText = computed(() => ttl.value === null ? '' : `${props.record.cached 
 const meta = computed(() => [
   props.record.type,
   `来自 ${props.record.client || '—'}`,
-  formatLogTime(props.record.at, new Date(props.record.at)),
+  formatLogTime(props.record.at),
 ].join(' · '))
 
-function elapsedText(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} 秒` : `${Math.round(ms)} ms`
-}
 </script>
 
 <template>
@@ -60,7 +58,7 @@ function elapsedText(ms: number): string {
       </div>
       <div class="cn-detail__fact">
         <span class="ui-lbl">耗时</span>
-        <b>{{ elapsedText(record.elapsedMs) }}</b>
+        <b>{{ formatElapsedMs(record.elapsedMs) }}</b>
         <small v-if="ttlText">{{ ttlText }}</small>
       </div>
     </div>

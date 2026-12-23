@@ -34,14 +34,11 @@ export function dnsLogFacts(records: readonly DNSRecord[], cacheEntries: number 
   const facts: UiFact[] = [{ label: '最近查询', value: count(records.length), hideMobile: true }]
   if (records.length) {
     const cached = records.filter((record) => record.cached).length
-    facts.push({ label: '缓存命中', value: `${Math.round((cached / records.length) * 100)}%` })
+    const value = `${Math.round((cached / records.length) * 100)}%`
+    facts.push({ label: '缓存命中', value, lead: '缓存命中' })
   }
-  facts.push({ label: '失败', value: count(records.filter(failed).length) })
+  const failedValue = count(records.filter(failed).length)
+  facts.push({ label: '失败', value: failedValue, lead: '失败' })
   if (cacheEntries !== null) facts.push({ label: '缓存', value: count(cacheEntries), hideMobile: true })
   return facts
-}
-
-/** 列表一次只画前 limit 条，滚到底再加。 */
-export function dnsLogPage(records: readonly DNSRecord[], limit: number): DNSRecord[] {
-  return records.slice(0, limit)
 }

@@ -42,9 +42,7 @@ describe('useDNSLog', () => {
     expect(log.records.value).toEqual([])
     expect(log.waiting.value).toEqual([])
     expect(log.loaded.value).toBe(false)
-    expect(log.error.value).toBe('')
     expect(log.failure.value).toBeNull()
-    expect(log.hasNew.value).toBe(false)
     expect(DNS_LOG_LIMIT).toBe(1000)
     expect(DNS_LOG_PAGE).toBe(200)
 
@@ -55,13 +53,12 @@ describe('useDNSLog', () => {
     expect(ids(log.records.value)).toEqual(ids([make(3), make(2), make(1)]))
     expect(log.waiting.value).toEqual([])
     expect(log.loaded.value).toBe(true)
-    expect(log.error.value).toBe('')
   })
 
-  it('之后用最新一条的 id 接上，新记录在前并去重', async () => {
+  it('之后用最新一条的 id 接上，新记录在前', async () => {
     getJSON
       .mockResolvedValueOnce(page(true, [make(3), make(2)]))
-      .mockResolvedValueOnce(page(false, [make(5), make(4), make(3)]))
+      .mockResolvedValueOnce(page(false, [make(5), make(4)]))
     const log = useDNSLog()
     await log.poll()
     await log.poll()
@@ -69,7 +66,6 @@ describe('useDNSLog', () => {
     expect(getJSON.mock.calls[1]?.[0]).toBe('/api/v1/dae/dns/log?after=2026-12-23T23%3A15%3A56Z%3Adl_3')
     expect(ids(log.records.value)).toEqual(ids([make(5), make(4), make(3), make(2)]))
     expect(log.waiting.value).toEqual([])
-    expect(log.hasNew.value).toBe(false)
   })
 
   it('不在顶部时新记录进 waiting，不打断正在看的列表；后续 after 用 waiting[0]', async () => {
@@ -84,7 +80,7 @@ describe('useDNSLog', () => {
 
     expect(ids(log.records.value)).toEqual(ids([make(3), make(2), make(1)]))
     expect(ids(log.waiting.value)).toEqual(ids([make(5), make(4)]))
-    expect(log.hasNew.value).toBe(true)
+    expect(log.waiting.value.length).toBeGreaterThan(0)
 
     await log.poll()
     expect(getJSON.mock.calls[2]?.[0]).toBe(logPath(make(5).id))
@@ -94,7 +90,6 @@ describe('useDNSLog', () => {
     log.applyWaiting()
     expect(ids(log.records.value)).toEqual(ids([make(6), make(5), make(4), make(3), make(2), make(1)]))
     expect(log.waiting.value).toEqual([])
-    expect(log.hasNew.value).toBe(false)
     expect(log.atTop.value).toBe(true)
   })
 
@@ -107,13 +102,12 @@ describe('useDNSLog', () => {
     await log.poll()
     log.atTop.value = false
     await log.poll()
-    expect(log.hasNew.value).toBe(true)
+    expect(log.waiting.value.length).toBeGreaterThan(0)
 
     await log.poll()
 
     expect(ids(log.records.value)).toEqual(ids([make(9), make(8)]))
     expect(log.waiting.value).toEqual([])
-    expect(log.hasNew.value).toBe(false)
     expect(log.atTop.value).toBe(false)
   })
 
@@ -173,12 +167,10 @@ describe('useDNSLog', () => {
 
     expect(ids(log.records.value)).toEqual(ids([make(2), make(1)]))
     expect(log.waiting.value).toEqual([])
-    expect(log.error.value).toBe('dae API 没有开启')
     expect(log.failure.value).toEqual({ code: 'dae_api_disabled', message: 'dae API 没有开启' })
     expect(log.loaded.value).toBe(true)
 
     await log.poll()
-    expect(log.error.value).toBe('')
     expect(log.failure.value).toBeNull()
     expect(ids(log.records.value)).toEqual(ids([make(2), make(1)]))
   })
@@ -189,7 +181,6 @@ describe('useDNSLog', () => {
     await log.poll()
 
     expect(log.loaded.value).toBe(true)
-    expect(log.error.value).toBe('读取 DNS 查询日志失败')
     expect(log.failure.value).toEqual({ code: '', message: '读取 DNS 查询日志失败' })
     expect(log.records.value).toEqual([])
   })

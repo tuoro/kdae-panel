@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watchEffect } from 'vue'
+import { computed } from 'vue'
 import { Plus } from '@lucide/vue'
 import UiCard from '../components/ui/UiCard.vue'
-import type { UiFact } from '../components/ui/UiFacts.vue'
+import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import EditSplit from '../components/config/EditSplit.vue'
 import FixedTTL from '../components/config/FixedTTL.vue'
 import RuleEditor from '../components/config/RuleEditor.vue'
 import RuleList from '../components/config/RuleList.vue'
+import SectionPlans from '../components/config/SectionPlans.vue'
 import SettingRow from '../components/config/SettingRow.vue'
 import Unparsed from '../components/config/Unparsed.vue'
 import UpstreamEditor from '../components/config/UpstreamEditor.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useEditing } from '../composables/useEditing'
-import { injectDNSHeader } from '../composables/useDNSHeader'
 import { useEntries } from '../composables/useEntries'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { useRules } from '../composables/useRules'
@@ -41,14 +41,14 @@ const facts = computed<UiFact[]>(() => [
   { label: '上游', value: `${upstreams.value.length} 个`, lead: '上游' },
   ...lists.map((list) => ({ label: list.rules.set.noun, value: `${list.rules.rows.length} 条`, lead: list.rules.set.noun })),
 ])
-const header = injectDNSHeader()
-header.resetEditing = () => { key.value = '' }
-watchEffect(() => { header.facts.value = facts.value })
-onBeforeUnmount(() => { header.resetEditing = undefined })
 </script>
 
 <template>
   <div class="cf">
+    <Teleport v-if="!loading" defer to="#dns-facts"><UiFacts :facts="facts" /></Teleport>
+    <Teleport v-if="!loading" defer to="#dns-actions">
+      <SectionPlans kind="dns" replaces="DNS 设置" :phone="phone" @applied="key = ''" />
+    </Teleport>
     <UiCard v-if="loading" flush><UiSkeleton :lines="8" label="正在读取 DNS 设置" /></UiCard>
     <EditSplit v-else :open="Boolean(rules || upstream)" :label="rules?.editor?.title ?? upstreamTitle" @close="edit('')">
       <UiCard flush class="cf-card">

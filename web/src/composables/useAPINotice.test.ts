@@ -47,10 +47,10 @@ describe('useAPINotice', () => {
 
     failure.value = { code: 'dae_api_disabled', message: '没有开启' }
     await nextTick()
-    expect(notice.value).toEqual({ text: options.checking })
+    expect(notice.value).toEqual({ text: options.checking, reason: 'checking' })
     await flush()
     expect(getJSON).toHaveBeenCalledExactlyOnceWith('/api/v1/connections', { timeoutMs: SLOW_POLL_TIMEOUT_MS })
-    expect(notice.value).toEqual({ text: `dae 的 API 没有开启，${options.without}`, action: 'enable' })
+    expect(notice.value).toEqual({ text: `dae 的 API 没有开启，${options.without}`, action: 'enable', reason: 'disabled' })
     expect(actionLabel.value).toBe('开启 API')
 
     vi.mocked(getJSON).mockResolvedValueOnce(connections({ nativeApi: { supported: false, enabled: true, reachable: false } }))
@@ -58,7 +58,7 @@ describe('useAPINotice', () => {
     await nextTick()
     await flush()
     expect(getJSON).toHaveBeenCalledTimes(2)
-    expect(notice.value).toEqual({ text: `配置里已经开启 API，重启 dae 后生效。现在${options.without}`, action: 'enable' })
+    expect(notice.value).toEqual({ text: `配置里已经开启 API，重启 dae 后生效。现在${options.without}`, action: 'enable', reason: 'restart' })
     expect(actionLabel.value).toBe('重启 dae')
   })
 
@@ -69,7 +69,7 @@ describe('useAPINotice', () => {
     failure.value = { code: 'dae_api_unreachable', message: '连接被拒绝' }
     await nextTick()
     await flush()
-    expect(notice.value).toEqual({ text: `${options.failed}：连接被拒绝`, action: 'retry' })
+    expect(notice.value).toEqual({ text: `${options.failed}：连接被拒绝`, action: 'retry', reason: 'failed' })
   })
 
   it('确认开启后把失败原因交给 enableError，并重读一次', async () => {
