@@ -3,10 +3,8 @@ import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: (to, from, savedPosition) => {
-    if (to.path === from.path || to.hash) return savedPosition || false
-    return savedPosition || { top: 0 }
-  },
+  // 换页回到顶部；带行号的地址由编辑器自己滚过去
+  scrollBehavior: (to, from) => to.path !== from.path && !to.hash && { top: 0 },
   routes: [
     ...(import.meta.env.DEV ? [{ path: '/ui', name: 'ui-kit', component: () => import('../views/UiKitView.vue'), meta: { public: true, title: '组件清单' } }] : []),
     {

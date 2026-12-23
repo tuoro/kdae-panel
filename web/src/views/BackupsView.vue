@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { Info, Plus, TriangleAlert } from '@lucide/vue'
+import { Archive, Info, Plus, TriangleAlert } from '@lucide/vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
@@ -21,6 +21,7 @@ const confirm = useConfirm()
 const phone = useMobileViewport(640)
 const loading = ref(true)
 const backups = ref<ConfigBackup[]>([])
+const loadError = ref('')
 const listError = ref('')
 const listNotice = ref('')
 const preview = ref<ConfigBackupPreview | null>(null)
@@ -69,16 +70,11 @@ async function run(
 
 async function loadBackups(): Promise<void> {
   loading.value = true
+  loadError.value = ''
   try {
     backups.value = await getJSON<ConfigBackup[]>('/api/v1/config/backups')
-    if (selected.value !== null) {
-      const available = new Set(backups.value.map((backup) => backup.id))
-      selected.value = backups.value.length
-        ? new Set([...selected.value].filter((id) => available.has(id)))
-        : null
-    }
   } catch (error) {
-    listError.value = messageOf(error, '读取备份失败')
+    loadError.value = messageOf(error, '读取备份失败')
   } finally {
     loading.value = false
   }
@@ -137,10 +133,6 @@ function openEditor(backup?: ConfigBackup): void {
   editor.value = { id: backup?.id || '', name: backup?.name || '', note: backup?.note || '' }
 }
 
-function openNewBackup(): void {
-  openEditor()
-}
-
 async function saveMetadata(): Promise<void> {
   const current = editor.value
   if (!current) return
@@ -148,8 +140,6 @@ async function saveMetadata(): Promise<void> {
   const note = current.note.trim()
   editorError.value = ''
   if (!name) { editorError.value = '请填写名称'; return }
-  if (name.length > 80) { editorError.value = '名称最多 80 个字符'; return }
-  if (note.length > 500) { editorError.value = '备注最多 500 个字符'; return }
   await run('meta', '保存备份失败', async () => {
     if (current.id) {
       await putJSON<ConfigBackup>(`/api/v1/config/backups/${encodeURIComponent(current.id)}`, { name, note })
@@ -239,7 +229,6 @@ async function confirmBatchDelete(): Promise<void> {
 }
 
 async function deleteBackups(ids: string[]): Promise<void> {
-  if (!ids.length) return
   const batch = selected.value !== null
   clearMessages()
   await run('delete', '删除备份失败', async () => {
@@ -313,9 +302,9 @@ onMounted(() => { void loadBackups() })
       <template v-else>
         <template v-if="!phone">
           <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy !== ''" @click="chooseImport">导入</button>
-          <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy !== ''" @click="openNewBackup">备份现在的配置</button>
+          <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy !== ''" @click="openEditor()">备份现在的配置</button>
         </template>
-        <button v-else class="ui-icon-btn" type="button" aria-label="备份现在的配置" title="备份现在的配置" :disabled="busy !== ''" @click="openNewBackup"><Plus :size="16" aria-hidden="true" /></button>
+        <button v-else class="ui-icon-btn" type="button" aria-label="备份现在的配置" title="备份现在的配置" :disabled="busy !== ''" @click="openEditor()"><Plus :size="16" aria-hidden="true" /></button>
         <UiMenu :items="headerMenuItems" label="更多备份操作" @select="onHeaderMenu" />
       </template>
     </Teleport>
@@ -323,7 +312,6 @@ onMounted(() => { void loadBackups() })
 
     <p v-if="listError" class="ui-notice ui-notice--err cf-list-notice" role="alert">
       <TriangleAlert :size="16" aria-hidden="true" /><span>{{ listError }}</span>
-      <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="loadBackups">重试</button>
     </p>
     <p v-else-if="listNotice" class="ui-notice ui-notice--off cf-list-notice">
       <Info :size="16" aria-hidden="true" /><span>{{ listNotice }}</span>
@@ -333,7 +321,10 @@ onMounted(() => { void loadBackups() })
       <div v-if="isSelecting && backups.length" class="bk-all">
         <label><input ref="allCheck" type="checkbox" :checked="allSelected" @change="toggleAll"><span>全选</span></label>
       </div>
-      <UiSkeleton v-if="loading" :lines="6" label="正在读取备份" />
+      <UiSkeleton v-if="loading && !backups.length" :lines="6" label="正在读取备份" />
+      <UiEmpty v-else-if="loadError" :icon="TriangleAlert" title="读取备份失败" :desc="loadError">
+        <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="loadBackups">重试</button>
+      </UiEmpty>
       <div v-else-if="backups.length" class="bk-list">
         <div v-for="row in backups" :key="row.id" class="bk-row" :class="{ 'is-selecting': isSelecting }">
           <input v-if="isSelecting" class="bk-check" type="checkbox" :checked="isSelected(row.id)" :aria-label="`选择 ${row.name || '自动备份'}`" @change="toggleSelection(row.id)">
@@ -346,9 +337,7 @@ onMounted(() => { void loadBackups() })
           <UiMenu v-if="!isSelecting" :items="backupMenuItems()" :label="`${row.name || '自动备份'} 的操作`" size="sm" @select="(value) => onBackupMenu(row, value)" />
         </div>
       </div>
-      <UiEmpty v-else :icon="TriangleAlert" :title="listError ? '读取备份失败' : '还没有备份'" :desc="listError || '备份现在的配置，或导入已有的配置包。'">
-        <button v-if="listError" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="loadBackups">重试</button>
-      </UiEmpty>
+      <UiEmpty v-else :icon="Archive" title="还没有备份" desc="备份现在的配置，或导入已有的配置包。" />
     </UiCard>
 
     <UiSheet :open="preview !== null" label="对比备份" @close="preview = null">

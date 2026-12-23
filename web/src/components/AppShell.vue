@@ -60,19 +60,16 @@ const mobileNav: Array<{ to: string; label: string; icon: Component; section: st
   })),
 ]
 const allItems = navGroups.flatMap((group) => group.items)
-function matchesPath(itemPath: string): boolean {
-  if (itemPath === '/') return route.path === '/'
-  return route.path === itemPath || route.path.startsWith(`${itemPath}/`)
-}
-const currentNavItem = computed(() => allItems.find((item) => matchesPath(item.to)) ?? null)
-const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => matchesPath(item.to))) ?? null)
-const sectionTabValue = computed(() => activeSection.value?.items.find((item) => matchesPath(item.to))?.to ?? '')
+// 子页面（如 /config/backups）算在它的上级里
+const currentNavItem = computed(() => allItems.find((item) => route.path === item.to || route.path.startsWith(`${item.to}/`)) ?? null)
+const currentTo = computed(() => currentNavItem.value?.to ?? '')
+const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => item.to === currentTo.value)) ?? null)
 const sectionTabItems = computed<UiTabItem[]>(() => activeSection.value?.items.map((item) => ({ value: item.to, label: item.label })) ?? [])
 const username = computed(() => auth.user?.username || '')
 const initial = computed(() => username.value.slice(0, 1).toUpperCase())
 
 function isMobileCurrent(item: (typeof mobileNav)[number]): boolean {
-  return item.section ? activeSection.value?.label === item.section : matchesPath(item.to)
+  return item.section ? activeSection.value?.label === item.section : item.to === currentTo.value
 }
 
 const signingOut = ref(false)
@@ -152,7 +149,7 @@ onBeforeUnmount(() => {
       <nav class="desktop-nav" aria-label="主导航">
         <template v-for="group in navGroups" :key="group.label || 'main'">
           <span v-if="group.label" class="nav-label">{{ group.label }}</span>
-          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" :class="{ 'nav-active': matchesPath(item.to) }" :aria-current="matchesPath(item.to) ? 'page' : undefined">
+          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" :aria-current="item.to === currentTo ? 'page' : undefined">
             <component :is="item.icon" :size="16" aria-hidden="true" /><span>{{ item.label }}</span>
           </RouterLink>
         </template>
@@ -199,7 +196,7 @@ onBeforeUnmount(() => {
 
     <div class="workspace">
       <div v-if="activeSection" class="shell-section-tabs">
-        <UiTabs :model-value="sectionTabValue" :items="sectionTabItems" :label="`${activeSection.label}子页面`" @update:model-value="(value) => void router.push(value)" />
+        <UiTabs :model-value="currentTo" :items="sectionTabItems" :label="`${activeSection.label}子页面`" @update:model-value="(value) => void router.push(value)" />
       </div>
       <main id="main-content" class="workspace__main" tabindex="-1">
         <RouterView />

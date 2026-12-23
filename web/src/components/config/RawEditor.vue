@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 const props = withDefaults(defineProps<{ modelValue: string; ariaLabel?: string; errorLine?: number | null }>(), {
@@ -10,112 +10,52 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const route = useRoute()
 const router = useRouter()
 const input = ref<HTMLTextAreaElement | null>(null)
-const code = ref<HTMLElement | null>(null)
-const lines = () => props.modelValue.split('\n')
+const lines = computed(() => props.modelValue.split('\n'))
 
-type Segment = { text: string; kind: 'plain' | 'key' | 'punct' | 'comment' }
+// 行首的键、注释、标点、带引号的值、其余文字。只用字重和墨色区分，不用彩色（规范 3.9）。
+const TOKENS = /(^\s*[A-Za-z_][\w.-]*(?=\s*:))|(#.*)|([{}()[\]:,]+)|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^#"'{}()[\]:,]+/g
 
-/** 一行切成片段，只用墨色深浅和字重：注释变浅，键加粗，标点变浅。 */
-function tokenizeLine(line: string): Segment[] {
-  if (!line) return [{ text: '\u200b', kind: 'plain' }]
-  let end = line.length
-  let quote = ''
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index]
-    if (quote) {
-      if (char === quote && line[index - 1] !== '\\') quote = ''
-    } else if (char === '"' || char === "'") {
-      quote = char
-    } else if (char === '#') {
-      end = index
-      break
-    }
-  }
-  const body = line.slice(0, end)
-  const segments: Segment[] = []
-  let index = 0
-  const key = body.match(/^(\s*)([A-Za-z_][\w.-]*)(?=\s*:)/)
-  if (key) {
-    if (key[1]) segments.push({ text: key[1], kind: 'plain' })
-    segments.push({ text: key[2], kind: 'key' })
-    index = key[0].length
-  }
-  let buffer = ''
-  let innerQuote = ''
-  const flush = () => {
-    if (buffer) segments.push({ text: buffer, kind: 'plain' })
-    buffer = ''
-  }
-  for (; index < body.length; index += 1) {
-    const char = body[index]
-    if (innerQuote) {
-      buffer += char
-      if (char === innerQuote && body[index - 1] !== '\\') innerQuote = ''
-    } else if (char === '"' || char === "'") {
-      buffer += char
-      innerQuote = char
-    } else if ('{}()[]:,'.includes(char)) {
-      flush()
-      segments.push({ text: char, kind: 'punct' })
-    } else {
-      buffer += char
-    }
-  }
-  flush()
-  if (end < line.length) segments.push({ text: line.slice(end), kind: 'comment' })
-  return segments
+function tokenize(line: string) {
+  return Array.from(line.matchAll(TOKENS), ([text, key, comment, punct]) => ({
+    text, tag: key ? 'b' : comment || punct ? 'i' : 'span',
+  }))
 }
 
-function onInput(event: Event): void {
-  emit('update:modelValue', (event.target as HTMLTextAreaElement).value)
+function reveal(line: number): void {
+  const field = input.value
+  if (!field) return
+  const target = Math.min(Math.max(line, 1), lines.value.length)
+  const offset = lines.value.slice(0, target - 1).reduce((sum, text) => sum + text.length + 1, 0)
+  field.focus({ preventScroll: true })
+  field.setSelectionRange(offset, offset)
+  field.parentElement?.querySelector(`[data-line="${target}"]`)?.scrollIntoView({ block: 'center' })
 }
 
-function jumpToLine(raw: number): void {
-  const all = lines()
-  const line = Math.min(Math.max(raw, 1), all.length)
-  let offset = 0
-  for (let index = 0; index < line - 1; index += 1) offset += all[index].length + 1
-  void nextTick(() => {
-    const field = input.value
-    if (!field) return
-    field.focus({ preventScroll: true })
-    field.setSelectionRange(offset, offset)
-    code.value?.querySelector<HTMLElement>(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
-    field.setSelectionRange(offset, offset)
-  })
-}
-
-watch(() => route.hash, (hash) => {
-  const match = hash.match(/^#L(\d+)$/)
-  if (!match) return
-  void nextTick(() => {
-    jumpToLine(Number(match[1]))
-    void router.replace({ path: route.path, query: route.query, hash: '' })
-  })
+// 地址里的 #L21 只用一次：跳完就清掉，同一行才能再跳。
+watch(() => route.hash, async (hash) => {
+  const line = hash.match(/^#L(\d+)$/)?.[1]
+  if (!line) return
+  await nextTick()
+  reveal(Number(line))
+  void router.replace({ query: route.query, hash: '' })
 }, { immediate: true })
 </script>
 
 <template>
-  <div ref="code" class="cf-code">
-    <div class="cf-code__rows" aria-hidden="true">
+  <div class="cf-code">
+    <div aria-hidden="true">
       <div
-        v-for="(line, index) in props.modelValue.split('\n')" :key="index" v-memo="[line, index, errorLine === index + 1]"
+        v-for="(line, index) in lines" :key="index" v-memo="[line, errorLine === index + 1]"
         class="cf-code__row" :class="{ 'is-error': errorLine === index + 1 }" :data-line="index + 1"
       >
         <span class="cf-ln">{{ index + 1 }}</span>
-        <span class="cf-tx">
-          <template v-for="(part, partIndex) in tokenizeLine(line)" :key="partIndex">
-            <b v-if="part.kind === 'key'">{{ part.text }}</b>
-            <i v-else-if="part.kind === 'punct'" class="p">{{ part.text }}</i>
-            <i v-else-if="part.kind === 'comment'">{{ part.text }}</i>
-            <template v-else>{{ part.text }}</template>
-          </template>
-        </span>
+        <span class="cf-tx"><component :is="part.tag" v-for="(part, order) in tokenize(line)" :key="order">{{ part.text }}</component></span>
       </div>
     </div>
     <textarea
       ref="input" class="cf-input" :value="modelValue" :aria-label="ariaLabel" :aria-invalid="errorLine ? true : undefined"
-      spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="soft" @input="onInput"
+      spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+      @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     />
   </div>
 </template>

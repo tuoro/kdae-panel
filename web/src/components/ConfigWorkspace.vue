@@ -30,7 +30,7 @@ const diffOpen = ref(false)
 const savebarOpen = computed(() => !loadError.value && !loading.value && (dirty.value || status.value.kind !== 'idle'))
 const busy = computed(() => status.value.kind === 'validating' || status.value.kind === 'saving')
 const disabled = computed(() => busy.value || status.value.kind === 'saved')
-const rejected = computed(() => status.value.kind === 'rejected' && Boolean(status.value.line))
+const errorLine = computed(() => status.value.kind === 'rejected' ? status.value.line : undefined)
 const saveDisabled = computed(() => disabled.value || status.value.kind === 'rejected')
 const isError = computed(() => status.value.kind === 'rejected' || status.value.kind === 'failed')
 
@@ -57,10 +57,6 @@ function onMenu(value: string): void {
   if (value === 'save') void save(false)
   else if (value === 'discard') void discardWithConfirm()
   else if (value === 'validate') void validate()
-}
-
-async function goToLine(line: number): Promise<void> {
-  await router.push({ path: '/config', hash: `#L${line}` })
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
@@ -139,7 +135,7 @@ onMounted(() => { void load() })
             <button class="ui-btn ui-btn--secondary" type="button" :disabled="loading" @click="reloadConfig">重新读取</button>
           </template>
           <template v-else>
-            <button v-if="rejected" class="ui-btn ui-btn--secondary" type="button" @click="status.kind === 'rejected' && status.line && goToLine(status.line)">去看看</button>
+            <button v-if="errorLine" class="ui-btn ui-btn--secondary" type="button" @click="router.push({ path: '/config', hash: `#L${errorLine}` })">去看看</button>
             <UiMenu :items="menuItems" label="更多保存操作" @select="onMenu" />
             <button v-if="!phone" class="ui-btn ui-btn--secondary" type="button" :disabled="disabled" @click="discardWithConfirm">放弃修改</button>
             <button v-if="!phone" class="ui-btn ui-btn--secondary" type="button" :disabled="disabled" @click="validate">校验</button>

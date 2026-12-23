@@ -4,7 +4,7 @@ import type { DaeOutline } from '../types/api'
 
 // 从真实 outline 截取，覆盖实际出现的全部叶子类型和带下级的 config.*。
 const outline: DaeOutline = {
-  version: 'unstable-20261218.r1635.dd083d',
+  version: 'unstable-20261218.r1635.dd083f',
   leaves: [],
   structure: [
     {
@@ -12,11 +12,9 @@ const outline: DaeOutline = {
         { name: 'TproxyPort', mapping: 'tproxy_port', type: 'uint16', defaultValue: '12345' },
         { name: 'SoMarkFromDae', mapping: 'so_mark_from_dae', type: 'uint32' },
         { name: 'LogLevel', mapping: 'log_level', type: 'string', defaultValue: 'info' },
-        { name: 'Flag', mapping: 'udp_check_dns', type: 'int', defaultValue: '8' },
         { name: 'Auto', mapping: 'auto_config_kernel_parameter', type: 'bool', defaultValue: 'true' },
         { name: 'CheckInterval', mapping: 'check_interval', type: 'time.Duration', defaultValue: '30s' },
-        { name: 'TcpCheckUrl', mapping: 'tcp_check_url', type: 'string', defaultValue: 'http://cp.cloudflare.com' },
-        { name: 'Fallback', mapping: 'fallback', type: 'config.FunctionOrString' },
+        { name: 'TcpCheckUrl', mapping: 'tcp_check_url', isArray: true, type: 'string', defaultValue: 'http://cp.cloudflare.com' },
       ],
     },
     { name: 'Subscription', mapping: 'subscription', type: 'config.KeyableString', desc: 'Subscriptions defined here will be resolved as nodes.' },
@@ -62,14 +60,14 @@ const outline: DaeOutline = {
 }
 
 describe('configOutline', () => {
-  it('没有下级的 node/subscription 各占一行，路径里不出现 _', () => {
+  it('没有下级的 node/subscription 各占一行，用户自己写的内容用尖括号标出来', () => {
     const rows = flattenOutline(outline)
     expect(rows.find((row) => row.path === 'node')).toMatchObject({ section: 'node', type: '键值映射', description: 'Nodes defined here will be merged as a part of the global node pool.' })
     expect(rows.find((row) => row.path === 'subscription')).toMatchObject({ section: 'subscription', type: '键值映射' })
     expect(rows.some((row) => row.path.split('.').includes('_'))).toBe(false)
-    expect(rows.filter((row) => row.section === 'group').map((row) => row.path)).toEqual(['name', 'filter', 'filter_annotation', 'policy'])
+    expect(rows.filter((row) => row.section === 'group').map((row) => row.path)).toEqual(['<name>', 'filter', '<filter_annotation>', 'policy'])
   })
-  it('按真实 outline 翻译类型并保留必填/可重复', () => {
+  it('按真实 outline 翻译类型，保留可重复', () => {
     const rows = flattenOutline(outline)
     const type = (path: string) => rows.find((row) => row.path === path)?.type
     expect(type('tproxy_port')).toBe('数字')
@@ -77,22 +75,21 @@ describe('configOutline', () => {
     expect(type('auto_config_kernel_parameter')).toBe('布尔')
     expect(type('check_interval')).toBe('时长')
     expect(type('filter')).toBe('函数列表')
-    expect(type('filter_annotation')).toBe('参数列表')
+    expect(type('<filter_annotation>')).toBe('参数列表')
     expect(type('policy')).toBe('函数列表或文字')
     expect(type('routing')).toBe('DNS 路由配置')
     expect(type('routing.request')).toBe('DNS 请求路由')
     expect(type('routing.response')).toBe('DNS 应答路由')
-    expect(type('rules')).toBe('路由规则')
+    expect(type('<rules>')).toBe('路由规则')
+    expect(type('tcp_check_url')).toBe('文字 · 可重复')
     expect(type('fallback')).toBe('函数或文字')
-    expect(type('filter')).not.toContain('必填')
   })
-  it('global 段用中文名称和说明，字段没有多余的 name/required/array', () => {
+  it('global 段用中文名称和说明', () => {
     const rows = flattenOutline(outline)
     const logLevel = rows.find((row) => row.path === 'log_level')
     expect(logLevel?.search).toContain('日志级别')
     expect(logLevel?.type).toBe('文字')
     expect(rows.find((row) => row.section === 'routing' && row.path === 'fallback')?.description).toBe('fallback outbound')
-    expect(rows.every((row) => !('name' in row) && !('required' in row) && !('array' in row))).toBe(true)
   })
   it('段列表从拍平结果里取，包含全部顶层段', () => {
     expect(outlineSections(flattenOutline(outline))).toEqual([

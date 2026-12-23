@@ -1,5 +1,5 @@
 import type { DaeOutline, OutlineElement } from '../types/api'
-import { GLOBAL_FIELD_GROUPS, type GlobalField } from './global'
+import { GLOBAL_FIELD_GROUPS } from './global'
 
 export interface ConfigField {
   section: string
@@ -28,70 +28,40 @@ const TYPE_LABELS: Record<string, string> = {
   'config.DnsResponseRouting': 'DNS 应答路由',
 }
 
-const globalFields = new Map<string, GlobalField>()
-for (const group of GLOBAL_FIELD_GROUPS) {
-  for (const field of group.fields) globalFields.set(field.key, field)
-}
-
-function translatedType(type: string): string {
-  const value = type.trim()
-  if (!value) return ''
-  return TYPE_LABELS[value] ?? value
-}
+const globalFields = new Map(GLOBAL_FIELD_GROUPS.flatMap((group) => group.fields.map((field) => [field.key as string, field])))
 
 function typeLabel(node: OutlineElement): string {
-  const parts: string[] = []
-  const type = translatedType(node.type || '')
-  if (type) parts.push(type)
-  if (node.required) parts.push('必填')
-  if (node.isArray) parts.push('可重复')
-  return parts.join(' · ') || '—'
+  const type = node.type || ''
+  return [TYPE_LABELS[type] ?? type, node.required && '必填', node.isArray && '可重复'].filter(Boolean).join(' · ') || '—'
 }
 
+/** `_` 是由用户自己写的内容（组名、规则），不是能照抄的键，用尖括号标出来。 */
 function keyOf(node: OutlineElement): string {
-  // `_` 表示任意写法的条目；用 dae 给出的字段名显示，不把下划线露给用户。
-  if (node.mapping === '_') return (node.name || '任意条目').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-  return node.mapping || node.name || ''
+  const name = node.name || ''
+  return node.mapping === '_' ? `<${name.replace(/(?<=[a-z])(?=[A-Z])/g, '_').toLowerCase()}>` : node.mapping || name
 }
 
-function visit(node: OutlineElement, section: string, parent: string, rows: ConfigField[]): void {
-  const key = keyOf(node)
-  const path = parent ? (key ? `${parent}.${key}` : parent) : key
-  if (key || node.desc || node.type) {
-    const translated = section === 'global' && node.mapping !== '_' ? globalFields.get(key) : undefined
-    const label = translated?.label || node.name || key
-    const description = translated?.description || node.desc || ''
-    const type = typeLabel(node)
-    const defaultValue = node.defaultValue ?? ''
-    const search = [path, node.name, node.desc, label, description, defaultValue, node.type, type]
-      .filter(Boolean).join(' ').toLowerCase()
-    rows.push({ section, path, type, defaultValue, description, search })
-  }
-  for (const child of node.structure ?? []) visit(child, section, path, rows)
+function visit(node: OutlineElement, section: string, path: string, rows: ConfigField[]): void {
+  const known = section === 'global' ? globalFields.get(path) : undefined
+  const type = typeLabel(node)
+  const defaultValue = node.defaultValue ?? ''
+  const description = known?.description || node.desc || ''
+  const search = [path, node.name, node.desc, known?.label, description, defaultValue, node.type, type].join(' ').toLowerCase()
+  rows.push({ section, path, type, defaultValue, description, search })
+  for (const child of node.structure ?? []) visit(child, section, `${path}.${keyOf(child)}`, rows)
 }
 
-/** 把 outline 拍平成字段表；根段不出行，没有下级的段（node/subscription）自己占一行。 */
+/** 把 outline 拍平成字段表；有下级的段不单独出行，没有下级的段（node、subscription）自己占一行。 */
 export function flattenOutline(outline: DaeOutline | null): ConfigField[] {
-  if (!outline) return []
   const rows: ConfigField[] = []
-  for (const section of outline.structure ?? []) {
-    const sectionKey = section.mapping || section.name || ''
-    if (!section.structure?.length) {
-      const type = typeLabel(section)
-      const defaultValue = section.defaultValue ?? ''
-      const description = section.desc || ''
-      const search = [sectionKey, section.name, description, defaultValue, section.type, type]
-        .filter(Boolean).join(' ').toLowerCase()
-      rows.push({ section: sectionKey, path: sectionKey, type, defaultValue, description, search })
-      continue
-    }
-    for (const child of section.structure) visit(child, sectionKey, '', rows)
+  for (const section of outline?.structure ?? []) {
+    const name = keyOf(section)
+    if (!section.structure?.length) visit(section, name, name, rows)
+    for (const child of section.structure ?? []) visit(child, name, keyOf(child), rows)
   }
   return rows
 }
 
 export function outlineSections(rows: ConfigField[]): Array<{ value: string; label: string }> {
-  return [...new Set(rows.map((row) => row.section))]
-    .filter(Boolean)
-    .map((value) => ({ value, label: value }))
+  return [...new Set(rows.map((row) => row.section))].map((value) => ({ value, label: value }))
 }

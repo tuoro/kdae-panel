@@ -23,7 +23,7 @@
 .cf-save-dock { position: sticky; z-index: 30; bottom: 0; margin: auto calc(var(--s-6) * -1) 0; padding-top: var(--s-6); pointer-events: none; }
 .cf-save-dock .ui-savebar { pointer-events: auto; padding: var(--s-3) var(--s-6); border: 0; border-top: 1px solid var(--l-hair); border-radius: 0; box-shadow: 0 -1px 0 var(--l-hair), var(--shadow-card); }
 .cf-save-dock .ui-menu-host > .ui-icon-btn, .cf-actions > .ui-icon-btn { border: 1px solid var(--l-line-strong); background: var(--l-surface); box-shadow: var(--shadow-xs); }
-.cf-save-dot { width: var(--size-dot); height: var(--size-dot); flex: 0 0 auto; border-radius: var(--r-full); background: var(--l-ink-2); }
+.cf-save-dot { width: var(--size-dot); height: var(--size-dot); flex: 0 0 auto; border-radius: var(--r-full); background: var(--l-ink); }
 .cf-save-error { color: var(--err-l); font-weight: var(--w-medium); }
 .cf-save-reason { min-width: 0; color: var(--l-ink-2); font-size: var(--t-2); overflow-wrap: anywhere; }
 .cf-save-count { padding: 0; border: 0; background: none; color: var(--l-ink); font: inherit; font-weight: var(--w-medium); text-decoration: underline; text-decoration-color: var(--l-edge-hover); text-underline-offset: 3px; cursor: pointer; }
@@ -31,20 +31,19 @@
 .cf-save-primary { min-width: 7rem; }
 html:has(.ui-savebar) { scroll-padding-bottom: 6rem; }
 
-/* 原文：行号/上色层和透明 textarea 叠在同一块区域，页面滚动，编辑器不设内部滚动。 */
+/* 原文：行号/上色层和透明 textarea 叠在同一块区域，页面滚动，编辑器不设内部滚动。
+   两层必须逐行对齐：iPhone 给 textarea 换了 line-break 和空格规则，这里改回来；上下内边距放在外层，
+   不用 :last-child，Safari 加行后不会撤掉旧的那条。行号底色用渐变画。 */
 .cf-editor-card { overflow: hidden; }
-.cf-code { position: relative; display: grid; min-width: 0; background: var(--l-surface); font-family: var(--f-mono); font-size: var(--t-2); line-height: 1.65; }
-.cf-code__rows { min-width: 0; }
+.cf-code { position: relative; min-width: 0; padding-block: var(--s-3); background: linear-gradient(90deg, var(--l-canvas) calc(4.5em - 1px), var(--l-hair) 0 4.5em, var(--l-surface) 0); font-family: var(--f-mono); font-size: var(--t-2); line-height: 1.65; }
 .cf-code__row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); }
-.cf-ln { padding: 0 var(--s-3) 0 var(--s-5); background: var(--l-canvas); color: var(--l-ink-3); text-align: right; white-space: pre; border-right: 1px solid var(--l-hair); user-select: none; -webkit-user-select: none; }
+.cf-ln { padding: 0 var(--s-3) 0 var(--s-5); color: var(--l-ink-3); text-align: right; white-space: pre; user-select: none; -webkit-user-select: none; }
 .cf-tx { padding: 0 var(--s-4); color: var(--l-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cf-tx b { font-weight: var(--w-medium); }
 .cf-tx i { color: var(--l-ink-3); font-style: normal; }
-.cf-code__row:first-child .cf-ln, .cf-code__row:first-child .cf-tx { padding-top: var(--s-3); }
-.cf-code__row:last-child .cf-ln, .cf-code__row:last-child .cf-tx { padding-bottom: var(--s-3); }
 .cf-code__row.is-error .cf-ln { color: var(--err-l); }
 .cf-code__row.is-error .cf-tx { text-decoration: underline wavy var(--err-l); text-underline-offset: 3px; }
-.cf-input { position: absolute; inset: 0 0 0 4.5em; width: calc(100% - 4.5em); height: 100%; box-sizing: border-box; margin: 0; padding: var(--s-3) var(--s-4); border: 0; border-radius: 0; background: none; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--l-ink); font: inherit; font-size: inherit; line-height: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; display: block; outline: none; }
+.cf-input { position: absolute; inset: 0 0 0 4.5em; width: calc(100% - 4.5em); height: 100%; box-sizing: border-box; margin: 0; padding: var(--s-3) var(--s-4); border: 0; border-radius: 0; background: none; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--l-ink); font: inherit; font-size: inherit; line-height: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; line-break: auto; -webkit-nbsp-mode: normal; resize: none; overflow: hidden; display: block; outline: none; }
 .cf-input::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 /* 备份 */
@@ -58,8 +57,9 @@ html:has(.ui-savebar) { scroll-padding-bottom: 6rem; }
 .bk-row.is-selecting { grid-template-columns: var(--h-md) minmax(0, 1fr); }
 .bk-row.is-selecting .bk-size, .bk-row.is-selecting .bk-compare, .bk-row.is-selecting .ui-menu-host { display: none; }
 .bk-main { min-width: 0; display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--l-ink); text-align: left; font: inherit; cursor: pointer; }
-.bk-main b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--l-ink); font-weight: var(--w-medium); font-size: var(--t-3); }
-.bk-main small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--l-ink-3); font-size: var(--t-2); }
+.bk-main b, .bk-main small { overflow-wrap: anywhere; }
+.bk-main b { color: var(--l-ink); font-weight: var(--w-medium); font-size: var(--t-3); }
+.bk-main small { color: var(--l-ink-3); font-size: var(--t-2); }
 .bk-size { color: var(--l-ink-2); text-align: right; font-size: var(--t-2); font-variant-numeric: tabular-nums; }
 
 /* 差异：规范 3.10 */
@@ -100,11 +100,10 @@ html:has(.ui-savebar) { scroll-padding-bottom: 6rem; }
 @media (max-width: 640px) {
   html:has(.ui-savebar) { scroll-padding-bottom: 12rem; }
   .cf-save-dock .ui-savebar { flex-wrap: nowrap; align-items: center; padding: var(--s-2) var(--s-4); gap: var(--s-2); }
-  .cf-save-dock .ui-savebar__status { flex: 1 1 auto; flex-wrap: nowrap; overflow: hidden; }
-  .cf-save-dock .ui-savebar__status small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cf-save-dock .ui-savebar__status { flex: 1 1 auto; }
   .cf-save-dock .ui-savebar__actions { flex: 0 0 auto; flex-wrap: nowrap; width: auto; }
   .cf-save-dock .ui-savebar--stacked { flex-wrap: wrap; }
-  .cf-save-dock .ui-savebar--stacked .ui-savebar__status { flex: 1 1 100%; flex-wrap: wrap; overflow: visible; }
+  .cf-save-dock .ui-savebar--stacked .ui-savebar__status { flex: 1 1 100%; }
   .cf-save-dock .ui-savebar--stacked .ui-savebar__actions { width: 100%; }
   .cf-save-dock .ui-savebar--stacked .ui-savebar__actions .ui-btn--primary { flex: 1 1 auto; }
   .cf-save-reason { flex-basis: 100%; }
