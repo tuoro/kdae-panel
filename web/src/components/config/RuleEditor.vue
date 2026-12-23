@@ -5,7 +5,7 @@ import UiMenu from '../ui/UiMenu.vue'
 import UiSelect, { type UiSelectOption } from '../ui/UiSelect.vue'
 import UiSwitch from '../ui/UiSwitch.vue'
 import { PASS_ON } from '../../utils/routing'
-import { checkValues, formatRule, readForm, singleRule, splitValues, type ConditionKind, type Outbound } from '../../utils/rules'
+import { checkValues, formatRule, parseOutbound, readForm, singleRule, splitValues, type ConditionKind, type Outbound } from '../../utils/rules'
 
 const props = defineProps<{
   title: string
@@ -54,7 +54,7 @@ const menu = computed(() => [
   { value: 'down', label: '下移', disabled: props.last },
   { value: 'first', label: '移到最前', disabled: props.first },
   { value: 'last', label: '移到最后', disabled: props.last },
-  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '用表单改', disabled: !readForm(singleRule(raw.value), raw.value, props.kinds) },
+  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '用表单改', disabled: checkRaw(raw.value) !== '' || !readForm(singleRule(raw.value), raw.value, props.kinds) },
   { value: 'copy', label: '复制' },
   { value: 'delete', label: '删除', danger: true },
 ])
@@ -70,9 +70,16 @@ function setOutbound(name: string): void {
   if (name === PASS_ON.value) outbound.value.must = false
 }
 
+function checkRaw(text: string): string {
+  const rule = singleRule(text)
+  if (!rule) return '要正好是一条规则，写成「条件 -> 去向」'
+  const name = parseOutbound(rule.outbound.replace(/\(.*/s, ''))?.name ?? rule.outbound
+  return props.outbounds.some(({ value }) => value === name) ? '' : `没有「${name}」这个分组`
+}
+
 function submit(): void {
   if (props.text && !dirty.value) return emit('close')
-  if (raw.value !== null) rawError.value = singleRule(raw.value) ? '' : '要正好是一条规则，写成「条件 -> 去向」'
+  if (raw.value !== null) rawError.value = checkRaw(raw.value)
   else {
     for (const row of rows.value) row.error = checkValues(splitValues(row.text), kindOf(row.name).check)
     markError.value = /^(?:0x[\da-f]+|\d+|)$/i.test(outbound.value.mark) ? '' : '要填数字，例如 0x800'

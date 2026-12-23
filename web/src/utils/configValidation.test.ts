@@ -10,9 +10,11 @@ describe('parseDaeValidationError', () => {
     const raw = "dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 44:0 no viable alternative at input '<EOF>'"
     expect(parseDaeValidationError(raw)).toEqual({ line: 44, reason: "no viable alternative at input '<EOF>'" })
   })
-  it('没有行号的错误保留 dae 原话', () => {
-    const raw = "dae 配置校验失败: invalid routing rules: failed to parse 'ip(1.1.1.1)': outbound (group) \"nosuch\" not found"
-    expect(parseDaeValidationError(raw)).toEqual({ reason: 'invalid routing rules: failed to parse \'ip(1.1.1.1)\': outbound (group) "nosuch" not found' })
+  it('分组名写错换成中文', () => {
+    const missing = 'outbound (group) "nosuch" not found; please define it in section "group"'
+    expect(parseDaeValidationError(`dae 配置校验失败: invalid routing rules: failed to parse 'dip(1.1.1.1)': ${missing}`)).toEqual({ reason: 'dip(1.1.1.1) 的去向写错了，没有「nosuch」这个分组' })
+    expect(parseDaeValidationError(`dae 配置校验失败: invalid routing rules: ${missing}`)).toEqual({ reason: '没有「nosuch」这个分组' })
+    expect(parseDaeValidationError("dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 8:4 token recognition error at: '代'")).toEqual({ line: 8, reason: '「代」不能直接写在这里。名称只能用英文，其他地方的中文要加引号' })
   })
   it('未知函数和 duration 错误不被改写', () => {
     expect(parseDaeValidationError('dae 配置校验失败: unknown function: dipp')).toEqual({ reason: 'unknown function: dipp' })

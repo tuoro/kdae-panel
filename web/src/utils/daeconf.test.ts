@@ -3,7 +3,9 @@ import {
   addGroup,
   addRoutingRule,
   appendToSection,
+  checkGroupName,
   copyRule,
+  findGroupClash,
   findSection,
   isQuotable,
   isValidTag,
@@ -602,6 +604,24 @@ describe('isValidTag', () => {
   it('只接受词法安全的裸 ID', () => {
     for (const valid of ['my_sub', 'HK.01', 'node-2', '_x']) expect(isValidTag(valid)).toBe(true)
     for (const invalid of ['1st', '香港', 'a b', "quo'te", 'x:y', '']) expect(isValidTag(invalid)).toBe(false)
+  })
+})
+
+describe('分组名', () => {
+  it.each(['proxy', '_a', 'HK-1.b', 'directly', 'blocked', 'must'])('能用：%s', (name) => expect(checkGroupName(name, ['auto'])).toBe(''))
+  it.each(['', '代理', 'hk香港', 'my group', '1abc', "'a'", 'a:b'])('写法不对：%s', (name) => expect(checkGroupName(name, [])).toContain('只能用英文字母'))
+  it.each(['direct', 'block', 'must_rules', 'must_proxy'])('dae 另有意思：%s', (name) => expect(checkGroupName(name, [])).toContain(`「${name}」在 dae 里另有意思`))
+  it('不能重名', () => expect(checkGroupName('auto', ['auto'])).toBe('已经有「auto」这个分组'))
+
+  const conf = (...names: string[]) => `global {\n}\ngroup {\n${names.map((name) => `  ${name} {\n    policy: random\n  }\n`).join('')}}\n`
+  it('找出 dae 校验会放过的同名分组和它的行号', () => {
+    expect(findGroupClash(conf('a', 'direct'))).toEqual({ line: 7, reason: '分组不能叫「direct」，这是内置的去向' })
+    expect(findGroupClash(conf('block'))).toEqual({ line: 4, reason: '分组不能叫「block」，这是内置的去向' })
+    expect(findGroupClash(conf('a', 'b', 'a'))).toEqual({ line: 10, reason: '「a」这个分组写了两次' })
+  })
+  it('其他名字和注释里的不管', () => {
+    expect(findGroupClash(conf('a', 'must_a', 'a/b', '# direct'))).toBeNull()
+    expect(findGroupClash('routing {\n  fallback: direct\n}\n')).toBeNull()
   })
 })
 

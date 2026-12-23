@@ -618,6 +618,26 @@ export function isValidTag(tag: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tag)
 }
 
+/** 新分组不能叫这个名字的原因，能用就是空的。must_ 开头的写进规则，会被当成「不接管 DNS」。 */
+export function checkGroupName(name: string, groups: readonly string[]): string {
+  if (!isValidTag(name)) return '分组名只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+  if (/^(?:direct$|block$|must_)/.test(name)) return `「${name}」在 dae 里另有意思，换个名字`
+  return groups.includes(name) ? `已经有「${name}」这个分组` : ''
+}
+
+/** 和内置去向同名或者重名的分组：dae 校验会放过，启动时才失败。 */
+export function findGroupClash(text: string): { line: number; reason: string } | null {
+  const names = ['direct', 'block']
+  for (const { name, section } of parseGroups(text)) {
+    if (names.includes(name)) {
+      const reason = names.indexOf(name) < 2 ? `分组不能叫「${name}」，这是内置的去向` : `「${name}」这个分组写了两次`
+      return { line: text.slice(0, section.nameStart).split('\n').length, reason }
+    }
+    names.push(name)
+  }
+  return null
+}
+
 /** 向节内追加若干行;节不存在时在文末创建。 */
 export function appendToSection(text: string, sectionName: string, lines: string[], indent = INDENT): string {
   const section = findSection(text, sectionName)

@@ -25,8 +25,8 @@ import { useMobileViewport } from '../../composables/useMobileViewport'
 import type { SubscriptionNodeSource } from '../../types/api'
 import {
   addGroup,
+  checkGroupName,
   isQuotable,
-  isValidTag,
   parseGroups,
   readSection,
   removeGroup,
@@ -55,7 +55,6 @@ const message = useMessage()
 const mobile = useMobileViewport()
 
 const groups = computed<Group[]>(() => parseGroups(content.value))
-const groupNames = computed(() => new Set(groups.value.map((group) => group.name)))
 const sourceVisible = ref(false)
 
 const POLICY_OPTIONS = [
@@ -84,12 +83,9 @@ const newGroupPolicy = ref('min_moving_avg')
 
 function createGroup() {
   const name = newGroupName.value.trim()
-  if (!isValidTag(name)) {
-    message.error('分组名只能使用字母、数字、下划线、点或横线，且以字母或下划线开头')
-    return
-  }
-  if (groupNames.value.has(name)) {
-    message.error(`分组 ${name} 已存在`)
+  const problem = checkGroupName(name, groups.value.map((group) => group.name))
+  if (problem) {
+    message.error(problem)
     return
   }
   content.value = addGroup(content.value, name, newGroupPolicy.value)

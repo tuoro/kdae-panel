@@ -82,7 +82,7 @@ export function parseConditions(match: string, kinds: readonly ConditionKind[]):
 }
 
 export function parseOutbound(text: string): Outbound | null {
-  const [, must, name, params] = /^(must_(?!rules\b))?([\w.-]+)\s*(?:\(([^()]*)\))?$/.exec(text) ?? []
+  const [, must, name, params] = /^(must_(?!rules\b))?([^\s()'"]+)\s*(?:\(([^()]*)\))?$/.exec(text) ?? []
   if (!name) return null
   const outbound = { name, must: Boolean(must), mark: '' }
   for (const param of params?.split(',') ?? []) {

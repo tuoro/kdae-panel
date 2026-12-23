@@ -454,8 +454,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(dns).toContainText('家庭网络')
 
     const groups = page.getByTestId('groups-card')
-    await groups.getByPlaceholder('新分组名，如 proxy').fill('proxy')
-    await groups.getByRole('button', { name: '新建' }).click()
+    for (const [name, problem] of [['代理', '分组名只能用英文字母'], ['direct', '「direct」在 dae 里另有意思'], ['proxy', '']]) {
+      await groups.getByPlaceholder('新分组名，如 proxy').fill(name)
+      await groups.getByRole('button', { name: '新建' }).click()
+      if (problem) await expect(page.locator('.n-message').filter({ hasText: problem })).toBeVisible()
+    }
 
     await page.getByRole('button', { name: '导入节点' }).click()
     await page.getByPlaceholder(/vmess/).fill(NODE_LINKS)
@@ -704,7 +707,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       body: JSON.stringify({ error: { code: 'configuration_invalid', message: "dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 21:0 token recognition error at: '='" } }),
     }))
     await savebar.getByRole('button', { name: '校验', exact: true }).click()
-    await expect(savebar).toContainText('没有通过 dae 的校验')
+    await expect(savebar).toContainText('没有通过校验')
     await expect(savebar).toContainText("第 21 行：token recognition error at: '='")
     await expect(savebar.getByRole('button', { name: '保存并重载', exact: true })).toBeDisabled()
     // 校验没通过时立即标红，不需要先去点「去看看」
@@ -1177,6 +1180,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await field('规则原文').fill("domain('geosite:cn') -> direct\ndomain(a) -> direct")
     await press('完成')
     await expect(editor.getByRole('alert')).toContainText('要正好是一条规则')
+    await field('规则原文').fill('domain(a) -> 代理')
+    await press('完成')
+    await expect(editor.getByRole('alert')).toContainText('没有「代理」这个分组')
     await page.getByRole('button', { name: '规则操作', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: '用表单改', exact: true })).toBeDisabled()
     await page.keyboard.press('Escape')

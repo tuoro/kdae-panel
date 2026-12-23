@@ -266,7 +266,7 @@ async function openConfirm() {
           <template #actions><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
         </UiSaveBar>
         <UiSaveBar :open="true">
-          <template #status><span class="ui-kit__save-error">没有通过 dae 的校验</span><span class="ui-kit__hint">第 21 行：token recognition error at: '='</span></template>
+          <template #status><span class="ui-kit__save-error">没有通过校验</span><span class="ui-kit__hint">第 21 行：token recognition error at: '='</span></template>
           <template #actions><button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">去看看</button><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
         </UiSaveBar>
         <UiSaveBar :open="true">

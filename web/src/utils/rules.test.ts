@@ -78,6 +78,7 @@ describe('去向', () => {
     expect(parseOutbound(text)).toEqual(outbound)
     expect(parseOutbound(formatOutbound(outbound))).toEqual(outbound)
   })
+  it.each(['代理', 'a/b', 'HK*1'])('写什么名字都认，有没有这个分组另查：%s', (name) => expect(parseOutbound(`${name}(must)`)).toEqual({ name, must: true, mark: '' }))
   it.each(['', "'direct'", 'direct()', 'direct(foo)', 'direct(must', 'a domain(b)'])('认不出：%s', (text) => expect(parseOutbound(text)).toBeNull())
 })
 

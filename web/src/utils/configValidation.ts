@@ -1,3 +1,11 @@
+/** 分组名写错时 dae 的两种原话看不懂，换成中文。 */
+function explain(reason: string): string {
+  const [, text] = /^token recognition error at: '([^\x00-\x7f]+)/.exec(reason) ?? []
+  if (text) return `「${text}」不能直接写在这里。名称只能用英文，其他地方的中文要加引号`
+  const [, rule, group] = /(?:failed to parse '(.+)': )?outbound \(group\) "(.+?)" not found/.exec(reason) ?? []
+  return group ? `${rule ? `${rule} 的去向写错了，` : ''}没有「${group}」这个分组` : reason
+}
+
 export interface ParsedValidationError {
   reason: string
   /** 1-based line from dae's "line N:M"; omitted when dae gave no line. */
@@ -14,7 +22,7 @@ export function parseDaeValidationError(raw: string): ParsedValidationError {
   text = text.replace(/failed to parse config file\s+[^\s:]+\.kdae-panel-\d+\.dae:\s*/g, '')
   text = text.replace(/[^\s:]*\.kdae-panel-\d+\.dae:\s*/g, '')
   const match = text.match(/\bline\s+(\d+):(\d+)\b\s*([\s\S]*)$/)
-  if (!match) return { reason: text.trim() }
-  const reason = match[3].trim() || text.trim()
+  if (!match) return { reason: explain(text.trim()) }
+  const reason = explain(match[3].trim() || text.trim())
   return { line: Number(match[1]), reason }
 }

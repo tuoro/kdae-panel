@@ -7,7 +7,7 @@ import type {
   ManagedSubscriptionDefinition,
   ManagedSubscriptionsResponse,
 } from '../types/api'
-import { findSection, readSection } from '../utils/daeconf'
+import { findGroupClash, findSection, readSection } from '../utils/daeconf'
 import { parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
 import { managedDefinitions } from '../utils/managedSubscriptions'
@@ -94,8 +94,14 @@ export function useConfigDraft() {
     }
   }
 
+  function rejectClash(): boolean {
+    const clash = findGroupClash(content.value)
+    if (clash) status.value = { kind: 'rejected', ...clash }
+    return clash !== null
+  }
+
   async function validate(): Promise<boolean> {
-    if (loading.value || loadError.value) return false
+    if (loading.value || loadError.value || rejectClash()) return false
     const candidate = content.value
     status.value = { kind: 'validating' }
     try {
@@ -161,7 +167,7 @@ export function useConfigDraft() {
 
   function save(apply: boolean): Promise<boolean> {
     if (inFlight) return inFlight
-    if (loading.value || loadError.value) return Promise.resolve(false)
+    if (loading.value || loadError.value || rejectClash()) return Promise.resolve(false)
     return (inFlight = executeSave(apply).finally(() => { inFlight = null }))
   }
 
