@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,8 +118,8 @@ func (s stubDaeService) Version(_ context.Context) (string, error) {
 	return s.report.Version, s.err
 }
 
-func (s stubDaeService) Outline(_ context.Context) (dae.Outline, error) {
-	return s.outline, s.err
+func (s stubDaeService) Outline(ctx context.Context) (dae.Outline, error) {
+	return s.outline, cmp.Or(ctx.Err(), s.err)
 }
 
 func (s stubDaeService) Validate(_ context.Context, _ string) error {
@@ -181,8 +182,11 @@ func (s *stubAuthenticationService) ChangePassword(_ context.Context, _ int64, _
 	return s.session, s.err
 }
 
-func (s *stubHostService) Status(_ context.Context) (host.Status, error) {
-	return s.status, s.err
+func (s *stubHostService) Status(ctx context.Context) (host.Status, error) {
+	if err := cmp.Or(ctx.Err(), s.err); err != nil {
+		return host.Status{}, err
+	}
+	return s.status, nil
 }
 
 func (s *stubHostService) Action(_ context.Context, action host.Action) error {

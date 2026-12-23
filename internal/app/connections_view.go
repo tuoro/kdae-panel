@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -191,7 +192,8 @@ func (tracker *connectionTracker) handleList(writer http.ResponseWriter, request
 		writeAPIError(writer, http.StatusServiceUnavailable, "host_service_unavailable", "主机服务管理尚未初始化")
 		return
 	}
-	ctx, query := request.Context(), request.URL.Query()
+	// 采到的状态和缓存是所有页面共用的：这个页面中途关掉，也要把这一轮读完。
+	ctx, query := context.WithoutCancel(request.Context()), request.URL.Query()
 	limit, limitErr := connectionNumber(query, "limit", connectionsMaxEntries)
 	buckets, bucketsErr := connectionNumber(query, "buckets", connectionsMaxBuckets)
 	if err := cmp.Or(limitErr, bucketsErr); err != nil {
@@ -260,7 +262,7 @@ func (tracker *connectionTracker) handleList(writer http.ResponseWriter, request
 // handleDisconnect 断开路径里指定的一条，或所有符合条件的进行中连接。遇到第一个错误就停：
 // dae 停了还逐条试，一千条就是一千次超时。
 func (tracker *connectionTracker) handleDisconnect(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
-	ctx, ids := request.Context(), []string{}
+	ctx, ids := context.WithoutCancel(request.Context()), []string{} // 中途离开页面也要断完
 	if id := request.PathValue("id"); id != "" {
 		ids = append(ids, id)
 	} else {

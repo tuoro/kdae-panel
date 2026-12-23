@@ -1,10 +1,12 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -43,18 +45,18 @@ func (c *fakeNativeClient) Runtime(context.Context, daeconfig.APISettings) (daea
 	return c.runtime, c.runtimeErr
 }
 
-func (c *fakeNativeClient) CloseConnection(_ context.Context, _ daeconfig.APISettings, id string) error {
+func (c *fakeNativeClient) CloseConnection(ctx context.Context, _ daeconfig.APISettings, id string) error {
 	c.closeCalls = append(c.closeCalls, id)
-	if c.closeErr != nil {
-		return c.closeErr
+	if err := cmp.Or(ctx.Err(), c.closeErr); err != nil {
+		return err
 	}
 	c.active = slices.DeleteFunc(slices.Clone(c.active), func(event daeconn.Event) bool { return event.ID == id })
 	return nil
 }
 
-func (c *fakeNativeClient) Collect(_ context.Context, _ daeconfig.APISettings, known func(string) bool) (daeapi.Batch, error) {
-	if c.err != nil {
-		return daeapi.Batch{}, c.err
+func (c *fakeNativeClient) Collect(ctx context.Context, _ daeconfig.APISettings, known func(string) bool) (daeapi.Batch, error) {
+	if err := cmp.Or(ctx.Err(), c.err); err != nil {
+		return daeapi.Batch{}, err
 	}
 	total := c.activeTotal
 	if total == 0 {
@@ -228,6 +230,60 @@ func TestNativeFailureKeepsRecordsInsteadOfMixingLogs(t *testing.T) {
 	if response.Source != connectionSourceAPI || response.LogsOK || response.NativeAPI.Reachable ||
 		len(response.Entries) != 1 || response.Summary.WindowEvents != 1 {
 		t.Fatalf("API 暂时不可用时应保留已有记录、不混入日志: %+v", response)
+	}
+}
+
+// 刷新或切换页面会取消正在进行的请求，查服务状态也可能失败，都不能当成 dae 停了、把连接清空。
+func TestInterruptedReadsKeepConnections(t *testing.T) {
+	client := &fakeNativeClient{active: []daeconn.Event{nativeEvent("a", daeconn.StateActive, time.Minute), nativeEvent("b", daeconn.StateActive, time.Minute)}}
+	tracker, _ := newNativeTracker(t, client, nativeEnabledConfig)
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	for _, step := range []struct {
+		name string
+		run  func()
+		want int
+	}{
+		{"正常读取", func() {}, 2},
+		{"读到一半离开页面", func() {
+			tracker.handleList(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(gone))
+		}, 2},
+		{"查不到服务状态", func() { tracker.host.(*stubHostService).err = errors.New("systemctl 超时") }, 2},
+		{"断开一条后马上离开", func() {
+			request := httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(gone)
+			request.SetPathValue("id", "a")
+			if err := tracker.handleDisconnect(httptest.NewRecorder(), request, daeconfig.APISettings{}); err != nil {
+				t.Error(err)
+			}
+		}, 1},
+	} {
+		tracker.syncedAt, tracker.pidCache = time.Time{}, connectionPIDCache{} // 当作隔了一会儿
+		step.run()
+		if response := requestConnections(t, tracker, "state=active"); response.Matched != step.want || *response.Summary.ActiveConnections != step.want {
+			t.Errorf("%s：进行中 %d 条，应为 %d 条", step.name, response.Matched, step.want)
+		}
+	}
+}
+
+// leavingHost 在查完服务状态的那一刻离开页面。
+type leavingHost struct {
+	connectionHostReader
+	leave context.CancelFunc
+}
+
+func (h leavingHost) Status(ctx context.Context) (host.Status, error) {
+	defer h.leave()
+	return h.connectionHostReader.Status(ctx)
+}
+
+// 支不支持 API 每 30 秒最多问一次，被取消的那次不能让页面在这期间一直说不支持。
+func TestInterruptedReadKeepsAPISupport(t *testing.T) {
+	tracker, _ := newNativeTracker(t, &fakeNativeClient{}, "global { log_level: debug }")
+	request, leave := context.WithCancel(context.Background())
+	tracker.host = leavingHost{tracker.host, leave}
+	tracker.handleList(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(request))
+	if !requestConnections(t, tracker, "").NativeAPI.Supported {
+		t.Error("应认得出这个 dae 支持 API")
 	}
 }
 

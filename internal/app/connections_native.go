@@ -79,7 +79,7 @@ func (tracker *connectionTracker) nativeSettings(ctx context.Context) (daeconfig
 
 // syncNativeLocked 从 API 采集一轮。返回真表示这一轮已经处理完，不要再读日志。
 // 调用方必须持有 syncMu。
-func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status host.Status) bool {
+func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status host.Status, statusOK bool) bool {
 	settings, content := tracker.nativeSettings(ctx)
 	tracker.nativeState.enabled = settings.Enabled
 	tracker.nativeState.reachable, tracker.nativeState.rate = false, nil
@@ -87,7 +87,8 @@ func (tracker *connectionTracker) syncNativeLocked(ctx context.Context, status h
 		tracker.leaveNativeLocked()
 		return false
 	}
-	if status.MainPID <= 0 {
+	// 查不到服务状态不等于 dae 停了，这时直接问 API。
+	if statusOK && status.MainPID <= 0 {
 		if tracker.source != connectionSourceAPI {
 			return false
 		}

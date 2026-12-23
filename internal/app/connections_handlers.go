@@ -259,7 +259,7 @@ func (tracker *connectionTracker) syncLocked(ctx context.Context) {
 	if statusOK {
 		pid = status.MainPID
 	}
-	if tracker.syncNativeLocked(ctx, status) {
+	if tracker.syncNativeLocked(ctx, status, statusOK) {
 		return
 	}
 	level := tracker.connectionLogLevel(ctx, pid)
