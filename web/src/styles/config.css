@@ -157,7 +157,12 @@ html:has(.ui-savebar) { scroll-padding-bottom: 6rem; }
 .cf-split { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--s-5); }
 .cf-split.open { grid-template-columns: minmax(0, 1fr) 25rem; }
 .cf-side { position: sticky; top: var(--s-6); max-height: calc(100dvh - var(--h-md) - var(--s-8) - var(--s-6)); overflow-y: auto; }
-.cf-split > .cf-card { container: rules / inline-size; }
+.cf-stack { min-width: 0; display: grid; gap: var(--s-4); }
+.cf-stack > .cf-card { container: rules / inline-size; }
+.cf-title { min-height: calc(var(--h-md) + var(--s-4)); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--l-hair); }
+.cf-title h2 { margin: 0; color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-bold); }
+.cf-title small { color: var(--l-ink-3); font-size: var(--t-2); }
+.cf-title .ui-btn { margin-left: auto; }
 .rule-bar > .ui-input { flex: 0 1 20rem; }
 .rule-bar > .ui-select { flex: 0 1 10rem; min-width: 7rem; }
 .cf-head, .cf-row { width: 100%; display: grid; grid-template-columns: var(--s-5) minmax(0, 1fr) 13rem; column-gap: var(--s-3); align-items: center; padding: var(--s-2) var(--s-5); border: 0; border-bottom: 1px solid var(--l-hair); text-align: left; }
@@ -176,12 +181,22 @@ button.cf-row { cursor: pointer; }
 .cf-out.is-builtin { color: var(--l-ink-2); }
 .cf-out small::before { content: ' · '; }
 .cf-none { margin: 0; padding: var(--s-6) var(--s-4); border-bottom: 1px solid var(--l-hair); color: var(--l-ink-3); font-size: var(--t-2); text-align: center; }
+.cf-up { grid-template-columns: 9rem minmax(0, 1fr) 13rem; }
+.cf-up:last-child { border-bottom: 0; }
+.cf-up__url { overflow-wrap: anywhere; }
 .cf-rest { min-height: calc(var(--h-md) + var(--s-5)); border-bottom: 0; background: var(--l-canvas); }
 .cf-rest > svg { color: var(--l-ink-3); }
 .cf-rest .cf-main > span { display: grid; gap: 2px; }
 .plans { display: grid; justify-items: end; gap: var(--s-1); }
 
-/* 编辑一条规则 */
+/* DNS：缓存与监听 */
+.cf-settings { padding: var(--s-2) var(--s-5); }
+.ttl-row { width: 100%; display: flex; align-items: center; gap: var(--s-2); }
+.ttl-row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ttl-row > .ui-input:not(:first-child) { flex: 0 0 7rem; }
+.ttl > .ui-btn { margin-left: calc(var(--s-3) * -1); }
+
+/* 编辑一条规则或一个上游 */
 .ed { min-width: 0; }
 .ed-head, .ed-foot { position: sticky; z-index: 1; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-5); background: var(--l-surface); }
 .ed-head { top: 0; border-bottom: 1px solid var(--l-hair); }
@@ -209,7 +224,7 @@ button.cf-row { cursor: pointer; }
   .cf-head { display: none; }
   .rule-bar > .ui-input { flex: 1 1 50%; }
   .rule-bar > .ui-select { flex: 0 0 7.5rem; }
-  .cf-row { padding-inline: var(--s-4); }
+  .cf-row, .cf-title, .cf-settings { padding-inline: var(--s-4); }
   .ed-head, .ed-part, .ed-foot { padding-inline: var(--s-4); }
 }
 /* 列表窄的时候，去向只占自己的宽度，附注换到下一行 */
@@ -219,47 +234,11 @@ button.cf-row { cursor: pointer; }
   .cf-out small { display: block; }
   .cf-out small::before { content: none; }
   .cf-rest > .ui-select { width: 7.5rem; }
+  .cf-title small { order: 1; flex: 1 1 100%; }
+  .ttl-new { flex-wrap: wrap; }
+  .ttl-new > :first-child { flex-basis: 100%; }
 }
-
-/* DNS */
-.cf-stack { display: grid; gap: var(--s-4); min-width: 0; }
-.cf-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: calc(var(--h-md) + var(--s-4)); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--l-hair); }
-.cf-title h2 { margin: 0; color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-bold); }
-.cf-title small { color: var(--l-ink-3); font-size: var(--t-2); }
-.cf-title .ui-btn { margin-left: auto; }
-.cf-up { grid-template-columns: var(--s-5) 8rem minmax(0, 1fr) auto; }
-.cf-up > span:last-child { color: var(--l-ink-3); font-size: var(--t-2); text-align: right; }
-.cf-up > b { overflow-wrap: anywhere; }
-.dns-settings { padding: var(--s-4) var(--s-5); }
-.dns-ttl-list { display: grid; gap: var(--s-2); }
-.dns-ttl { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto auto; align-items: center; gap: var(--s-2); }
-.dns-ttl b { min-width: 0; color: var(--l-ink); font-family: var(--f-mono); font-size: var(--t-2); font-weight: var(--w-normal); overflow-wrap: anywhere; }
-.dns-ttl small { color: var(--l-ink-3); font-size: var(--t-2); }
-.cf-editor-card { overflow: hidden; }
-@media (max-width: 640px) {
-  .cf-title { padding-inline: var(--s-4); }
-  .cf-up { grid-template-columns: var(--s-5) minmax(0, 1fr) auto; row-gap: 0; }
-  .cf-up .cf-num { grid-row: 1 / 3; }
-  .cf-up b { grid-column: 2; grid-row: 1; }
-  .cf-up > span:nth-child(3) { grid-column: 2; grid-row: 2; color: var(--l-ink-3); font-size: var(--t-2); overflow-wrap: anywhere; }
-  .cf-up > span:last-child { grid-column: 3; grid-row: 1 / 3; align-self: center; }
-  .dns-ttl { grid-template-columns: minmax(0, 1fr) 4.5rem auto auto; }
-}
-
-
-/* DNS 卡片里的规则行和上游行随卡片宽度收窄 */
-.cf-stack > .cf-card { container: rules / inline-size; }
-@container rules (max-width: 34rem) {
-  .dns-settings .ui-setrow { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); align-items: start; }
-  .dns-settings .ui-setrow--switch { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .cf-up { grid-template-columns: var(--s-5) minmax(0, 1fr) auto; row-gap: 0; }
-  .cf-up .cf-num { grid-row: 1 / 3; }
-  .cf-up b { grid-column: 2; grid-row: 1; }
-  .cf-up > span:nth-child(3) { grid-column: 2; grid-row: 2; color: var(--l-ink-3); font-size: var(--t-2); overflow-wrap: anywhere; }
-  .cf-up > span:last-child { grid-column: 3; grid-row: 1 / 3; align-self: center; }
-}
-@media (min-width: 641px) and (max-width: 1180px) {
-  .dns-page .cf-split.open { grid-template-columns: minmax(0, 1fr) 22rem; }
-  .dns-page .cf-split.open .cf-title small { display: none; }
-  .dns-page .cf-split.open .cf-head { display: none; }
+@container rules (max-width: 40rem) {
+  .cf-up { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .cf-up__url { grid-area: 2 / 1 / auto / 3; font-size: var(--t-2); }
 }

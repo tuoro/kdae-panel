@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { GLOBAL_FIELDS, readGlobal, readGlobalDefaults, setGlobal, timeText } from './global'
+import { GLOBAL_FIELDS, readGlobal, setGlobal, timeText } from './global'
+import { readDefaults } from './settings'
 
 const problem = (key: string, value: string) => GLOBAL_FIELDS.get(key)!.check!(value)
 const valueOf = (text: string, key: string) => readGlobal(text).items.get(key)?.value
@@ -34,9 +35,9 @@ it('时长转中文，认不出的原样返回', () => {
 
 it('从 outline 读出认识的设置和默认值，结构不完整时返回 null', () => {
   const outline = (structure: object[]) => ({ version: 'v', leaves: [], structure })
-  const defaults = readGlobalDefaults(outline([{ mapping: 'global', structure: [{ mapping: 'log_level', defaultValue: 'warn' }, { mapping: 'lan_interface' }] }]))
+  const defaults = readDefaults(outline([{ mapping: 'global', structure: [{ mapping: 'log_level', defaultValue: 'warn' }, { mapping: 'lan_interface' }] }]), 'global')
   expect([...defaults!]).toEqual([['log_level', 'warn'], ['lan_interface', undefined]])
-  expect(readGlobalDefaults(outline([{}]))).toBeNull()
+  expect(readDefaults(outline([{}]), 'global')).toBeNull()
 })
 
 describe('读', () => {

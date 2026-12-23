@@ -6,18 +6,18 @@ import UiMenu, { type UiMenuItem } from '../ui/UiMenu.vue'
 import UiSelect from '../ui/UiSelect.vue'
 import UiSwitch from '../ui/UiSwitch.vue'
 import type { NetworkInterface } from '../../types/api'
-import type { GlobalField, GlobalItem } from '../../utils/global'
+import type { SettingField, SettingItem } from '../../utils/settings'
 
 const props = defineProps<{
-  field: GlobalField
+  field: SettingField
   /** 配置里写了的内容；没写就是 undefined，显示 fallback。 */
-  item?: GlobalItem
+  item?: SettingItem
   fallback?: string
   changed: boolean
   /** 这一项该去掉的原因；空字符串是正常。 */
   problem: string
-  interfaces: readonly NetworkInterface[]
-  showKey: boolean
+  interfaces?: readonly NetworkInterface[]
+  showKey?: boolean
 }>()
 const emit = defineEmits<{ update: [value: string | null]; source: [line: number] }>()
 
@@ -44,7 +44,7 @@ const nameLabel = (name: string) => name === 'auto' ? '自动识别' : name
 const addable = computed<UiMenuItem[]>(() => [
   ...(props.field.key === 'wan_interface' ? [{ value: 'auto', label: nameLabel('auto') }] : []),
   // lo 和 dae 自己建的接口不用接管；fe80 开头的地址每个接口都有，认不出是哪个
-  ...props.interfaces.filter(({ name }) => name !== 'lo' && name !== 'dae0').map(({ name, addresses }) => ({
+  ...(props.interfaces ?? []).filter(({ name }) => name !== 'lo' && name !== 'dae0').map(({ name, addresses }) => ({
     value: name, label: name, description: addresses?.filter((address) => !address.startsWith('fe80:')).join(' · '),
   })),
   { value: '', label: '输入接口名' },
@@ -108,6 +108,7 @@ function cancelTyping(event: Event): void {
             :inputmode="field.kind === 'number' ? 'numeric' : undefined" autocomplete="off" autocapitalize="off" spellcheck="false"
             :aria-invalid="Boolean(rejected) || undefined" @change="commit"
           >
+          <small v-if="field.unit">{{ field.unit }}</small>
         </label>
         <button v-if="item" class="ui-icon-btn ui-icon-btn--sm" type="button" :aria-label="`${field.label}恢复默认`" title="恢复默认" @click="emit('update', null)">
           <Undo2 :size="14" aria-hidden="true" />

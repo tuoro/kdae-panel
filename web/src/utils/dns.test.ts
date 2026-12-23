@@ -1,123 +1,184 @@
 import { describe, expect, it } from 'vitest'
-import {
-  addDNSRule, checkBind, checkDNSRule, checkFixedDomain, checkFixedTTL, checkUpstreamUrl, defaultConfiguration,
-  dnsOutboundOptions, readDNSSettings, readUpstreams, renameUpstream, setDNSFallback, setDNSSetting, setFixedTTL, upstreamUsage, withDefaultDNS, writeUpstream,
-} from './dns'
-import { singleRule } from './rules'
-import { findConfigProblem } from './configProblems'
-import { parseRoutingRules } from './daeconf'
-import { checkDomain } from './checks'
+import { addRoutingRule, parseRoutingRules, readSection, setFallback } from './daeconf'
+import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, findUses, FIXED_TTL, removeTTL, requestRules, responseRules, saveUpstream, setTTL, UPSTREAM, withDefaultDNS } from './dns'
+import { formatRule, readFallback, readForm, singleRule, type RuleSet } from './rules'
+import { readSettings, setSetting } from './settings'
 
-const SAMPLE = `global {}
+const DNS = `global {
+  log_level: info
+}
 dns {
-  optimistic_cache: false
-  bind: 'udp://:5353'
+  # 开头的注释
+  ipversion_prefer: 4 # 只要 IPv4
   upstream {
-    alidns: 'udp://198.51.100.53:53'
-    googledns: 'tcp+udp://198.51.100.54:53'
-  }
-  fixed_domain_ttl {
-    example.test: 10
+    alidns: 'udp://198.51.100.1:53' # 国内
+    'googledns': 'tcp+udp://198.51.100.2:53'
   }
   routing {
     request {
-      qname(geosite:cn) -> alidns
-      qname(suffix:a.test, regex:'[') -> reject
-      node(name_keyword: hk) -> googledns
+      qname(suffix:googledns, googledns) -> alidns # 不是上游
+      qname(geosite:cn) && qtype(https) -> googledns(must)
+      node(name: googledns) -> googledns
       fallback: googledns
     }
     response {
       upstream(googledns) -> accept
-      ip(geoip:private) -> googledns
+      !upstream( 'googledns' , alidns) && qname(keyword: googledns) -> 'googledns' # -> googledns
       fallback: accept
     }
   }
 }
-routing {}
+routing {
+  domain(suffix:googledns) -> googledns
+}
 `
+const request = requestRules(['alidns', 'googledns'])
+const response = responseRules(['alidns', 'googledns'])
+const form = (set: RuleSet, raw: string) => readForm(singleRule(raw), raw, set)
+const rewrite = (set: RuleSet, raw: string) => {
+  const parsed = form(set, raw)
+  return parsed && formatRule(parsed, set.kinds)
+}
 
-describe('DNS 设置与上游读写', () => {
-  it('设置可改可恢复，新设置写在普通设置末尾而不是子块之后', () => {
-    expect(readDNSSettings(SAMPLE).items.get('optimistic_cache')?.value).toBe('false')
-    const next = setDNSSetting(SAMPLE, 'optimistic_cache', null)
-    expect(readDNSSettings(next).items.get('optimistic_cache')?.value ?? null).toBeNull()
-    const added = setDNSSetting('dns {\n  upstream {\n    a: \'udp://198.51.100.53:53\'\n  }\n}\n', 'ipversion_prefer', '4')
-    expect(added).toBe("dns {\n  ipversion_prefer: 4\n  upstream {\n    a: 'udp://198.51.100.53:53'\n  }\n}\n")
+describe('上游', () => {
+  it.each(['udp://198.51.100.1', 'tcp://dns.example:53', 'tcp+udp://[2001:db8::1]:53', 'udp+tcp://198.51.100.1:', 'tls://dns.example', 'quic://dns.example:853', 'https://dns.example/dns-query?a=b', 'HTTPS://dns.example', 'h3://dns.example:443/x', 'http3://dns.example'])(
+    '地址能用：%s', (url) => expect(checkUpstreamURL(url)).toBe(''))
+  it.each(['', '198.51.100.1:53', 'dns.example', 'http://dns.example', 'doh://dns.example', 'udp://', 'udp://:53', 'udp://dns.example:99999', 'udp://dns.example:0', 'udp://2001:db8::1', 'udp://[198.51.100.1]x', 'udp://[zz]:53', 'udp://198.51.100.256', ' udp://198.51.100.1', 'udp://dns example', 'udp://dns.example:53x'])(
+    '地址不能用：%j', (url) => expect(checkUpstreamURL(url)).not.toBe(''))
+
+  it('名称', () => {
+    for (const name of ['ali', 'ali-dns', '_a.b']) expect(checkUpstreamName(name, ['b'])).toBe('')
+    for (const name of ['', '阿里', '1a', 'a b', "'a'", 'asis', 'accept', 'reject', 'b']) expect(checkUpstreamName(name, ['b']), name).not.toBe('')
   })
-  it('上游地址格式检查', () => {
-    for (const ok of ['udp://198.51.100.53:53', 'tcp://198.51.100.53', 'tcp+udp://198.51.100.53:53', 'udp+tcp://[2001:db8::53]:53', 'tls://dns.example', 'quic://dns.example:853', 'https://dns.example/dns-query', 'h3://dns.example', 'http3://dns.example']) expect(checkUpstreamUrl(ok), ok).toBe('')
-    for (const bad of ['198.51.100.53:53', 'http://dns.example', 'doh://dns.example', 'udp://dns.example:70000', 'udp://', 'udp://2001:db8::53', ' udp://dns.example', 'udp://dns.example:0']) expect(checkUpstreamUrl(bad), bad).not.toBe('')
+
+  it('数出用到的地方：去向、其余和上游条件，不算域名、节点名和注释', () => {
+    const lines = (name: string) => findUses(DNS, name).map(({ start }) => DNS.slice(0, start).split('\n').length)
+    expect(lines('googledns')).toEqual([14, 15, 16, 19, 20, 20])
+    expect(lines('alidns')).toEqual([13, 20])
+    expect(lines('nosuch')).toEqual([])
+    expect(findUses('dns {\n}\n', 'a')).toEqual([])
   })
-  it('上游新增、改名时同步改规则原文，使用数正确', () => {
-    const added = writeUpstream(SAMPLE, null, 'newdns', 'udp://198.51.100.55:53')
-    expect(readUpstreams(added).map((item) => item.name)).toContain('newdns')
-    const renamed = renameUpstream(SAMPLE, 'googledns', 'backupdns')
-    expect(renamed).toContain("backupdns: 'tcp+udp://198.51.100.54:53'")
-    expect(renamed).toContain('node(name_keyword: hk) -> backupdns')
-    expect(renamed).toContain('upstream(backupdns) -> accept')
-    expect(upstreamUsage(SAMPLE, 'googledns')).toBe(4)
-    expect(upstreamUsage(SAMPLE, 'alidns')).toBe(1)
+
+  it('加、改地址、改名；其余一个字不变', () => {
+    const [ali, google] = readSection(DNS, UPSTREAM).entries
+    expect(saveUpstream(DNS, 'new', 'h3://dns.example')).toBe(DNS.replace("2:53'\n", "2:53'\n    new: 'h3://dns.example'\n"))
+    expect(saveUpstream(DNS, 'alidns', 'tls://dns.example', ali)).toBe(DNS.replace('udp://198.51.100.1:53', 'tls://dns.example'))
+    const renamed = saveUpstream(DNS, 'g', 'tcp+udp://198.51.100.2:53', google)
+    expect(renamed).toBe(DNS
+      .replace("'googledns': 't", "g: 't").replace('-> googledns(must)', '-> g(must)').replace('googledns) -> googledns\n      fallback: googledns', 'googledns) -> g\n      fallback: g')
+      .replace('upstream(googledns)', 'upstream(g)').replace("( 'googledns' ,", '( g ,').replace("-> 'googledns'", '-> g'))
+  })
+
+  it('没有块就补上', () => {
+    expect(saveUpstream('', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
+    expect(saveUpstream('dns {\n  bind: x\n}\n', 'a', 'udp://198.51.100.1')).toBe("dns {\n  bind: x\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
+    expect(saveUpstream('dns {}\n', 'a', 'udp://198.51.100.1')).toBe("dns {\n  upstream {\n    a: 'udp://198.51.100.1'\n  }\n}\n")
   })
 })
 
-describe('DNS 规则检查', () => {
-  it('bind 和数字设置检查', () => {
-    for (const ok of ['127.0.0.1:5353', 'udp://:5353', 'tcp://dns.example:5353', 'tcp+udp://[2001:db8::1]:5353']) expect(checkBind(ok), ok).toBe('')
-    for (const bad of ['http://dns.example:53', 'udp://dns.example', 'udp://dns.example:70000', 'udp://dns.example:0']) expect(checkBind(bad), bad).not.toBe('')
-    expect(readDNSSettings("dns {\n  ipversion_prefer: 5\n  bind: '1.2.3.4:53'\n  optimistic_cache_ttl: -1\n  max_cache_size: 10s\n}").items.get('ipversion_prefer')?.value).toBe('5')
-    expect(findConfigProblem('dns {\n  ipversion_prefer: 5\n}')?.reason).toContain('IP 版本偏好')
-    expect(findConfigProblem('dns {\n  optimistic_cache_ttl: -1\n}')?.reason).toContain('旧结果能用多久')
-    expect(findConfigProblem('dns {\n  optimistic_cache_ttl: 10s\n}')?.reason).toContain('旧结果能用多久')
-    expect(findConfigProblem("dns {\n  bind: 'udp://dns.example'\n}")?.reason).toContain('监听地址')
+describe('规则', () => {
+  it.each([
+    'qname(geosite:cn, suffix:a.example, full:b.example, keyword:c) -> alidns',
+    "qname(regex:'^a{1,2}', ext:'geosite.dat:cn') -> asis",
+    '!qname(suffix:a.example) && qtype(a, AAAA, 65) -> reject',
+    "node(hk, name_keyword:hk, name_regex:'a{1,2}|(?=b)', link_keyword:x) -> alidns",
+    'subnode(my_sub, subtag_regex:a, name:x) -> alidns',
+    "sub(tag_regex:'.*') -> googledns",
+  ])('请求规则写回不变：%s', (raw) => expect(rewrite(request, raw)).toBe(raw))
+  it.each([
+    'upstream(googledns) -> accept',
+    "ip(geoip:private, 198.51.100.0/24, '2001:db8::/32') && !qname(suffix:cn) -> googledns",
+  ])('应答规则写回不变：%s', (raw) => expect(rewrite(response, raw)).toBe(raw))
+
+  it('直接写的域名就是 suffix:，界面上不显示这个前缀', () => {
+    expect(form(request, 'qname(suffix:a.example, full:b) -> asis')!.conditions[0].values).toEqual(['a.example', 'full:b'])
+    expect(formatRule({ conditions: [{ name: 'qname', not: false, values: ['a.example', 'suffix:b', 'geosite:cn'] }], outbound: { name: 'asis', must: false, mark: '' } }, request.kinds))
+      .toBe('qname(suffix:a.example, suffix:b, geosite:cn) -> asis')
   })
-  it('固定缓存时间：域名裸键和 kdae 秒数范围', () => {
-    expect(checkFixedDomain('example.test')).toBe('')
-    expect(checkFixedDomain('中文.test')).not.toBe('')
-    expect(checkFixedDomain('1example.test')).not.toBe('')
-    expect(checkFixedDomain('*.example.test')).not.toBe('')
-    expect(checkFixedTTL('1')).toBe('')
-    expect(checkFixedTTL('2147483647')).toBe('')
-    expect(checkFixedTTL('0')).not.toBe('')
-    const next = setFixedTTL(SAMPLE, null, 'another.test', '30')
-    expect(next).toContain('another.test: 30')
-    expect(next).toContain('example.test: 10')
+
+  it.each([
+    [request, 'qname(a.example) -> asis', 'dae 不收没有前缀的'],
+    [request, "qname(suffix:'geosite:cn') -> asis", '去掉前缀就变成列表了'],
+    [request, 'qname(domain:a.example) -> asis', '没有的前缀'],
+    [request, 'qname(geosite:cn) -> alidns(must)', 'DNS 规则没有这些参数'],
+    [request, 'qname(geosite:cn) -> alidns(mark: 1)', 'DNS 规则没有这些参数'],
+    [request, 'ip(geoip:cn) -> alidns', '请求时还没有结果'],
+    [request, 'node() -> alidns', 'dae 不收空括号'],
+    [response, 'upstream(alidns, googledns) -> accept', '下拉只能选一个'],
+    [response, 'upstream(gone) -> accept', '没有这个上游'],
+    [response, 'node(hk) -> alidns', '只能用在请求里'],
+  ] as [RuleSet, string, string][])('%# 表单表达不了：%s', (set, raw) => expect(form(set, raw)).toBeNull())
+
+  it('填错的值', () => {
+    const check = (set: RuleSet, name: string, value: string) => set.kinds.find((kind) => kind.name === name)!.check!(value)
+    for (const value of ['a.example', 'geosite:cn', 'regex:^a']) expect(check(request, 'qname', value), value).toBe('')
+    for (const value of ['domain:a', 'contains:a', '*.a', 'regex:[']) expect(check(request, 'qname', value), value).not.toBe('')
+    for (const value of ['A', 'aaaa', 'HTTPS', 'NSAP-PTR', '0', '65535', '0xffff']) expect(check(request, 'qtype', value), value).toBe('')
+    for (const value of ['65536', '-1', 'a b', '1x', '0x10000']) expect(check(request, 'qtype', value), value).not.toBe('')
   })
-  it('qname 直接写域名、加引号的 IPv6 和 MAC 都能解析', () => {
-    expect(checkDomain("suffix:a.test", ['geosite', 'full', 'keyword', 'regex', 'suffix', 'ext'])).toBe('')
-    expect(checkDomain('a.test', ['geosite', 'full', 'keyword', 'regex', 'suffix', 'ext'])).toBe('')
-    expect(checkDomain('domain:a.test', ['geosite', 'full', 'keyword', 'regex', 'suffix', 'ext'])).not.toBe('')
-    expect(checkDomain('contains:a.test', ['geosite', 'full', 'keyword', 'regex', 'suffix', 'ext'])).not.toBe('')
-    const rule = singleRule("qname('aa:bb', 'fe80::/10') -> reject\nfallback: asis")
-    expect(rule).toBeNull()
-    expect(singleRule("qname('fe80::/10') -> reject")).not.toBeNull()
+
+  it('节点和订阅的查询只能单独用，去向只能是上游', () => {
+    const check = (raw: string) => request.check!(form(request, raw)!)
+    for (const raw of ['node(a) -> alidns', '!node(a) && node(name_keyword:b) -> alidns', 'sub(a) -> googledns', 'qname(geosite:cn) -> asis']) expect(check(raw), raw).toBe('')
+    for (const raw of ['node(a) -> asis', 'sub(a) -> reject', 'subnode(a) -> gone']) expect(check(raw), raw).toContain('去向只能是上游')
+    for (const raw of ['qtype(a) && node(a) -> alidns', 'node(a) && subnode(a) -> alidns']) expect(check(raw), raw).toContain('不能和别的条件')
   })
-  it('节点/订阅函数只能单选、不能为空、去向只能上游', () => {
-    const kinds = ['node', 'subnode', 'sub']
-    for (const name of kinds) {
-      expect(checkDNSRule(parseRoutingRules(`dns { routing { request { ${name}(a) -> asis } } }`, ['dns', 'routing', 'request'])[0], 'request', ['ali'])).not.toBe('')
-      expect(checkDNSRule(parseRoutingRules(`dns { routing { request { ${name}() -> ali } } }`, ['dns', 'routing', 'request'])[0], 'request', ['ali'])).not.toBe('')
-      expect(checkDNSRule(parseRoutingRules(`dns { routing { request { ${name}(a) -> ali } } }`, ['dns', 'routing', 'request'])[0], 'request', ['ali'])).toBe('')
-    }
-    expect(checkDNSRule(parseRoutingRules('dns { routing { request { node(a) && qname(b) -> ali } } }', ['dns', 'routing', 'request'])[0], 'request', ['ali'])).not.toBe('')
+
+  it('只动自己那个块；块是新加的，fallback 一起写上', () => {
+    const { path, fallback } = response
+    expect(addRoutingRule(DNS, 'ip(geoip:cn) -> alidns', path, fallback)).toBe(DNS.replace("-> 'googledns' # -> googledns\n", (line) => `${line}      ip(geoip:cn) -> alidns\n`))
+    expect(addRoutingRule('dns {\n  routing {\n    request {\n      fallback: a\n    }\n  }\n}\n', 'ip(geoip:cn) -> a', path, fallback))
+      .toBe('dns {\n  routing {\n    request {\n      fallback: a\n    }\n    response {\n      ip(geoip:cn) -> a\n      fallback: accept\n    }\n  }\n}\n')
+    expect(addRoutingRule('dns {\n  routing {\n    response {\n      qtype(a) -> reject\n    }\n  }\n}\n', 'ip(geoip:cn) -> a', path, fallback))
+      .toContain('      qtype(a) -> reject\n      ip(geoip:cn) -> a\n      fallback: accept\n    }')
+    expect(setFallback(DNS, 'reject', request.path)).toBe(DNS.replace('fallback: googledns', 'fallback: reject'))
+    expect(parseRoutingRules(DNS)).toHaveLength(1)
+    expect([readFallback(DNS, request).name, readFallback('', request).name, readFallback('', response).name]).toEqual(['googledns', 'asis', 'accept'])
   })
-  it('缺 request 块时加第一条规则连同 fallback 一起写；fallback 不能带 must/mark', () => {
-    const next = addDNSRule('dns {}\n', 'request', 'qname(suffix:a.test) -> alidns')
-    expect(next).toContain('request {')
-    expect(next).toContain('fallback: asis')
-    const response = addDNSRule('dns {}\n', 'response', 'ip(geoip:private) -> googledns')
-    expect(response).toContain('fallback: accept')
-    expect(findConfigProblem('dns { routing { request { fallback: alidns(must) } } }')?.reason).toContain('fallback')
-    expect(findConfigProblem('dns { routing { request { qname(suffix:a.test) -> alidns } } }')?.reason).toContain('fallback')
-    expect(setDNSFallback(next, 'request', 'reject')).toContain('fallback: reject')
+})
+
+describe('设置', () => {
+  it.each([
+    ['bind', ['127.0.0.1:5353', '[2001:db8::1]:5353', 'udp://:5353', 'tcp://127.0.0.1:53', 'tcp+udp://localhost:53', 'udp://[::1]:5353'], ['127.0.0.1', 'udp://127.0.0.1', 'https://127.0.0.1:53', 'udp://127.0.0.1:99999', 'localhost:53', ':5353', 'udp+://127.0.0.1:53', '2001:db8::1:53']],
+    ['ipversion_prefer', ['0', '4', '6'], ['5', '']],
+    ['optimistic_cache_ttl', ['0', '60'], ['-1', '60s', '1.5']],
+  ])('%s', (key, good, bad) => {
+    const check = DNS_FIELDS.get(key)!.check!
+    expect(good.filter(check)).toEqual([])
+    expect(bad.filter((value) => !check(value))).toEqual([])
   })
-  it('坏正则、默认 DNS、无 DNS 块和 explain 不误伤', () => {
-    expect(findConfigProblem("dns {\n routing {\n request {\n qname(regex:'[') -> asis\n fallback: asis\n }\n }\n}")?.reason).toContain('正则')
-    expect(findConfigProblem("routing {\n  domain(regex:'[') -> direct\n}\n")).not.toBeNull()
-    expect(findConfigProblem('routing { domain(geosite:cn) -> direct }\n')).toBeNull()
-    expect(defaultConfiguration()).toContain("alidns: 'udp://223.5.5.5:53'")
-    expect(withDefaultDNS('global {}\n')).toContain('dns {')
-    expect(withDefaultDNS(withDefaultDNS('global {}\n'))).toBe(withDefaultDNS('global {}\n'))
-    expect(dnsOutboundOptions(['ali'], 'request').map((item) => item.label)).toEqual(['ali', '原来的服务器', '拒绝'])
-    expect(dnsOutboundOptions(['ali'], 'response').map((item) => item.label)).toEqual(['采用', 'ali', '拒绝'])
+
+  it('子块里的内容不当成设置，新加的写在最后一项后面', () => {
+    const { items } = readSettings(DNS, 'dns', DNS_FIELDS)
+    expect([...items]).toEqual([['ipversion_prefer', { value: '4', line: 6 }]])
+    expect(setSetting(DNS, 'dns', 'bind', 'udp://:5353')).toBe(DNS.replace('# 只要 IPv4\n', "# 只要 IPv4\n  bind: 'udp://:5353'\n"))
+    expect(setSetting('dns {\n  upstream {\n  }\n}\n', 'dns', 'max_cache_size', '1')).toBe('dns {\n  max_cache_size: 1\n  upstream {\n  }\n}\n')
+    expect(setSetting('dns {\r\n  upstream {\r\n  }\r\n}\r\n', 'dns', 'max_cache_size', '1')).toBe('dns {\r\n  max_cache_size: 1\r\n  upstream {\r\n  }\r\n}\r\n')
+    expect(setSetting('dns {}\n', 'dns', 'max_cache_size', '1')).toBe('dns {\n  max_cache_size: 1\n}\n')
+    expect(setSetting('', 'dns', 'max_cache_size', '1')).toBe('dns {\n  max_cache_size: 1\n}\n')
   })
+
+  it('固定缓存时间', () => {
+    const added = setTTL(DNS, 'ddns.example', '10')
+    expect(added).toBe(DNS.replace('    }\n  }\n}\nrouting', '    }\n  }\n  fixed_domain_ttl {\n    ddns.example: 10\n  }\n}\nrouting'))
+    expect(setTTL(added, 'ddns.example', '20')).toBe(added.replace('ddns.example: 10', 'ddns.example: 20'))
+    expect(readSection(setTTL(added, 'b.example', '1'), FIXED_TTL).entries.map(({ tag, value }) => [tag, value])).toEqual([['ddns.example', '10'], ['b.example', '1']])
+    const [first, second] = readSection(setTTL(added, 'b.example', '1'), FIXED_TTL).entries
+    expect(removeTTL(setTTL(added, 'b.example', '1'), second)).toBe(added)
+    expect(removeTTL(added, first)).toBe(DNS)
+    const noted = added.replace('ddns.example: 10', '# 路由器用的\n    ddns.example: 10')
+    expect(removeTTL(noted, readSection(noted, FIXED_TTL).entries[0])).toContain('fixed_domain_ttl {\n    # 路由器用的\n  }')
+    expect(['1', '2147483647'].filter(checkTTL)).toEqual([])
+    expect(['0', '-1', '2147483648', '10s', ''].filter((value) => !checkTTL(value))).toEqual([])
+    expect(checkTTLDomain('a-b.example', ['b.example'])).toBe('')
+    for (const domain of ['1a.example', '例子.example', '*.example', 'a b', '', 'b.example']) expect(checkTTLDomain(domain, ['b.example']), domain).not.toBe('')
+  })
+})
+
+it('默认 DNS 只在没有 dns 时补上', () => {
+  expect(withDefaultDNS(DNS)).toBe(DNS)
+  const added = withDefaultDNS('global {}\n')
+  expect(added.startsWith('global {}\ndns {\n  upstream {\n')).toBe(true)
+  expect(defaultConfiguration()).toBe(`${added.replace('global {}\n', 'global {}\n\n')}\nrouting {}\n`)
+  expect(readSection(added, UPSTREAM).entries.map(({ tag }) => tag)).toEqual(['alidns', 'googledns'])
 })

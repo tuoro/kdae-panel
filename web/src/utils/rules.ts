@@ -1,5 +1,5 @@
 import type { UiSelectOption } from '../components/ui/UiSelect.vue'
-import { isQuotable, maskComments, parseRoutingRules, quote, unquote, type RoutingRule } from './daeconf'
+import { isQuotable, maskComments, parseRoutingRules, quote, STRING, unquote, type RoutingRule } from './daeconf'
 
 /** 一个值占一行，前缀写在里面，例如 `geosite:cn`。 */
 export interface Condition { name: string; not: boolean; values: string[] }
@@ -11,18 +11,41 @@ export interface ConditionKind {
   alias?: string
   label: string
   hint?: string
-  prefixes?: string[]
+  prefixes?: readonly string[]
+  /** dae 不收没有前缀的值，界面上直接写就补这个。 */
+  implied?: string
   /** 只能从里面选一个的种类。 */
   options?: UiSelectOption[]
   /** 返回哪里不对，空字符串是通过。 */
   check?: (value: string) => string
-  /** 界面显示与写回时的转换，例如 DNS 的 suffix:a.com 显示成 a.com。 */
-  display?: (value: string) => string
-  store?: (value: string) => string
 }
 
-// 和 dae 的词法一致：`\'` 不结束字符串
-const STRING = /'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source
+/** 去向。label 和 value 一样的是用户自己的分组或上游，其余是内置的。 */
+export interface Target extends UiSelectOption {
+  hint?: string
+  /** 只能用在规则里，不能用在 fallback。 */
+  ruleOnly?: boolean
+}
+
+/** 一种规则：写在哪个块里，能用哪些条件和去向。分流规则一种，DNS 有请求和应答两种。 */
+export interface RuleSet {
+  path: string
+  noun: string
+  rest: string
+  restNote: string
+  kinds: readonly ConditionKind[]
+  targets: readonly Target[]
+  targetNoun: '分组' | '上游'
+  /** 没写 fallback 时等于它。 */
+  fallback: string
+  /** 块写了就必须有 fallback。 */
+  fallbackRequired?: boolean
+  /** 去向能带 must 和 mark。 */
+  flags?: boolean
+  /** 每个值都对，合起来还可能不行。 */
+  check?: (form: RuleForm) => string
+}
+
 const CALL = new RegExp(`^\\s*(!?)\\s*(\\w+)\\s*\\(((?:${STRING}|[^'"()])*)\\)\\s*(?:&&|$)`)
 const VALUE = new RegExp(`^\\s*(?:([a-z]\\w*)\\s*:\\s*)?(?:(${STRING})|([^\\s,'":]+))\\s*(?:,|$)`, 'i')
 /** 不加引号意思也不变的值；其余的都加，加了不会错。 */
@@ -45,7 +68,7 @@ const prefixOf = (value: string, kind: ConditionKind) => kind.prefixes?.find((pr
 /** 框里的内容拆成一个个值：换行和逗号都算分隔，正则里的逗号除外。 */
 export function splitValues(text: string): string[] {
   return text.split('\n')
-    .flatMap((line) => /^\s*regex:/.test(line) ? line : line.split(/[,，]/))
+    .flatMap((line) => /^\s*(?:\w+_)?regex:/.test(line) ? line : line.split(/[,，]/))
     .map((value) => value.trim().replace(/^([a-z]\w*):\s+/i, '$1:'))
     .filter(Boolean)
 }
@@ -63,7 +86,9 @@ export function checkValues(values: readonly string[], check?: ConditionKind['ch
 /** 认不出，或者拆成一行一个值以后意思会变的，返回 null。 */
 function parseValues(args: string, kind: ConditionKind): string[] | null {
   const values: string[] = []
-  for (const [, prefix = '', quoted, bare] of takeAll(VALUE, args) ?? []) {
+  for (const [, written = '', quoted, bare] of takeAll(VALUE, args) ?? []) {
+    if (kind.implied && !written) return null
+    const prefix = written === kind.implied ? '' : written
     const value = (prefix && `${prefix}:`) + (quoted ? unquote(quoted) : bare)
     // domain('geosite:cn') 是名字就叫这个的域名，不是那份列表
     if (prefixOf(value, kind) !== prefix || splitValues(value).join('\n') !== value) return null
@@ -97,18 +122,36 @@ export function parseOutbound(text: string): Outbound | null {
   return outbound
 }
 
+export function outboundNotes({ must, mark }: Outbound): string[] {
+  return [must ? '不接管 DNS' : '', mark && `标记 ${mark}`].filter(Boolean)
+}
+
 export function formatOutbound({ name, must, mark }: Outbound): string {
   const params = [must && 'must', mark && `mark: ${mark}`].filter(Boolean)
   return params.length ? `${name}(${params.join(', ')})` : name
 }
 
+/** 写在规则里的去向，没有的也列出来。 */
+export function targetsWith({ targets, targetNoun }: RuleSet, name?: string): readonly Target[] {
+  return !name || targets.some(({ value }) => value === name) ? targets : [...targets, { value: name, label: `${name}（没有这个${targetNoun}）` }]
+}
+
+export const targetLabel = ({ targets }: RuleSet, name: string) => targets.find(({ value }) => value === name)?.label ?? name
+
+/** 都不符合时的去向：没写就用默认的，写了几个就是最后一个生效。 */
+export function readFallback(text: string, { path, fallback }: Pick<RuleSet, 'path' | 'fallback'>): Outbound {
+  const rule = parseRoutingRules(text, path).findLast((item) => item.isFallback)
+  const plain = { name: rule?.outbound ?? fallback, must: false, mark: '' }
+  return parseOutbound(plain.name) ?? plain
+}
+
 export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]): string {
   const calls = conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
-    const args = values.map((rawValue) => {
-      const value = kind.store?.(rawValue) ?? rawValue
-      const prefix = prefixOf(value, kind)
-      const text = prefix ? value.slice(prefix.length + 1) : value
+    const args = values.map((value) => {
+      const own = prefixOf(value, kind)
+      const text = own ? value.slice(own.length + 1) : value
+      const prefix = own || (kind.implied ?? '')
       return (prefix && `${prefix}:`) + (BARE.test(text) ? text : quote(text))
     })
     return `${not ? '!' : ''}${name}(${args.join(', ')})`
@@ -124,17 +167,17 @@ export function singleRule(raw: string): RoutingRule | null {
 }
 
 /** 规则换成表单内容。中间夹着注释的不行：写回去注释就丢了。 */
-export function readForm(rule: RoutingRule | null, raw: string, kinds: readonly ConditionKind[]): RuleForm | null {
+export function readForm(rule: RoutingRule | null, raw: string, { kinds, flags }: Pick<RuleSet, 'kinds' | 'flags'>): RuleForm | null {
   const conditions = rule && maskComments(raw) === raw ? parseConditions(rule.match, kinds) : null
   const outbound = conditions && parseOutbound(rule!.outbound)
-  return conditions && outbound ? { conditions, outbound } : null
+  return conditions && outbound && (flags || formatOutbound(outbound) === outbound.name) ? { conditions, outbound } : null
 }
 
 /** 列表里的中文写法；值多了写前三个和总数。 */
 export function describeConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): { label: string; value: string }[] {
   return conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
-    const texts = values.map((value) => kind.display?.(value) ?? kind.options?.find((option) => option.value === value)?.label ?? value)
+    const texts = values.map((value) => kind.options?.find((option) => option.value === value)?.label ?? value)
     return {
       label: kind.label + (not ? '不是' : ''),
       value: texts.slice(0, 3).join('、') + (texts.length > 3 ? ` 等\u00a0${texts.length}\u00a0项` : ''),

@@ -8,8 +8,8 @@ import type {
   ManagedSubscriptionsResponse,
 } from '../types/api'
 import { findSection, readSection } from '../utils/daeconf'
-import { findConfigProblem } from '../utils/configProblems'
-import { parseDaeValidationError } from '../utils/configValidation'
+import { findProblem } from '../utils/configProblem'
+import { explain, parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
 import { managedDefinitions } from '../utils/managedSubscriptions'
 import { lineDiff } from '../utils/lineDiff'
@@ -95,14 +95,14 @@ export function useConfigDraft() {
     }
   }
 
-  function rejectClash(): boolean {
-    const clash = findConfigProblem(content.value)
-    if (clash) status.value = { kind: 'rejected', ...clash }
-    return clash !== null
+  function rejectProblem(): boolean {
+    const problem = findProblem(content.value)
+    if (problem) status.value = { kind: 'rejected', ...problem }
+    return problem !== null
   }
 
   async function validate(): Promise<boolean> {
-    if (loading.value || loadError.value || rejectClash()) return false
+    if (loading.value || loadError.value || rejectProblem()) return false
     const candidate = content.value
     status.value = { kind: 'validating' }
     try {
@@ -160,7 +160,7 @@ export function useConfigDraft() {
       } else if (error instanceof APIError && error.status === 422) {
         status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? error.message : '保存配置失败' }
+        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? explain(error.message) : '保存配置失败' }
       }
       return false
     }
@@ -168,7 +168,7 @@ export function useConfigDraft() {
 
   function save(apply: boolean): Promise<boolean> {
     if (inFlight) return inFlight
-    if (loading.value || loadError.value || rejectClash()) return Promise.resolve(false)
+    if (loading.value || loadError.value || rejectProblem()) return Promise.resolve(false)
     return (inFlight = executeSave(apply).finally(() => { inFlight = null }))
   }
 

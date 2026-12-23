@@ -15,6 +15,7 @@
 .ui-input :is(input, select, textarea) { font-weight: var(--w-normal); }
 /* 搜索框的清除按钮：把浏览器自带的 × 换成同一套图标 */
 .ui-input input::-webkit-search-cancel-button { appearance: none; align-self: center; width: var(--size-icon); height: var(--size-icon); margin: 0; background: var(--l-ink-3); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat; cursor: pointer; }
+.ui-input > small { color: var(--l-ink-3); font-size: var(--t-2); }
 .ui-input:has([aria-invalid="true"]) { border-color: var(--err-l); }
 .ui-field-error { margin: 0; color: var(--err-l); font-size: var(--t-1); }
 .ui-input__affix { width: var(--h-sm); height: var(--h-sm); flex: 0 0 auto; display: inline-grid; place-items: center; margin-right: calc(var(--s-2) * -1); padding: 0; border: 0; border-radius: var(--r-1); background: none; color: var(--l-ink-3); cursor: pointer; transition: background-color var(--m-quick) var(--ease-spring), color var(--m-quick) var(--ease-spring); }

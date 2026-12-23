@@ -1,28 +1,10 @@
-import type { DaeOutline } from '../types/api'
-import { appendToSection, findSection, quote, readSection, removeLine, replaceLine } from './daeconf'
-
-/** 返回哪里不对，空字符串是通过。`dae validate` 会放过很多写错的值，所以写进草稿前先查一遍。 */
-type Check = (value: string) => string
-
-export interface GlobalField {
-  key: string
-  label: string
-  description: string
-  /** short 是短框，number 是带数字键盘的短框。 */
-  kind: 'switch' | 'select' | 'interface' | 'text' | 'short' | 'number'
-  /** 读不到当前 dae 的默认值时才用；没有默认值的写 placeholder。 */
-  defaultValue?: string
-  placeholder?: string
-  options?: { value: string; label?: string; description?: string }[]
-  check?: Check
-  deprecated?: boolean
-}
+import { BARE_VALUE, hostOf, integer, isIP, isURL, readSettings, setSetting, toggle, type Check, type SettingField, type Settings } from './settings'
 
 export interface GlobalGroup {
   key: string
   label: string
   description: string
-  fields: GlobalField[]
+  fields: SettingField[]
 }
 
 const UINT32 = 4_294_967_295
@@ -54,9 +36,6 @@ const time = (min = 0, max = Infinity, range = ''): Check => (value) => {
   return ms < min || ms > max ? range : ''
 }
 
-const integer = (min: number, max: number): Check => (value) =>
-  /^(?:0x[\da-f]+|\d+)$/i.test(value) && Number(value) >= min && Number(value) <= max ? '' : `要填 ${min} 到 ${max} 的整数`
-
 const range: Check = (value) => {
   const [, low, high] = /^(\d+)-(\d+)$/.exec(value) ?? []
   return low && Number(low) <= Number(high) ? '' : '要写成 50-100 这样，前面的不能比后面的大'
@@ -64,22 +43,6 @@ const range: Check = (value) => {
 
 const bandwidth: Check = (value) =>
   /^\d+\s*(?:[kmgt]?b(?:ps)?|[kmgt])?$/i.test(value) ? '' : '要写成 200 mbps、1 gbps 这样，数字要是整数'
-
-function isURL(value: string): boolean {
-  try { return Boolean(new URL(value)) } catch { return false }
-}
-
-export function isIP(value: string): boolean {
-  return /^\d+(?:\.\d+){3}$/.test(value)
-    ? value.split('.').every((part) => Number(part) < 256)
-    : /^[\da-f:.]*:[\da-f:.]*$/i.test(value) && isURL(`http://[${value}]`)
-}
-
-/** 取出 `主机:端口` 的主机，IPv6 要带方括号；写错返回空字符串。 */
-function hostOf(value: string): string {
-  const [, ipv6, name, port] = /^(?:\[([\da-f:.]+)\]|([^\s:,'"[\]]+)):(\d+)$/i.exec(value) ?? []
-  return Number(port) > 0 && Number(port) <= 65535 ? ipv6 ?? name : ''
-}
 
 const tcpTarget: Check = (value) => {
   const [url, ...ips] = value.split(',')
@@ -94,13 +57,9 @@ const udpTarget: Check = (value) => {
 
 const resolver: Check = (value) => isIP(hostOf(value)) ? '' : '要写成 8.8.8.8:53 这样，IPv6 要带方括号'
 
-/** 不加引号也能写进配置的值；带冒号、逗号、空格的要加引号。 */
-const BARE_VALUE = /^[\w/\\^*.+=@$!%-]+$/
 const bare: Check = (value) => BARE_VALUE.test(value) ? '' : '只能用字母、数字和下划线'
 
-const toggle = (key: string, label: string, description: string, on = false): GlobalField =>
-  ({ key, label, description, kind: 'switch', defaultValue: String(on) })
-const choice = (key: string, label: string, description: string, values: string[], defaultValue = values[0]): GlobalField =>
+const choice = (key: string, label: string, description: string, values: string[], defaultValue = values[0]): SettingField =>
   ({ key, label, description, kind: 'select', defaultValue, options: values.map((value) => ({ value })) })
 
 export const GLOBAL_GROUPS: GlobalGroup[] = [
@@ -187,62 +146,5 @@ export const GLOBAL_GROUPS: GlobalGroup[] = [
 
 export const GLOBAL_FIELDS = new Map(GLOBAL_GROUPS.flatMap((group) => group.fields).map((field) => [field.key, field]))
 
-/** 当前 dae 认识哪些设置、默认值是多少；读不出来返回 null，不把所有设置都当成不认识。 */
-export function readGlobalDefaults(outline: DaeOutline): Map<string, string | undefined> | null {
-  const fields = outline.structure.find((node) => node.mapping === 'global')?.structure
-  return fields?.length ? new Map(fields.map((field) => [field.mapping ?? '', field.defaultValue])) : null
-}
-
-export interface GlobalItem {
-  /** 重复声明、跨行写法、认不出的开关值是 null，只能去原文改。 */
-  value: string | null
-  line: number
-}
-
-export interface GlobalConfig {
-  items: Map<string, GlobalItem>
-  /** 设置页改不了的内容：面板不认识的键和读不懂的行。 */
-  others: { name: string; line: number }[]
-}
-
-/** dae 认的开关写法不止 true、false；认不出返回 null。 */
-function readToggle(value: string): string | null {
-  if (/^(?:true|t|1|y|yes|on)$/i.test(value)) return 'true'
-  return /^(?:false|f|0|n|no|off)$/i.test(value) ? 'false' : null
-}
-
-export function readGlobal(text: string, section = 'global', fields: ReadonlyMap<string, GlobalField> = GLOBAL_FIELDS): GlobalConfig {
-  const { entries, unparsed } = readSection(text, section)
-  const lineAt = (offset: number) => text.slice(0, offset).split('\n').length
-  const items = new Map<string, GlobalItem>()
-  const others = unparsed.map((offset) => ({ name: `第 ${lineAt(offset)} 行`, line: lineAt(offset) }))
-  for (const { tag, value, editable, lineStart } of entries) {
-    const field = fields.get(tag ?? '')
-    const known = field && items.get(field.key)
-    if (known) known.value = null
-    else if (!field) others.push({ name: tag ?? value, line: lineAt(lineStart) })
-    else items.set(field.key, { value: !editable ? null : field.kind === 'switch' ? readToggle(value) : value, line: lineAt(lineStart) })
-  }
-  return { items, others: others.sort((left, right) => left.line - right.line) }
-}
-
-/** 改、加或去掉（null）一项，其余原文不动。重复或跨行的写法没法按行改，直接报错。 */
-export function setGlobal(text: string, key: string, value: string | null, section = 'global', fields: ReadonlyMap<string, GlobalField> = GLOBAL_FIELDS): string {
-  if (!fields.has(key)) throw new Error(`未知的 ${section} 字段：${key}`)
-  const { entries } = readSection(text, section)
-  const [entry, ...repeats] = entries.filter((item) => item.tag === key)
-  if (repeats.length || entry?.editable === false) throw new Error(`${key} 重复或跨行了，请到配置文件里改`)
-  if (value === null) return entry ? removeLine(text, entry.lineStart, entry.lineEnd) : text
-  const line = `${key}: ${BARE_VALUE.test(value) ? value : quote(value)}`
-  if (entry) return replaceLine(text, entry.lineStart, entry.lineEnd, line)
-  const indent = entries.map((item) => /^[ \t]*/.exec(text.slice(item.lineStart))?.[0]).find(Boolean) ?? '  '
-  const target = findSection(text, section)
-  if (!target) return appendToSection(text, [section], [line], indent)
-  const newline = text.includes('\r\n') ? '\r\n' : '\n'
-  if (entries.length) {
-    const last = entries[entries.length - 1]!
-    if (text[last.lineEnd] === '\n') return text.slice(0, last.lineEnd + 1) + indent + line + newline + text.slice(last.lineEnd + 1)
-    return text.slice(0, last.lineEnd) + newline + indent + line + text.slice(last.lineEnd)
-  }
-  return text.slice(0, target.bodyStart) + newline + indent + line + text.slice(target.bodyStart)
-}
+export const readGlobal = (text: string): Settings => readSettings(text, 'global', GLOBAL_FIELDS)
+export const setGlobal = (text: string, key: string, value: string | null) => setSetting(text, 'global', key, value)

@@ -17,7 +17,7 @@ import {
   quote,
   readSectionBody,
   moveRule,
-  removeGroup,
+  removeSection,
   removeLine,
   replaceLine,
   replaceRule,
@@ -185,11 +185,10 @@ describe('parseRoutingRules', () => {
       match: 'pname(NetworkManager)',
       outbound: 'direct',
       isFallback: false,
-      editable: true,
     })
     expect(rules[0].lineStart).toBeLessThan(rules[0].lineEnd)
     expect(rules[2].match).toBe('domain(geosite:cn)')
-    expect(rules[3]).toMatchObject({ match: 'fallback', outbound: 'proxy', isFallback: true, editable: true })
+    expect(rules[3]).toMatchObject({ match: 'fallback', outbound: 'proxy', isFallback: true })
   })
 
   it('参数字符串里的 -> 不会切分规则', () => {
@@ -198,7 +197,6 @@ describe('parseRoutingRules', () => {
       match: "domain(full: 'weird->name')",
       outbound: 'proxy',
       isFallback: false,
-      editable: false,
     })
   })
 })
@@ -514,27 +512,27 @@ describe('改写操作', () => {
     expect([group.policy?.value, group.filters[0].value]).toEqual(['min', 'subtag(s)'])
   })
 
-  it('removeGroup 不波及同一行上的相邻分组', () => {
+  it('removeSection 不波及同一行上的相邻分组', () => {
     const text = 'group {\n  a { policy: min } proxy {\n    policy: random\n  }\n}\n'
     const groups = parseGroups(text)
     expect(groups.map((group) => group.name)).toEqual(['a', 'proxy'])
-    const next = removeGroup(text, groups[1])
+    const next = removeSection(text, groups[1].section)
     expect(next).toContain('a { policy: min }')
     expect(parseGroups(next).map((group) => group.name)).toEqual(['a'])
   })
 
   it('独占整行的分组连同行尾一起删除', () => {
     const text = 'group {\n  a {\n    policy: min\n  }\n  b {\n    policy: random\n  }\n}\n'
-    expect(removeGroup(text, parseGroups(text)[0])).toBe('group {\n  b {\n    policy: random\n  }\n}\n')
+    expect(removeSection(text, parseGroups(text)[0].section)).toBe('group {\n  b {\n    policy: random\n  }\n}\n')
   })
 
-  it('addGroup 与 removeGroup 往返', () => {
+  it('addGroup 与 removeSection 往返', () => {
     const added = addGroup(SAMPLE, 'us_group', 'min')
     const groups = parseGroups(added)
     expect(groups.map((group) => group.name)).toContain('us_group')
     expect(groups.find((group) => group.name === 'us_group')?.policy?.value).toBe('min')
 
-    const removed = removeGroup(added, groups.find((group) => group.name === 'us_group')!)
+    const removed = removeSection(added, groups.find((group) => group.name === 'us_group')!.section)
     expect(parseGroups(removed).map((group) => group.name)).toEqual(['proxy', 'direct_group'])
   })
 
@@ -667,5 +665,12 @@ describe('异常输入不应崩溃或误吞内容', () => {
   it('深层嵌套只暴露顶层节', () => {
     const text = 'dns {\n  routing {\n    request {\n      fallback: a\n    }\n  }\n}\n'
     expect(scanSections(text).map((section) => section.name)).toEqual(['dns'])
+  })
+})
+
+describe('嵌套的块', () => {
+  it('只在自己那层里找，不会找到外面同名的', () => {
+    expect(findSection('dns {\n}\nupstream {\n}\n', 'dns.upstream')).toBeNull()
+    expect(findSection('upstream {\n}\ndns {\n  a {\n    upstream {\n    }\n  }\n}\n', 'dns.upstream')).toBeNull()
   })
 })
