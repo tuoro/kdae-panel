@@ -53,10 +53,8 @@ export function useDNSResolve(upstreams: () => ReadonlyMap<string, string>) {
   async function run(): Promise<void> {
     const parsed = parseTarget(domain.value)
     if (!parsed?.domain) {
+      clear()
       invalid.value = INVALID_DOMAIN
-      cancel()
-      rows.value = []
-      banner.value = ''
       return
     }
     invalid.value = ''

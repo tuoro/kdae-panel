@@ -632,7 +632,3 @@ export interface DNSQueryResponse {
 export interface DNSCacheResponse {
   entries: number
 }
-
-export interface DNSCacheFlushResponse {
-  deleted: number
-}

@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS } from '../api/client'
-import type { DNSCacheFlushResponse, DNSCacheResponse, DNSLogResponse, DNSRecord } from '../types/api'
+import type { DNSCacheResponse, DNSLogResponse, DNSRecord } from '../types/api'
 import { useVisiblePolling } from './useVisiblePolling'
 
 export const DNS_LOG_LIMIT = 1000
@@ -83,10 +83,9 @@ export function useDNSLog() {
   }
 
   /** 失败抛出，由触发的地方显示；成功后重读条数。 */
-  async function flushCache(): Promise<number> {
-    const response = await deleteJSON<DNSCacheFlushResponse>('/api/v1/dae/dns/cache')
+  async function flushCache(): Promise<void> {
+    await deleteJSON('/api/v1/dae/dns/cache')
     await loadCache()
-    return response.deleted
   }
 
   return { records, waiting, loaded, failure, atTop, cacheEntries, start, stop, poll, applyWaiting, loadCache, flushCache }

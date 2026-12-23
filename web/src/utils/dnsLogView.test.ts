@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DNSRecord } from '../types/api'
-import { dnsLogFacts, dnsLogFilter, dnsLogMatches } from './dnsLogView'
+import { dnsLogFacts, dnsLogFilter, dnsLogHeaderVisible, dnsLogMatches } from './dnsLogView'
 
 const record = (overrides: Partial<DNSRecord> = {}): DNSRecord => ({
   id: '2026-12-23T23:15:56Z:dl_1',
@@ -111,5 +111,16 @@ describe('dnsLogFacts', () => {
       { label: '失败', value: '0 条', lead: '失败' },
       { label: '缓存', value: '0 条', hideMobile: true },
     ])
+  })
+})
+
+describe('dnsLogHeaderVisible', () => {
+  it('读到过数据以后失败一次，页头还在；没数据失败或 API 问题时不显示', () => {
+    const records = [record()]
+    expect(dnsLogHeaderVisible(records, null, true, false)).toBe(true)
+    expect(dnsLogHeaderVisible(records, { code: 'dae_api_error', message: '读失败' }, true, false)).toBe(true)
+    expect(dnsLogHeaderVisible([], { code: 'dae_api_error', message: '读失败' }, true, false)).toBe(false)
+    expect(dnsLogHeaderVisible(records, { code: 'dae_api_disabled', message: '没开' }, true, false)).toBe(false)
+    expect(dnsLogHeaderVisible([], null, false, false)).toBe(false)
   })
 })

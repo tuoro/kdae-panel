@@ -10,7 +10,7 @@ const emit = defineEmits<{ close: [] }>()
 const { domain, invalid, rows, banner, run } = props.resolve
 const input = ref<HTMLInputElement | null>(null)
 watch(() => props.open, async (open) => {
-  if (!open) return
+  if (!open || domain.value) return
   await nextTick()
   globalThis.setTimeout(() => input.value?.focus(), 0)
 }, { flush: 'post' })

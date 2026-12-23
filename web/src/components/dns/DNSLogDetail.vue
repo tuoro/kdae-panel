@@ -30,7 +30,6 @@ const meta = computed(() => [
   `来自 ${props.record.client || '—'}`,
   formatLogTime(props.record.at),
 ].join(' · '))
-
 </script>
 
 <template>

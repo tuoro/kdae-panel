@@ -106,7 +106,7 @@
 .ql .cn-row .dim { color: var(--l-ink-3); }
 .ql .cn-row > .ql-name { color: var(--l-ink); }
 .ql .cn-row > .ql-type { color: var(--l-ink-3); font-size: var(--t-2); }
-.ql .cn-row > .ql-end { text-align: right; }
+.ql .cn-row > .ql-end, .ql .cn-head > .ql-end { text-align: right; }
 .ql-name i { display: none; margin-left: var(--s-2); color: var(--l-ink-3); font-size: var(--t-1); font-style: normal; }
 .ql-test .ui-sheet__panel { width: min(36rem, 100%); }
 .ql-rows { display: grid; border-radius: var(--r-2); background: var(--l-canvas); }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APIError } from '../api/client'
-import type { DNSCacheFlushResponse, DNSCacheResponse, DNSLogResponse, DNSRecord } from '../types/api'
+import type { DNSCacheResponse, DNSLogResponse, DNSRecord } from '../types/api'
 
 const { getJSON, deleteJSON } = vi.hoisted(() => ({ getJSON: vi.fn(), deleteJSON: vi.fn() }))
 vi.mock('../api/client', async (importOriginal) => {
@@ -225,12 +225,12 @@ describe('useDNSLog', () => {
     expect(log.cacheEntries.value).toBeNull()
   })
 
-  it('flushCache 删除成功后重读缓存条数并返回 deleted', async () => {
+  it('flushCache 删除成功后重读缓存条数，不返回条数', async () => {
     getJSON.mockResolvedValueOnce({ entries: 0 } satisfies DNSCacheResponse)
-    deleteJSON.mockResolvedValueOnce({ deleted: 342 } satisfies DNSCacheFlushResponse)
+    deleteJSON.mockResolvedValueOnce({ deleted: 342 })
     const log = useDNSLog()
 
-    await expect(log.flushCache()).resolves.toBe(342)
+    await expect(log.flushCache()).resolves.toBeUndefined()
     expect(deleteJSON).toHaveBeenCalledWith('/api/v1/dae/dns/cache')
     expect(getJSON).toHaveBeenCalledWith('/api/v1/dae/dns/cache')
     expect(log.cacheEntries.value).toBe(0)

@@ -44,7 +44,7 @@ const display = computed(() => props.rows.map((row) => {
   <div ref="list" class="cn-list" @scroll="onScroll">
     <UiNewItemsBanner v-if="hasNew" :label="`新增 ${newCount} 条`" @show="emit('show-latest')" />
     <div class="cn-head" aria-hidden="true">
-      <span>时间</span><span>域名</span><span>类型</span><span>客户端</span><span>结果</span><span>来源</span><span>耗时</span>
+      <span>时间</span><span>域名</span><span>类型</span><span>客户端</span><span>结果</span><span>来源</span><span class="ql-end">耗时</span>
     </div>
     <button
       v-for="(item, index) in display" :key="item.row.id" class="cn-row" :class="{ on: item.row.id === selectedId }" type="button"

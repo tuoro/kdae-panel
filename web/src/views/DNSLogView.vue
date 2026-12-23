@@ -22,7 +22,7 @@ import { useDNSResolve } from '../composables/useDNSResolve'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { isAPINoticeProblem } from '../utils/apiNotice'
 import { upstreamNames } from '../utils/dns'
-import { dnsLogFacts, dnsLogFilter } from '../utils/dnsLogView'
+import { dnsLogFacts, dnsLogFilter, dnsLogHeaderVisible } from '../utils/dnsLogView'
 import type { DNSRecord } from '../types/api'
 
 interface EmptyAction { label?: string; to?: string; run?: () => unknown; busy?: boolean }
@@ -55,7 +55,7 @@ const shown = computed(() => filtered.value.slice(0, limit.value))
 const hasRecords = computed(() => records.value.length > 0)
 const upstreamCount = computed(() => new Set(upstreams.value.values()).size)
 const facts = computed(() => dnsLogFacts(records.value, cacheEntries.value))
-const headerVisible = computed(() => !loading.value && loaded.value && !failure.value)
+const headerVisible = computed(() => dnsLogHeaderVisible(records.value, failure.value, loaded.value, loading.value))
 
 watch([query, mode, client, domain], () => { limit.value = DNS_LOG_PAGE })
 
@@ -90,12 +90,6 @@ function loadMore(): void {
   if (limit.value >= filtered.value.length) return
   limit.value += DNS_LOG_PAGE
 }
-function showLatest(): void {
-  log.applyWaiting()
-}
-function select(row: DNSRecord): void {
-  selected.value = row
-}
 function closeDetail(): void {
   selected.value = undefined
 }
@@ -109,9 +103,6 @@ function clearFilters(): void {
   mode.value = 'all'
   client.value = ''
   domain.value = ''
-}
-function openResolve(): void {
-  resolveOpen.value = true
 }
 function resolveRecord(record: DNSRecord): void {
   resolve.domain.value = record.name
@@ -164,14 +155,14 @@ onBeforeUnmount(() => {
 <template>
     <Teleport v-if="headerVisible" defer to="#dns-facts"><UiFacts :facts="facts" /></Teleport>
     <Teleport v-if="headerVisible" defer to="#dns-actions">
-      <PageAction v-if="phone" :icon="FlaskConical" label="解析测试" @click="openResolve" />
+      <PageAction v-if="phone" :icon="FlaskConical" label="解析测试" @click="resolveOpen = true" />
       <button class="ui-btn ui-btn--secondary" type="button" :disabled="cacheBusy" @click="flushCache">
         <span class="cn-swap" :class="{ 'is-done': cacheDone }">
           <span>{{ cacheBusy ? '清空中…' : '清空缓存' }}</span>
           <span>已清空</span>
         </span>
       </button>
-      <PageAction v-if="!phone" :icon="FlaskConical" label="解析测试" @click="openResolve" />
+      <PageAction v-if="!phone" :icon="FlaskConical" label="解析测试" @click="resolveOpen = true" />
     </Teleport>
     <PageNotice v-if="cacheError" :notice="{ tone: 'err', lines: [cacheError] }" />
     <PageNotice v-else-if="failure && !apiState" :notice="{ tone: 'err', lines: [`读取失败，当前显示上次数据：${error}`], action: '重试' }" @action="log.poll()" />
@@ -200,7 +191,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <DNSLogTable
           v-model:at-top="atTop" :rows="shown" :selected-id="selected?.id" :has-new="waiting.length > 0" :new-count="waiting.length"
-          :names="upstreams" @select="select" @load-more="loadMore" @show-latest="showLatest"
+          :names="upstreams" @select="selected = $event" @load-more="loadMore" @show-latest="log.applyWaiting()"
         />
         <DNSLogDetail
           v-if="selected && !phone" :record="selected" :names="upstreams" class="cn-pane"

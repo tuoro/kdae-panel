@@ -1,5 +1,6 @@
 import type { UiFact } from '../components/ui/UiFacts.vue'
 import type { DNSRecord } from '../types/api'
+import { isAPINoticeProblem, type APIProblem } from './apiNotice'
 import { dnsResult, dnsSource } from './dnsLog'
 
 export interface DNSLogFilter {
@@ -41,4 +42,14 @@ export function dnsLogFacts(records: readonly DNSRecord[], cacheEntries: number 
   facts.push({ label: '失败', value: failedValue, lead: '失败' })
   if (cacheEntries !== null) facts.push({ label: '缓存', value: count(cacheEntries), hideMobile: true })
   return facts
+}
+
+/** 读到过数据以后即使刷新失败，页头也保留；API 不可用或还没有任何数据时藏起来。 */
+export function dnsLogHeaderVisible(
+  records: readonly DNSRecord[],
+  failure: APIProblem | null,
+  loaded: boolean,
+  loading: boolean,
+): boolean {
+  return !loading && loaded && !isAPINoticeProblem(failure) && (!failure || records.length > 0)
 }
