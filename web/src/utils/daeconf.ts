@@ -53,10 +53,14 @@ export interface RoutingRule {
   match: string
   outbound: string
   isFallback: boolean
-  /** 只有独占一行且未被跨行字符串/注释穿过时才能定点改写。 */
-  editable: boolean
+  /** 规则本身从第一个字到最后一个字的原文范围，不含缩进和行尾注释。 */
+  start: number
+  end: number
+  /** 占着的整行，移动、复制、删除都按它。一行写了几条的算作一条。 */
   lineStart: number
   lineEnd: number
+  /** 独占一行才为 true；只有 dns.ts 还在用。 */
+  editable: boolean
 }
 
 const INDENT = '  '
@@ -531,10 +535,13 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     pendingLines = 0
   }
   const push = (match: string, outbound: string, isFallback: boolean) => {
+    const raw = masked.text.slice(pendingStart, pendingEnd)
     rules.push({
       match,
       outbound,
       isFallback,
+      start: pendingStart + raw.search(/\S/),
+      end: pendingStart + raw.trimEnd().length,
       editable: pendingLines === 1 && pendingEditable,
       lineStart: pendingStart,
       lineEnd: pendingEnd,
@@ -550,7 +557,7 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     pendingLines += 1
     pendingParts.push(content)
     const pending = pendingParts.join(' ')
-    const fallback = /^fallback\s*:\s*([^\s]+)\s*$/.exec(pending)
+    const fallback = /^fallback\s*:\s*(.+)$/.exec(pending)
     if (fallback && balanced(pending)) {
       push('fallback', fallback[1], true)
       continue
@@ -559,7 +566,7 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     if (arrow >= 0 && balanced(pending)) {
       const match = pending.slice(0, arrow).trim()
       const outbound = pending.slice(arrow + 2).trim()
-      if (match !== '' && outbound !== '' && !/\s/.test(outbound)) push(match, outbound, false)
+      if (match !== '' && outbound !== '') push(match, outbound, false)
     }
   }
   return rules
@@ -611,6 +618,26 @@ export function isValidTag(tag: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tag)
 }
 
+/** 新分组不能叫这个名字的原因，能用就是空的。must_ 开头的写进规则，会被当成「不接管 DNS」。 */
+export function checkGroupName(name: string, groups: readonly string[]): string {
+  if (!isValidTag(name)) return '分组名只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+  if (/^(?:direct$|block$|must_)/.test(name)) return `「${name}」在 dae 里另有意思，换个名字`
+  return groups.includes(name) ? `已经有「${name}」这个分组` : ''
+}
+
+/** 和内置去向同名或者重名的分组：dae 校验会放过，启动时才失败。 */
+export function findGroupClash(text: string): { line: number; reason: string } | null {
+  const names = ['direct', 'block']
+  for (const { name, section } of parseGroups(text)) {
+    if (names.includes(name)) {
+      const reason = names.indexOf(name) < 2 ? `分组不能叫「${name}」，这是内置的去向` : `「${name}」这个分组写了两次`
+      return { line: text.slice(0, section.nameStart).split('\n').length, reason }
+    }
+    names.push(name)
+  }
+  return null
+}
+
 /** 向节内追加若干行;节不存在时在文末创建。 */
 export function appendToSection(text: string, sectionName: string, lines: string[], indent = INDENT): string {
   const section = findSection(text, sectionName)
@@ -655,37 +682,37 @@ export function setSectionBody(text: string, sectionName: string, body: string):
   return text + trailing + separation + sectionName + ' {' + replacement + '}' + newline
 }
 
-function routingLine(match: string, outbound: string, isFallback: boolean): string {
-  return isFallback ? `fallback: ${outbound}` : `${match} -> ${outbound}`
+/** 只换规则本身，缩进和行尾注释不动。 */
+export function replaceRule(text: string, rule: RoutingRule, next: string): string {
+  return splice(text, rule.start, rule.end, next)
 }
 
-/** 新规则默认插在 fallback 之前，避免生成永远匹配不到的规则。 */
-export function addRoutingRule(text: string, match: string, outbound: string, isFallback = false): string {
-  const line = routingLine(match, outbound, isFallback)
-  if (!isFallback) {
-    const fallback = parseRoutingRules(text).find((rule) => rule.isFallback)
-    if (fallback) {
-      const newline = lineEnding(text)
-      return splice(text, fallback.lineStart, fallback.lineStart, INDENT + line + newline)
-    }
-  }
-  return appendToSection(text, 'routing', [line])
+/** 加在最后一条规则后面；`fallback` 总在它后面，看着才对。 */
+export function addRoutingRule(text: string, next: string): string {
+  const rules = parseRoutingRules(text)
+  const last = rules.findLast((rule) => !rule.isFallback)
+  const near = last ?? rules[0]
+  if (!near) return appendToSection(text, 'routing', [next])
+  const line = /^[ \t]*/.exec(text.slice(near.lineStart))![0] + next + lineEnding(text).slice(0, -1)
+  return last ? splice(text, last.lineEnd, last.lineEnd, '\n' + line) : splice(text, near.lineStart, near.lineStart, line + '\n')
 }
 
-export function setRoutingRule(
-  text: string,
-  rule: RoutingRule,
-  match: string,
-  outbound: string,
-  isFallback = rule.isFallback,
-): string {
-  if (!rule.editable) return text
-  return replaceLine(text, rule.lineStart, rule.lineEnd, routingLine(match, outbound, isFallback))
+/** 连同行尾注释一起挪到 `to` 现在的位置，中间的规则依次让位。 */
+export function moveRule(text: string, rule: RoutingRule, to: RoutingRule): string {
+  const line = text.slice(rule.lineStart, rule.lineEnd)
+  return to.lineStart < rule.lineStart
+    ? splice(removeLine(text, rule.lineStart, rule.lineEnd), to.lineStart, to.lineStart, line + '\n')
+    : removeLine(splice(text, to.lineEnd, to.lineEnd, '\n' + line), rule.lineStart, rule.lineEnd)
 }
 
-export function removeRoutingRule(text: string, rule: RoutingRule): string {
-  if (!rule.editable) return text
-  return removeLine(text, rule.lineStart, rule.lineEnd)
+export function copyRule(text: string, rule: RoutingRule): string {
+  return splice(text, rule.lineEnd, rule.lineEnd, '\n' + text.slice(rule.lineStart, rule.lineEnd))
+}
+
+/** 写了几个 `fallback` 就改最后一个，它才生效。 */
+export function setFallback(text: string, outbound: string): string {
+  const rule = parseRoutingRules(text).findLast((item) => item.isFallback)
+  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, 'routing', [`fallback: ${outbound}`])
 }
 
 /** 在 group 节内新建子分组;group 节不存在时先创建。 */

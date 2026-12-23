@@ -224,6 +224,17 @@ async function openConfirm() {
       </UiSheet>
     </section>
     <section class="ui-kit__section">
+      <h2>多行输入与单选列表</h2>
+      <div class="ui-kit__stack">
+        <span class="ui-input ui-textarea"><textarea rows="3" aria-label="多行输入示例" placeholder="一行一个值">198.51.100.10
+02:42:ac:11:00:02</textarea></span>
+        <div class="ui-pick">
+          <label><input type="radio" name="ui-kit-pick" checked><i aria-hidden="true"></i><b>绕过中国大陆</b><small>中国的域名和地址直连，其余走代理</small></label>
+          <label><input type="radio" name="ui-kit-pick"><i aria-hidden="true"></i><b>全部直连</b><small>不走任何代理</small></label>
+        </div>
+      </div>
+    </section>
+    <section class="ui-kit__section">
       <h2>开关与设置行</h2>
       <div class="ui-setrows">
         <div v-for="on in [true, false]" :key="String(on)" class="ui-setrow ui-setrow--switch">
@@ -255,7 +266,7 @@ async function openConfirm() {
           <template #actions><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
         </UiSaveBar>
         <UiSaveBar :open="true">
-          <template #status><span class="ui-kit__save-error">没有通过 dae 的校验</span><span class="ui-kit__hint">第 21 行：token recognition error at: '='</span></template>
+          <template #status><span class="ui-kit__save-error">没有通过校验</span><span class="ui-kit__hint">第 21 行：token recognition error at: '='</span></template>
           <template #actions><button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">去看看</button><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
         </UiSaveBar>
         <UiSaveBar :open="true">

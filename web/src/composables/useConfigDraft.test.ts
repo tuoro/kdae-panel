@@ -189,6 +189,20 @@ describe('useConfigDraft', () => {
     expect('managedSubscriptions' in payload).toBe(false)
   })
 
+  it('dae 会放过的同名分组，校验、保存、仅保存都不发请求', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    draft.content.value = 'group {\n  direct {\n    policy: random\n  }\n}\n'
+    for (const run of [draft.validate, () => draft.save(true), () => draft.save(false)]) {
+      draft.status.value = { kind: 'idle' }
+      expect(await run()).toBe(false)
+      expect(draft.status.value).toMatchObject({ kind: 'rejected', line: 2 })
+    }
+    expect(postJSONMock).not.toHaveBeenCalled()
+    expect(putJSONMock).not.toHaveBeenCalled()
+  })
+
   it('422 拆出原因和行号；非 422 失败保留原因；内容改变后回到 idle', async () => {
     mockLoad()
     postJSONMock.mockRejectedValueOnce(new APIError(422, { error: {

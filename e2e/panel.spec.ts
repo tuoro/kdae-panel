@@ -454,8 +454,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(dns).toContainText('家庭网络')
 
     const groups = page.getByTestId('groups-card')
-    await groups.getByPlaceholder('新分组名，如 proxy').fill('proxy')
-    await groups.getByRole('button', { name: '新建' }).click()
+    for (const [name, problem] of [['代理', '分组名只能用英文字母'], ['direct', '「direct」在 dae 里另有意思'], ['proxy', '']]) {
+      await groups.getByPlaceholder('新分组名，如 proxy').fill(name)
+      await groups.getByRole('button', { name: '新建' }).click()
+      if (problem) await expect(page.locator('.n-message').filter({ hasText: problem })).toBeVisible()
+    }
 
     await page.getByRole('button', { name: '导入节点' }).click()
     await page.getByPlaceholder(/vmess/).fill(NODE_LINKS)
@@ -527,56 +530,23 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await mobileGroupModal.getByRole('button', { name: '取消' }).click()
     await page.setViewportSize({ width: 1600, height: 900 })
 
-    const routing = page.getByTestId('routing-card')
-    await routing.getByRole('button', { name: '添加规则' }).click()
-    const ruleModal = page.getByTestId('routing-rule-modal')
-    await ruleModal.getByRole('button', { name: '应用到配置' }).click()
-    const rule = routing.locator('.routing-rule', { hasText: 'domain(geosite:gfw)' })
-    await expect(rule).toContainText('proxy')
-    await rule.getByRole('button', { name: '编辑' }).click()
-    await ruleModal.getByPlaceholder('geosite:gfw').fill('geosite:cn')
-    await ruleModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(routing.getByText('domain(geosite:cn)')).toBeVisible()
+    await page.getByRole('link', { name: '分流规则', exact: true }).click()
+    await expect(page).toHaveURL(/\/rules$/)
+    const rulesCard = page.locator('.cf-split > .cf-card')
+    await rulesCard.getByRole('button', { name: '添加规则', exact: true }).click()
+    const ruleEditor = page.locator('.ed')
+    await ruleEditor.getByLabel('域名', { exact: true }).fill('geosite:gfw')
+    await expect(ruleEditor.getByLabel('去向', { exact: true })).toHaveValue('proxy')
+    await ruleEditor.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(rulesCard).toContainText('geosite:gfw')
+    await expect(rulesCard).toContainText('proxy')
 
-    const compoundMatch = 'pname(AdGuardHome) && l4proto(udp) && dport(53)'
-    await routing.getByRole('button', { name: '添加规则' }).click()
-    await ruleModal.locator('.n-base-selection').first().click()
-    await clickVisibleOption(page, '高级匹配表达式')
-    const compoundInput = ruleModal.getByPlaceholder('domain(geosite:gfw) && dport(443)')
-    await compoundInput.fill(compoundMatch)
-    await ruleModal.getByRole('button', { name: '应用到配置' }).click()
-
-    const compoundRule = routing.locator('.routing-rule', { hasText: compoundMatch })
-    await compoundRule.getByRole('button', { name: '编辑' }).click()
-    await expect(ruleModal.locator('.n-base-selection').first()).toContainText('高级匹配表达式')
-    await expect(compoundInput).toHaveValue(compoundMatch)
-    await ruleModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(routing.getByText(compoundMatch, { exact: true })).toBeVisible()
-
-    await routing.locator('.n-card-header__extra').getByRole('button', { name: '编辑', exact: true }).click()
-    const routingModal = page.getByTestId('routing-editor-modal')
-    const advancedTab = routingModal.locator('.n-tabs-tab', { hasText: '高级模式' })
-    const simpleTab = routingModal.locator('.n-tabs-tab', { hasText: '简单模式' })
-    await expect(advancedTab).toHaveClass(/n-tabs-tab--active/)
-    await expect(page).toHaveURL(/\/proxy$/)
-    const originalAdvanced = await routingModal.locator('textarea').inputValue()
-    await simpleTab.click()
-    await advancedTab.click()
-    await expect(routingModal.locator('textarea')).toHaveValue(originalAdvanced)
-    await routingModal.getByRole('button', { name: '取消' }).click()
-    await expect(routing.getByText('domain(geosite:cn)')).toBeVisible()
-
-    await routing.locator('.n-card-header__extra').getByRole('button', { name: '编辑', exact: true }).click()
-    const reopenedRoutingModal = page.getByTestId('routing-editor-modal')
-    await reopenedRoutingModal.locator('.n-tabs-tab', { hasText: '简单模式' }).click()
-    await reopenedRoutingModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(routing.getByText('pname(NetworkManager, systemd-resolved, dnsmasq)')).toBeVisible()
-
-    await routing.getByRole('button', { name: '另存为' }).click()
-    const routingVersionModal = page.locator('.n-modal', { hasText: '保存 路由 版本' })
-    await routingVersionModal.getByPlaceholder('例如：家庭网络').fill('家庭网络')
-    await routingVersionModal.getByRole('button', { name: '保存版本' }).click()
-    await expect(routing).toContainText('家庭网络')
+    await page.getByRole('button', { name: '方案', exact: true }).click()
+    await page.getByRole('menuitem', { name: '另存为方案', exact: true }).click()
+    const planSheet = page.getByRole('dialog', { name: '另存为方案' })
+    await planSheet.getByLabel('方案名称').fill('家庭网络')
+    await planSheet.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(page.getByRole('button', { name: '方案：家庭网络', exact: true })).toBeVisible()
 
     await page.locator('.cf-save-dock').getByRole('button', { name: '保存并重载', exact: true }).click()
     await expect(page.locator('.cf-save-dock')).toContainText('已保存并重载')
@@ -737,7 +707,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       body: JSON.stringify({ error: { code: 'configuration_invalid', message: "dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 21:0 token recognition error at: '='" } }),
     }))
     await savebar.getByRole('button', { name: '校验', exact: true }).click()
-    await expect(savebar).toContainText('没有通过 dae 的校验')
+    await expect(savebar).toContainText('没有通过校验')
     await expect(savebar).toContainText("第 21 行：token recognition error at: '='")
     await expect(savebar.getByRole('button', { name: '保存并重载', exact: true })).toBeDisabled()
     // 校验没通过时立即标红，不需要先去点「去看看」
@@ -1109,6 +1079,173 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expectLine('tls_fragment_interval: 10-20')
     await page.unroute('**/api/v1/dae/outline')
     await page.unroute('**/api/v1/config')
+  })
+
+  await test.step('分流规则：看、搜、填错、改原文、移动、模板、方案和离开', async () => {
+    const config = [
+      'global {', '  log_level: info', '}', 'group {', '  proxy {', '    policy: min_moving_avg', '  }', '}', 'routing {',
+      '  # 固定注释',
+      '  domain(geosite:ads, geosite:track, geosite:spy, geosite:junk) -> block # 广告',
+      '  dport(443) && l4proto(udp) && !dip(geoip:cn) -> direct(must, mark: 0x800)',
+      '  domain(full:site.test) -> gone',
+      "  domain('geosite:cn') -> direct",
+      '  fallback: direct(must)',
+      '}', 'dns {', '  upstream {', "    alidns: 'udp://198.51.100.53:53'", '  }', '}', '',
+    ].join('\n')
+    const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) })
+    const stamp = '2026-07-30T00:00:00Z'
+    let plans = [{ id: 'old', kind: 'routing', name: '旧方案', content: '  fallback: block', hash: 'old', createdAt: stamp, updatedAt: stamp }]
+    await page.route('**/api/v1/config', (route) => route.fulfill(json({ path: '/etc/dae/config.dae', content: config, hash: 'rules', size: config.length, mode: '-rw-------', modifiedAt: stamp })))
+    await page.route('**/api/v1/config/section-versions**', (route) => {
+      const method = route.request().method()
+      const id = route.request().url().split('/section-versions/')[1]
+      if (method === 'GET') return route.fulfill(json({ schemaVersion: 1, versions: plans }))
+      if (method === 'DELETE') {
+        plans = plans.filter((plan) => plan.id !== id)
+        return route.fulfill({ status: 204 })
+      }
+      const saved = { ...(plans.find((plan) => plan.id === id) ?? { ...plans[0], id: 'new' }), ...route.request().postDataJSON() }
+      plans = [...plans.filter((plan) => plan.id !== id), saved]
+      return route.fulfill(json(saved))
+    })
+    await page.goto('/rules')
+    const rows = page.locator('button.cf-row')
+    const rest = page.locator('.cf-rest')
+    const editor = page.locator('.ed')
+    const field = (name: string) => editor.getByLabel(name, { exact: true })
+    const press = (name: string) => editor.getByRole('button', { name, exact: true }).click()
+    const pick = async (button: string | RegExp, item: string) => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+      await page.getByRole('menuitem', { name: item, exact: true }).click()
+    }
+    const dialog = (text: string) => page.locator('dialog[open]', { hasText: text })
+    const answer = (text: string, name: string) => dialog(text).getByRole('button', { name, exact: true }).click()
+
+    await expect(rows).toHaveText([
+      /^1域名 geosite:ads、geosite:track、geosite:spy 等\s4\s项拒绝$/,
+      /^2目标端口 443 且 协议 UDP 且 目标地址不是 geoip:cn直连不接管 DNS标记 0x800$/,
+      /^3域名 full:site\.testgone$/,
+      /^4domain\('geosite:cn'\) -> direct$/,
+    ])
+    await expect(rest).toContainText('上面一条都不符合的连接 · 不接管 DNS')
+
+    await page.getByLabel('搜索规则').fill('目标地址不是')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('2')
+    await page.getByLabel('搜索规则').fill('没有这种')
+    await expect(page.getByText('没有找到匹配的规则', { exact: true })).toBeVisible()
+    await expect(rest).toBeVisible()
+    await page.getByLabel('搜索规则').fill('')
+    await page.getByLabel('按去向筛选').selectOption({ label: '拒绝' })
+    await expect(rows).toHaveCount(1)
+    await page.getByLabel('按去向筛选').selectOption({ label: '全部去向' })
+
+    // 填错：原因写在框下面，草稿不动
+    await rows.nth(0).click()
+    await field('域名').fill('geosite:ads，*.site.test')
+    await press('完成')
+    await expect(editor.getByRole('alert')).toContainText('「*.site.test」不用写通配符')
+    await expect(page.locator('.cf-save-dock .ui-savebar')).toHaveCount(0)
+    await field('域名').fill('geosite:ads，a.site.test')
+    await field('不接管 DNS').check({ force: true })
+    await press('完成')
+    await expect(editor).toHaveCount(0)
+    await expect(rows.nth(0)).toHaveText(/^1域名 geosite:ads、a\.site\.test拒绝不接管 DNS$/)
+    await expect(rows.nth(0).getByRole('img', { name: '改过，还没保存' })).toBeVisible()
+    await expect(rows.nth(1).getByRole('img')).toHaveCount(0)
+
+    // 清空标记不会让输入框消失；没填完就换别的规则要确认
+    await rows.nth(1).click()
+    await field('流量标记').fill('')
+    await expect(field('流量标记')).toBeVisible()
+    await rows.nth(2).click()
+    await answer('放弃没填完的修改？', '继续编辑')
+    await expect(editor).toContainText('第 2 条规则')
+    await rows.nth(2).click()
+    await answer('放弃没填完的修改？', '放弃')
+    await expect(editor).toContainText('第 3 条规则')
+    await expect(field('去向').locator('option:checked')).toHaveText('gone（没有这个分组）')
+
+    // 移动时编辑栏跟着走，正在填的不丢
+    await field('去向').selectOption({ label: '继续往下匹配' })
+    await expect(field('不接管 DNS')).toHaveCount(0)
+    await pick('规则操作', '移到最前')
+    await expect(editor).toContainText('第 1 条规则')
+    await expect(rows.nth(0)).toContainText('full:site.test')
+    await press('完成')
+    await expect(rows.nth(0)).toContainText('继续往下匹配')
+
+    // 表单表达不了的用原文改；改成能表达的就可以换回表单
+    await rows.nth(3).click()
+    await field('规则原文').fill("domain('geosite:cn') -> direct\ndomain(a) -> direct")
+    await press('完成')
+    await expect(editor.getByRole('alert')).toContainText('要正好是一条规则')
+    await field('规则原文').fill('domain(a) -> 代理')
+    await press('完成')
+    await expect(editor.getByRole('alert')).toContainText('没有「代理」这个分组')
+    await page.getByRole('button', { name: '规则操作', exact: true }).click()
+    await expect(page.getByRole('menuitem', { name: '用表单改', exact: true })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await field('规则原文').fill('domain(geosite:cn) -> direct')
+    await pick('规则操作', '用表单改')
+    await expect(field('域名')).toHaveValue('geosite:cn')
+    await press('完成')
+    await rows.nth(3).click()
+    await pick('规则操作', '复制')
+    await expect(editor).toContainText('第 5 条规则')
+    await pick('规则操作', '删除')
+    await expect(rows).toHaveCount(4)
+
+    // 其余流量改了去向，原来带的 must 还在
+    await rest.getByRole('combobox').selectOption('proxy')
+    await page.locator('.desktop-nav').getByRole('link', { name: '配置文件' }).click()
+    await expect(page.locator('main textarea').first()).toHaveValue(new RegExp([
+      '  # 固定注释', '  domain\\(full:site.test\\) -> must_rules', '  domain\\(geosite:ads, a.site.test\\) -> block\\(must\\) # 广告',
+      '  dport\\(443\\) && l4proto\\(udp\\) && !dip\\(geoip:cn\\) -> direct\\(must, mark: 0x800\\)', '  domain\\(geosite:cn\\) -> direct', '  fallback: proxy\\(must\\)', '}',
+    ].join('\n')))
+    await page.goBack()
+
+    // 方案：另存、改动后更新、换成别的、删除
+    await pick('方案', '另存为方案')
+    await page.getByLabel('方案名称').fill('测试')
+    await page.getByRole('dialog', { name: '另存为方案' }).getByRole('button', { name: '保存', exact: true }).click()
+    await rest.getByRole('combobox').selectOption('direct')
+    await expect(page.getByRole('button', { name: '方案：测试' }).getByRole('img', { name: '和存下来的不一样' })).toBeVisible()
+    await pick('方案：测试', '更新「测试」')
+    await expect(page.getByRole('img', { name: '和存下来的不一样' })).toHaveCount(0)
+    await pick('方案：测试', '旧方案')
+    await expect(dialog('换成这个方案？')).toContainText('会替换现在的 4 条规则')
+    await answer('换成这个方案？', '替换规则')
+    await expect(page.getByText('还没有规则，所有连接都按「其余流量」走', { exact: true })).toBeVisible()
+    await pick('方案：旧方案', '删除「旧方案」')
+    await answer('删除方案「旧方案」？', '删除')
+    await expect(page.getByRole('button', { name: '方案', exact: true })).toBeVisible()
+    expect(plans.map((plan) => [plan.name, plan.content.includes('fallback: direct(must)')])).toEqual([['测试', true]])
+
+    // 常用模板
+    await page.getByRole('button', { name: '常用模板', exact: true }).first().click()
+    const templates = page.getByRole('dialog', { name: '常用模板' })
+    await templates.getByRole('radio', { name: /只代理指定设备/ }).check({ force: true })
+    await templates.getByRole('button', { name: '替换规则', exact: true }).click()
+    await expect(templates.getByRole('alert')).toContainText('这里还没有填')
+    await templates.getByLabel(/设备的 MAC 地址/).fill('02:42:ac:11:00:02')
+    await templates.getByRole('button', { name: '替换规则', exact: true }).click()
+    await expect(rows).toHaveCount(3)
+    await expect(rows.nth(2)).toHaveText(/^3来源设备 02:42:ac:11:00:02proxy$/)
+
+    // 没点完成就离开页面、放弃整份修改
+    await page.getByRole('button', { name: '添加规则', exact: true }).click()
+    await field('域名').fill('geosite:leave')
+    await page.locator('.desktop-nav').getByRole('link', { name: '全局设置' }).click()
+    await answer('放弃没填完的修改？', '继续编辑')
+    await expect(page).toHaveURL(/\/rules$/)
+    await press('完成')
+    await expect(editor).toContainText('第 4 条规则')
+    await page.locator('.cf-save-dock').getByRole('button', { name: '放弃修改', exact: true }).click()
+    await page.locator('dialog[open]').getByRole('button', { name: /放弃/ }).last().click()
+    await expect(field('规则原文')).toHaveValue("domain('geosite:cn') -> direct")
+    await page.unroute('**/api/v1/config')
+    await page.unroute('**/api/v1/config/section-versions**')
   })
 
   await test.step('设置页左右列保持同一底边', async () => {
@@ -2080,17 +2217,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(await dnsModal.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await dnsModal.getByRole('button', { name: '取消' }).click()
 
-    await page.getByTestId('routing-card').locator('.n-card-header__extra')
-      .getByRole('button', { name: '编辑', exact: true }).click()
-    const routingModal = page.getByTestId('routing-editor-modal')
-    const modalBox = await routingModal.boundingBox()
-    expect(modalBox).not.toBeNull()
-    expect(modalBox!.x).toBeGreaterThanOrEqual(0)
-    expect(modalBox!.x + modalBox!.width).toBeLessThanOrEqual(390)
-    await expect(routingModal).toHaveCSS('height', '844px')
-    expect(await routingModal.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    await routingModal.getByRole('button', { name: '取消' }).click()
-
     await page.route('**/api/v1/dae/install', async (route) => {
       if (route.request().method() !== 'GET') return route.continue()
       await route.fulfill({
@@ -2196,6 +2322,20 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/logs?*')
 
     const longDescription = '用于验证移动端能够完整展示由当前 dae 导出的具体字段说明，即使说明包含连续地址 https://resolver.example.com/dns-query?client=mobile-with-a-very-long-identifier 也不能被裁掉。'
+    await page.goto('/rules')
+    const mobileRule = page.locator('button.cf-row').first()
+    await mobileRule.click()
+    const mobileRuleSheet = page.getByRole('dialog', { name: '第 1 条规则' })
+    expect(await mobileRuleSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileRuleSheet.getByLabel('域名', { exact: true }).fill('geosite:mobile')
+    await page.keyboard.press('Escape')
+    await page.locator('dialog[open]', { hasText: '放弃没填完的修改？' }).getByRole('button', { name: '继续编辑' }).click()
+    await mobileRuleSheet.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(mobileRuleSheet).toHaveCount(0)
+    await expect(mobileRule).toContainText('geosite:mobile')
+    overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+
     await page.route('**/api/v1/dae/outline', (route) => route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({

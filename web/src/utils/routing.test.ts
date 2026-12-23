@@ -1,64 +1,62 @@
 import { describe, expect, it } from 'vitest'
-import { buildSimpleRouting, detectSimpleRouting, splitRoutingMatch } from './routing'
+import { parseRoutingRules } from './daeconf'
+import { buildRouting, outboundOptions, readFallback, ROUTING_KINDS, ROUTING_TEMPLATES } from './routing'
+import { readForm } from './rules'
 
-describe('路由规则编辑回填', () => {
-  it.each([
-    ['pname(AdGuardHome)', 'pname', 'AdGuardHome'],
-    ["domain(regex: 'example\\(com\\)')", 'domain', "regex: 'example\\(com\\)'"],
-    ['domain(suffix(example.com))', 'domain', 'suffix(example.com)'],
-  ] as const)('拆分单个匹配器：%s', (match, kind, value) => {
-    expect(splitRoutingMatch(match)).toEqual({ kind, value })
-  })
+const check = (name: string, value: string) => ROUTING_KINDS.find((kind) => kind.name === name)!.check!(value)
 
+describe('写进草稿前的检查', () => {
   it.each([
-    'pname(AdGuardHome) && l4proto(udp) && dport(53)',
-    '!domain(geosite:cn)',
-    'custom(foo)',
-    'raw(foo)',
-    'pname(AdGuardHome))',
-  ])('复合或未知表达式原样进入高级模式：%s', (match) => {
-    expect(splitRoutingMatch(match)).toEqual({ kind: 'raw', value: match })
-  })
+    ['domain', ['example.com', 'geosite:google@cn', 'full:a.example.com', '中文.example', 'regex:(?i)^a', 'regex:(?P<name>a)', 'regex:(?i:a)|b{1,3}']],
+    ['dip', ['198.51.100.7', '198.51.100.0/24', '2001:db8::/32', 'geoip:cn']],
+    ['dport', ['0', '443', '8000-9000', '65535']],
+    ['mac', ['02:42:ac:11:00:02', 'AA:bb:CC:dd:EE:ff']],
+    ['dscp', ['0', '63', '0x3f']],
+  ])('%s 放过对的', (name, values) => values.forEach((value) => expect(check(name, value), value).toBe('')))
+
+  // 这些里面，通配符、空格和坏正则 dae 的校验都会放过
+  it.each([
+    ['domain', ['*.example.com', 'a b', 'example.com/x', 'https://example.com', 'foo:a', 'geosite:', 'regex:[', 'regex:(?=a)', 'regex:(?<!a)b', 'regex:(a)\\1']],
+    ['dip', ['a.example.com', '198.51.100.256', '198.51.100.0/33', '198.51.100.0/', '2001:db8::/129', 'geoip:']],
+    ['dport', ['200-100', '65536', '-1', '80,443', 'http']],
+    ['mac', ['02-42-ac-11-00-02', '2:42:ac:11:0:2', '0242ac110002']],
+    ['dscp', ['64', '-1', 'ef']],
+  ])('%s 拦下错的', (name, values) => values.forEach((value) => expect(check(name, value), value).not.toBe('')))
 })
 
-describe('常用路由模板', () => {
+describe('其余流量', () => {
   it.each([
-    ['gfw', 'domain(geosite:gfw) -> proxy\n  fallback: direct'],
-    ['nonCn', 'domain(geosite:cn) -> direct\n  fallback: proxy'],
-    ['cnOnly', 'domain(geosite:cn) -> proxy\n  fallback: direct'],
-    ['global', 'dip(geoip:private) -> direct\n  fallback: proxy'],
-    ['direct', 'dip(geoip:private) -> direct\n  fallback: direct'],
-  ] as const)('%s 模式生成预期规则', (mode, expected) => {
-    expect(buildSimpleRouting(mode, 'proxy')).toContain(expected)
+    ['routing {\n  domain(a) -> x\n}', { name: 'direct', must: false, mark: '' }],
+    ['', { name: 'direct', must: false, mark: '' }],
+    ['routing {\n  fallback: a\n  domain(a) -> x\n  fallback: b(must,\n    mark: 0x1)\n}', { name: 'b', must: true, mark: '0x1' }],
+    ["routing {\n  fallback: 'a'\n}", { name: "'a'", must: false, mark: '' }],
+  ])('%j', (text, outbound) => expect(readFallback(text)).toEqual(outbound))
+})
+
+it('去向选项列出已经不在的分组', () => {
+  expect(outboundOptions(['a'], 'a').map(({ label }) => label)).toEqual(['直连', '拒绝', 'a'])
+  expect(outboundOptions(['a'], 'must_rules')).toHaveLength(3)
+  expect(outboundOptions(['a'], 'b').at(-1)).toEqual({ value: 'b', label: 'b（没有这个分组）' })
+})
+
+describe('常用模板', () => {
+  const build = (value: string, macs: string[] = []) => buildRouting(ROUTING_TEMPLATES.find((item) => item.value === value)!, 'proxy', macs).split('\n').slice(2)
+
+  it('每个模板', () => {
+    expect(build('bypass-cn')).toEqual(['  dip(geoip:cn) -> direct', '  domain(geosite:cn) -> direct', '  fallback: proxy'])
+    expect(build('gfw')).toEqual(['  domain(geosite:gfw) -> proxy', '  fallback: direct'])
+    expect(build('proxy')).toEqual(['  fallback: proxy'])
+    expect(build('direct')).toEqual(['  fallback: direct'])
+    expect(build('device', ['02:42:ac:11:00:02', 'aa:bb:cc:dd:ee:ff'])).toEqual(["  mac('02:42:ac:11:00:02', 'aa:bb:cc:dd:ee:ff') -> proxy", '  fallback: direct'])
+    expect(build('back-cn')).toEqual(['  dip(geoip:cn) -> proxy', '  domain(geosite:cn) -> proxy', '  fallback: direct'])
   })
 
-  it('模板生成与识别可以往返', () => {
-    for (const mode of ['gfw', 'nonCn', 'cnOnly', 'global'] as const) {
-      const body = buildSimpleRouting(mode, 'proxy', ['AA:BB:CC:DD:EE:FF'], 'direct')
-      expect(detectSimpleRouting(body, ['proxy'])).toEqual({
-        mode,
-        group: 'proxy',
-        macs: ['AA:BB:CC:DD:EE:FF'],
-        action: 'direct',
-      })
+  it('生成的规则都能用表单改', () => {
+    for (const template of ROUTING_TEMPLATES) {
+      const text = `routing {\n${buildRouting(template, 'proxy', ['02:42:ac:11:00:02'])}\n}`
+      const rules = parseRoutingRules(text).filter((rule) => !rule.isFallback)
+      expect(rules.every((rule) => readForm(rule, text.slice(rule.start, rule.end), ROUTING_KINDS)), template.label).toBe(true)
+      expect(text).toContain('pname(NetworkManager, systemd-resolved, dnsmasq) -> must_direct\n  dip(geoip:private) -> direct')
     }
-  })
-
-  it('全直连也能识别 MAC 代理覆盖', () => {
-    const body = buildSimpleRouting('direct', 'proxy', ['AA:BB:CC:DD:EE:FF'], 'proxy')
-    expect(detectSimpleRouting(body, ['proxy'])).toMatchObject({ mode: 'direct', group: 'proxy', action: 'proxy' })
-  })
-
-  it('仅指定设备代理必须真的包含 MAC 规则', () => {
-    expect(detectSimpleRouting(buildSimpleRouting('macOnly', 'proxy'), ['proxy'])).toBeNull()
-    const body = buildSimpleRouting('macOnly', 'proxy', ['AA:BB:CC:DD:EE:FF'])
-    expect(detectSimpleRouting(body, ['proxy'])).toMatchObject({ mode: 'macOnly', group: 'proxy' })
-  })
-
-  it('含注释、额外规则或未知分组时降级到高级模式', () => {
-    const body = buildSimpleRouting('gfw', 'proxy')
-    expect(detectSimpleRouting(`# 保留说明\n${body}`, ['proxy'])).toBeNull()
-    expect(detectSimpleRouting(`${body}\n  dport(443) -> block`, ['proxy'])).toBeNull()
-    expect(detectSimpleRouting(body, ['other'])).toBeNull()
   })
 })

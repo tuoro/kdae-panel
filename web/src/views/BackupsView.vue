@@ -368,7 +368,7 @@ onMounted(() => { void loadBackups() })
         <div class="cf-dialog__body cf-form">
           <p v-if="!editor.id && userDirty" class="ui-notice ui-notice--off"><Info :size="16" aria-hidden="true" /><span>备份磁盘上的当前配置，不含还没保存的 {{ changes }}修改。</span></p>
           <label class="cf-form__field"><span>名称</span><span class="ui-input"><input v-model="editor.name" maxlength="80" placeholder="例如：稳定线路" aria-label="名称"></span></label>
-          <label class="cf-form__field"><span>备注</span><span class="ui-input cf-textarea"><textarea v-model="editor.note" rows="4" maxlength="500" placeholder="可选，例如：搬家用" aria-label="备注"></textarea></span></label>
+          <label class="cf-form__field"><span>备注</span><span class="ui-input ui-textarea"><textarea v-model="editor.note" rows="4" maxlength="500" placeholder="可选，例如：搬家用" aria-label="备注"></textarea></span></label>
           <p v-if="editorError" class="ui-notice ui-notice--err" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><span>{{ editorError }}</span></p>
         </div>
         <footer class="cf-dialog__foot">

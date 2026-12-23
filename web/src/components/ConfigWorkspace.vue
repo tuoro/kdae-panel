@@ -113,7 +113,7 @@ onMounted(() => { void load() })
           <template v-else-if="status.kind === 'saving'"><span>正在保存</span></template>
           <template v-else-if="status.kind === 'valid'"><span>通过了 dae 的校验</span></template>
           <template v-else-if="status.kind === 'rejected'">
-            <span class="cf-save-error">没有通过 dae 的校验</span>
+            <span class="cf-save-error">没有通过校验</span>
             <span class="cf-save-reason">{{ status.line ? `第 ${status.line} 行：` : '' }}{{ status.reason }}</span>
           </template>
           <template v-else-if="status.kind === 'failed'">

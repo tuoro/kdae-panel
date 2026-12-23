@@ -1,158 +1,115 @@
-export type SimpleRoutingMode = 'gfw' | 'nonCn' | 'cnOnly' | 'global' | 'direct' | 'macOnly'
-export type MacAction = 'proxy' | 'direct'
+import type { UiSelectOption } from '../components/ui/UiSelect.vue'
+import { parseRoutingRules } from './daeconf'
+import { isIP } from './global'
+import { formatRule, parseOutbound, type ConditionKind, type Outbound } from './rules'
 
-export const ROUTING_MATCH_KINDS = [
-  'domain',
-  'dip',
-  'dport',
-  'sip',
-  'sport',
-  'pname',
-  'mac',
-  'l4proto',
-  'ipversion',
-] as const
+const DOMAIN_PREFIXES = ['geosite', 'full', 'keyword', 'regex', 'suffix', 'ext', 'domain', 'contains']
 
-export type RoutingMatchKind = (typeof ROUTING_MATCH_KINDS)[number]
-
-const routingMatchKinds: ReadonlySet<string> = new Set(ROUTING_MATCH_KINDS)
-
-/**
- * 只拆分单个受支持的顶层匹配器。复合表达式和未知匹配器必须原样进入高级模式，
- * 否则编辑器会把首个左括号与最后一个右括号误当成同一调用的边界。
- */
-export function splitRoutingMatch(match: string): { kind: RoutingMatchKind | 'raw'; value: string } {
-  const head = /^([A-Za-z_][A-Za-z0-9_]*)\(/.exec(match)
-  if (!head || !routingMatchKinds.has(head[1])) return { kind: 'raw', value: match }
-
-  const openParen = head[0].length - 1
-  let depth = 0
-  let quote: "'" | '"' | null = null
-
-  for (let index = openParen; index < match.length; index += 1) {
-    const char = match[index]
-    if (quote) {
-      if (char === '\\' && match[index + 1] === quote) index += 1
-      else if (char === quote) quote = null
-      continue
-    }
-    if (char === "'" || char === '"') {
-      quote = char
-      continue
-    }
-    if (char === '(') {
-      depth += 1
-      continue
-    }
-    if (char !== ')') continue
-
-    depth -= 1
-    if (depth < 0) return { kind: 'raw', value: match }
-    if (depth === 0) {
-      if (index !== match.length - 1) return { kind: 'raw', value: match }
-      return {
-        kind: head[1] as RoutingMatchKind,
-        value: match.slice(openParen + 1, index),
-      }
-    }
+/** dae 用 Go 的正则。写错的能通过校验，到重载才失败，所以在这里拦；Go 独有的写法先换成浏览器认识的再查。 */
+function checkRegex(pattern: string): string {
+  if (/\(\?<?[=!]|\\[1-9]/.test(pattern)) return '正则里不能用前后查找和反向引用'
+  try {
+    new RegExp(pattern.replace(/\(\?P</g, '(?<').replace(/\(\?[imsU-]+([:)])/g, (_, end) => end === ':' ? '(?:' : ''))
+    return ''
+  } catch {
+    return '正则写法不对'
   }
-
-  return { kind: 'raw', value: match }
 }
 
-export const SIMPLE_ROUTING_MODES: Array<{
-  value: SimpleRoutingMode
-  label: string
-  description: string
-}> = [
-  { value: 'gfw', label: 'GFW 模式', description: '仅代理 GFW 列表内域名，其余流量直连。' },
-  { value: 'nonCn', label: '中国列表以外', description: '中国 IP 与域名直连，其余流量走代理分组。' },
-  { value: 'cnOnly', label: '仅代理中国列表', description: '中国 IP 与域名走代理分组，其余流量直连。' },
-  { value: 'global', label: '全局代理', description: '私网与系统组件直连，其余流量全部走代理分组。' },
-  { value: 'direct', label: '全直连', description: '私网与全部普通流量直连。' },
-  { value: 'macOnly', label: '仅指定设备代理', description: '默认直连，仅列表内 MAC 设备走代理分组。' },
+function checkDomain(value: string): string {
+  const [, prefix = '', text] = /^(?:([^:]*):)?(.*)$/.exec(value)!
+  if (prefix && !DOMAIN_PREFIXES.includes(prefix)) return `没有 ${prefix}: 这种写法`
+  if (!text) return '冒号后面要写内容'
+  if (prefix === 'regex') return checkRegex(text)
+  if (text.includes('*')) return '不用写通配符，直接写域名就会连子域名一起匹配'
+  return /[\s/:]/.test(text) ? '域名里不能有空格、斜杠和冒号' : ''
+}
+
+function checkAddress(value: string): string {
+  if (/^(?:geoip|ext):./.test(value)) return ''
+  const [, ip, bits] = /^([^/]*)(?:\/(\d+))?$/.exec(value) ?? []
+  return ip && isIP(ip) && Number(bits ?? 0) <= (ip.includes(':') ? 128 : 32) ? '' : '要写成 198.51.100.7、198.51.100.0/24 或 geoip:cn 这样'
+}
+
+function checkPort(value: string): string {
+  const [, low, high = low] = /^(\d+)(?:-(\d+))?$/.exec(value) ?? []
+  return low && Number(low) <= Number(high) && Number(high) <= 65535 ? '' : '要写成 443 或 8000-9000 这样，最大 65535，前面的不能比后面的大'
+}
+
+export const checkMAC = (value: string) => /^[\da-f]{2}(?::[\da-f]{2}){5}$/i.test(value) ? '' : '要写成 02:42:ac:11:00:02 这样'
+const checkDSCP = (value: string) => /^(?:0x[\da-f]+|\d+)$/i.test(value) && Number(value) <= 63 ? '' : '要填 0 到 63 的整数'
+
+export const ROUTING_KINDS: readonly ConditionKind[] = [
+  { name: 'domain', label: '域名', hint: '每行一个。直接写域名会连子域名一起匹配，也可以用 geosite:、full:、keyword:、regex:。', prefixes: DOMAIN_PREFIXES, check: checkDomain },
+  { name: 'dip', alias: 'ip', label: '目标地址', hint: '每行一个 IP 或网段，也可以用 geoip:，例如 geoip:cn。', prefixes: ['geoip', 'ext'], check: checkAddress },
+  { name: 'dport', alias: 'port', label: '目标端口', hint: '每行一个端口或范围，例如 443、8000-9000。', check: checkPort },
+  { name: 'sip', label: '来源地址', hint: '每行一个 IP 或网段。', prefixes: ['geoip', 'ext'], check: checkAddress },
+  { name: 'sport', label: '来源端口', hint: '每行一个端口或范围。', check: checkPort },
+  { name: 'mac', label: '来源设备', hint: '每行一个 MAC 地址，例如 02:42:ac:11:00:02。', check: checkMAC },
+  { name: 'pname', label: '进程', hint: '每行一个进程名，只对这台机器自己的程序有效。' },
+  { name: 'l4proto', label: '协议', options: [{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }] },
+  { name: 'ipversion', label: 'IP 版本', options: [{ value: '4', label: 'IPv4' }, { value: '6', label: 'IPv6' }] },
+  { name: 'dscp', label: 'DSCP', hint: '每行一个 0 到 63 的数。', check: checkDSCP },
 ]
 
-export const MAC_ADDRESS_REGEX = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i
+const DIRECT: UiSelectOption = { value: 'direct', label: '直连' }
+const BLOCK: UiSelectOption = { value: 'block', label: '拒绝' }
+/** 不是真的去向：不接管这些连接的 DNS，其余的交给下面的规则。只能用在规则里，不能用在 fallback。 */
+export const PASS_ON: UiSelectOption = { value: 'must_rules', label: '继续往下匹配' }
 
-export interface SimpleRouting {
-  mode: SimpleRoutingMode
-  group: string
-  macs: string[]
-  action: MacAction
+export const outboundLabel = (name: string) => [DIRECT, BLOCK, PASS_ON].find((option) => option.value === name)?.label ?? name
+
+export function outboundNotes({ must, mark }: Outbound): string[] {
+  return [must ? '不接管 DNS' : '', mark && `标记 ${mark}`].filter(Boolean)
 }
 
-/** 生成可直接放进 routing 大括号内的常用模板。 */
-export function buildSimpleRouting(
-  mode: SimpleRoutingMode,
-  group: string,
-  macs: string[] = [],
-  action: MacAction = 'proxy',
-): string {
-  const lines = [
-    '  pname(NetworkManager, systemd-resolved, dnsmasq) -> must_direct',
-    '  dip(geoip:private) -> direct',
-  ]
-  if (macs.length > 0) {
-    const target = action === 'direct' ? 'direct' : group
-    lines.push(`  mac(${macs.map((mac) => `'${mac}'`).join(', ')}) -> ${target}`)
-  }
-  switch (mode) {
-    case 'gfw':
-      lines.push(`  domain(geosite:gfw) -> ${group}`, '  fallback: direct')
-      break
-    case 'nonCn':
-      lines.push('  dip(geoip:cn) -> direct', '  domain(geosite:cn) -> direct', `  fallback: ${group}`)
-      break
-    case 'cnOnly':
-      lines.push(`  dip(geoip:cn) -> ${group}`, `  domain(geosite:cn) -> ${group}`, '  fallback: direct')
-      break
-    case 'global':
-      lines.push(`  fallback: ${group}`)
-      break
-    case 'direct':
-      lines.push('  fallback: direct')
-      break
-    case 'macOnly':
-      lines.push('  dip(geoip:cn) -> direct', '  domain(geosite:cn) -> direct', '  fallback: direct')
-      break
-  }
-  return lines.join('\n')
+/** 去向的选项；现在用着的分组如果已经不在了，也要列出来。 */
+export function outboundOptions(groups: readonly string[], current?: string): UiSelectOption[] {
+  const missing = current && outboundLabel(current) === current && !groups.includes(current)
+  return [DIRECT, BLOCK, ...groups.map((name) => ({ value: name, label: name })), ...(missing ? [{ value: current, label: `${current}（没有这个分组）` }] : [])]
 }
 
-function normalizedLines(body: string): string[] {
-  return body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+/** 都不符合时的去向：没写是直连，写了几个就是最后一个生效。 */
+export function readFallback(text: string): Outbound {
+  const rule = parseRoutingRules(text).findLast((item) => item.isFallback)
+  const plain = { name: rule?.outbound ?? 'direct', must: false, mark: '' }
+  return parseOutbound(plain.name) ?? plain
 }
 
-function parseMac(lines: string[]): { values: string[]; action: MacAction; target: string } | null {
-  const line = lines.find((candidate) => candidate.startsWith('mac('))
-  if (!line) return null
-  const matched = /^mac\((.*)\)\s*->\s*([^\s]+)$/.exec(line)
-  if (!matched) return null
-  const values = matched[1].split(',').map((value) => value.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
-  if (values.some((value) => !MAC_ADDRESS_REGEX.test(value))) return null
-  return { values, action: matched[2] === 'direct' ? 'direct' : 'proxy', target: matched[2] }
+export interface RoutingTemplate {
+  value: string
+  label: string
+  description: string
+  /** 要选走代理的分组；要填设备。 */
+  needs: ('group' | 'mac')[]
+  rules: (group: string, macs: string[]) => string[]
 }
 
-/**
- * 只识别面板自己能完整往返的模板。含注释或额外规则时返回 null，
- * 让界面直接进入高级模式，避免一次无意的“应用”抹掉用户内容。
- */
-export function detectSimpleRouting(body: string, groups: string[]): SimpleRouting | null {
-  if (/(^|\s)#|\/\*/m.test(body)) return null
-  const lines = normalizedLines(body)
-  const mac = parseMac(lines)
-  for (const mode of SIMPLE_ROUTING_MODES.map((option) => option.value)) {
-    if (mode === 'macOnly' && !mac) continue
-    const groupCandidates = mode === 'direct' && mac?.action !== 'proxy' ? [''] : groups
-    for (const group of groupCandidates) {
-      const macs = mac?.values || []
-      const action = mac?.action || 'proxy'
-      if (mac && action === 'proxy' && mac.target !== group) continue
-      if (normalizedLines(buildSimpleRouting(mode, group, macs, action)).join('\n') === lines.join('\n')) {
-        return { mode, group, macs, action }
-      }
-    }
-  }
-  return null
+export const ROUTING_TEMPLATES: readonly RoutingTemplate[] = [
+  {
+    value: 'bypass-cn', label: '绕过中国大陆', description: '中国的域名和地址直连，其余走代理', needs: ['group'],
+    rules: (group) => ['dip(geoip:cn) -> direct', 'domain(geosite:cn) -> direct', `fallback: ${group}`],
+  },
+  {
+    value: 'gfw', label: '只代理被屏蔽的网站', description: '只有 GFW 列表里的域名走代理，其余直连', needs: ['group'],
+    rules: (group) => [`domain(geosite:gfw) -> ${group}`, 'fallback: direct'],
+  },
+  { value: 'proxy', label: '全部走代理', description: '只有局域网直连', needs: ['group'], rules: (group) => [`fallback: ${group}`] },
+  { value: 'direct', label: '全部直连', description: '不走任何代理', needs: [], rules: () => ['fallback: direct'] },
+  {
+    value: 'device', label: '只代理指定设备', description: '填了 MAC 地址的设备走代理，其余直连', needs: ['group', 'mac'],
+    rules: (name, macs) => [
+      formatRule({ conditions: [{ name: 'mac', not: false, values: macs }], outbound: { name, must: false, mark: '' } }, ROUTING_KINDS), 'fallback: direct',
+    ],
+  },
+  {
+    value: 'back-cn', label: '回国', description: '中国的域名和地址走代理，其余直连', needs: ['group'],
+    rules: (group) => [`dip(geoip:cn) -> ${group}`, `domain(geosite:cn) -> ${group}`, 'fallback: direct'],
+  },
+]
+
+/** 本机的 DNS 程序和局域网在哪个模板里都直连。 */
+export function buildRouting({ rules }: RoutingTemplate, group: string, macs: string[]): string {
+  return ['pname(NetworkManager, systemd-resolved, dnsmasq) -> must_direct', 'dip(geoip:private) -> direct', ...rules(group, macs)]
+    .map((line) => `  ${line}`).join('\n')
 }

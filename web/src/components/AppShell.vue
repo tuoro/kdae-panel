@@ -2,7 +2,7 @@
 /* 来源仓库：tuoro/kixdns-panel（web/src/components/AppShell.vue、web/src/styles.css），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    外壳：桌面侧栏与限宽内容列，手机顶栏/底栏与 UiTabs 子页签；头部弹层使用原生 popover，只保留面板更新一种通知。 */
 import {
-  ArrowRightLeft, Bell, Cpu, FileText, GitBranch, Globe,
+  ArrowRightLeft, Bell, Boxes, Cpu, FileText, GitBranch, Globe,
   LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
@@ -30,7 +30,8 @@ const mainItems: NavItem[] = [
   { to: '/connections', label: '连接', icon: ArrowRightLeft },
 ]
 const configItems: NavItem[] = [
-  { to: '/proxy', label: '代理配置', icon: GitBranch },
+  { to: '/proxy', label: '代理配置', icon: Boxes },
+  { to: '/rules', label: '分流规则', icon: GitBranch },
   { to: '/global', label: '全局设置', icon: SlidersHorizontal },
   { to: '/config', label: '配置文件', icon: FileText },
 ]
