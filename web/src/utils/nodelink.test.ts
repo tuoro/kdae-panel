@@ -152,10 +152,15 @@ describe('手动节点', () => {
     expect(entries.map(({ tag }) => tag === null)).toEqual([false, true, false, false])
     expect(new Set(entries.map(nodeName)).size).toBe(4)
     expect(importNodes(text, links.slice(0, 1), ['g'])).toContain("filter: name(a, '香港 01')")
-    // 链式的，dae 不看链接里的名称
-    expect(importNodes(text, ['socks5://198.51.100.6:1080 -> socks5://198.51.100.7:1080#出口'], ['g'])).not.toContain('出口)')
     // 名称里单双引号都有，写不进分组
     expect(importNodes(text, ['socks5://198.51.100.5:1080#%27%22'], ['g'])).toContain("filter: name(a, socks5_198.51.100.5)")
+  })
+  it('链式节点的名称和 dae 一样，是每段接起来的', () => {
+    const name = (value: string) => nodeName({ tag: null, value })
+    expect(name('socks5://198.51.100.1:1080#前面 -> socks5://198.51.100.2:1080#出口')).toBe('前面->出口')
+    expect(name('socks5://198.51.100.1:1080 -> socks5://198.51.100.2:1080#出口')).toBe('->出口')
+    expect(name('socks5://198.51.100.1:1080#前面 -> socks5://198.51.100.2:1080')).toBe('前面')
+    expect(allocateNodeTags(['socks5://198.51.100.1:1080 -> socks5://198.51.100.2:1080'])).toEqual(['socks5_198.51.100.2'])
   })
   it('只给两处都没有名称的补上', () => {
     const text = "node {\n  a: 'socks5://198.51.100.1:1080'\n  'socks5://198.51.100.2:1080#香港 01'\n  'socks5://198.51.100.3:1080' # 家里\n  'socks5://198.51.100.3:1081'\n}\n"

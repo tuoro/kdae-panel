@@ -1,1 +1,0 @@
-import{Tr as e,vr as t,zr as n}from"./index-DUHZkmci.js";import{t as r}from"./AuthForm-Pu7-i4ET.js";var i=e({__name:`SetupView`,setup(e){return(e,i)=>(n(),t(r,{mode:`setup`}))}});export{i as default};

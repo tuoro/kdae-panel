@@ -132,6 +132,9 @@ export function isNodeLink(link: string): boolean {
   })
 }
 
+/** 链接里的名称。链式的有好几段，dae 把每段的名称接起来。 */
+const linkName = (link: string) => link.split('->').map((part) => parseNodeLink(part)?.name ?? '').reduceRight((rest, name) => rest ? `${name}->${rest}` : name)
+
 /**
  * 为导入节点生成 dae 配置键。配置键会成为 dae 运行时的节点名称，分组据此精确引用，
  * 不再依赖不同版本、不同协议解析器对分享链接备注的命名结果。
@@ -139,8 +142,8 @@ export function isNodeLink(link: string): boolean {
 export function allocateNodeTags(links: string[], existing: Iterable<string> = []): string[] {
   const used = new Set([...existing].map((value) => value.trim()).filter(Boolean))
   return links.map((link) => {
-    const info = parseNodeLink(link)
-    const displayName = normalizeTag(info?.name || '')
+    const info = parseNodeLink(link.split('->').at(-1)!)
+    const displayName = normalizeTag(linkName(link))
     const endpoint = normalizeTag([info?.protocol, info?.host].filter(Boolean).join('_'))
     const base = displayName || endpoint || 'node'
     let candidate = base
@@ -165,7 +168,7 @@ function normalizeTag(value: string): string {
 }
 
 /** dae 里的节点名称：配置里写了就用配置里的，没写就用链接 `#` 后面的。 */
-export const nodeName = ({ tag, value }: Pick<Entry, 'tag' | 'value'>) => tag ?? parseNodeLink(value)?.name ?? ''
+export const nodeName = ({ tag, value }: Pick<Entry, 'tag' | 'value'>) => tag ?? linkName(value)
 
 /** 链接的问题，能用就是空的。没写端口或者带路径的 http 地址，dae 也会当成代理节点，但多半是订阅地址。 */
 function checkLink(link: string): string {
@@ -203,8 +206,8 @@ export function importNodes(text: string, links: readonly string[], groups: read
   const taken = readSection(text, 'node').entries.map(nodeName)
   const tags = allocateNodeTags([...links], taken)
   const nodes = links.map((link, index) => {
-    const name = parseNodeLink(link)?.name ?? ''
-    if (!name || isValidTag(name) || !isQuotable(name) || link.includes('->') || taken.includes(name)) {
+    const name = linkName(link)
+    if (!name || isValidTag(name) || !isQuotable(name) || taken.includes(name)) {
       return { name: tags[index], line: `${tags[index]}: ${quote(link)}` }
     }
     taken.push(name)
@@ -216,7 +219,7 @@ export function importNodes(text: string, links: readonly string[], groups: read
 }
 
 /** 链接里有名称的不算：分组能用关键词选到它，换成英文名反而选不到了。 */
-export const isNameless = (entry: Entry) => entry.editable && !nodeName(entry)
+export const isNameless = (entry: Entry) => !nodeName(entry)
 
 export function nameNodes(text: string): string {
   const { entries } = readSection(text, 'node')
