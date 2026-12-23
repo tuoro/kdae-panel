@@ -5,14 +5,13 @@ import {
   ArrowRightLeft, Bell, Cpu, FileText, GitBranch, Globe,
   LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
-import { getJSON } from '../api/client'
-import type { PanelUpdatePayload, PanelUpdateStatus } from '../types/api'
 import { useAuthStore } from '../stores/auth'
+import { panelCheckOutcome, panelReleaseUrl, panelUpdateBlocked, panelUpdateKey, usePanelUpdate } from '../composables/usePanelUpdate'
 import BrandMark from './BrandMark.vue'
-import PanelUpdateAction from './PanelUpdateAction.vue'
+import UiBusy from './ui/UiBusy.vue'
 import UiTabs, { type UiTabItem } from './ui/UiTabs.vue'
 
 type NavItem = { to: string; label: string; icon: Component }
@@ -75,33 +74,18 @@ function isMobileCurrent(item: (typeof mobileNav)[number]): boolean {
 }
 
 const signingOut = ref(false)
-const update = ref<PanelUpdatePayload | null>(null)
-const updateAvailable = computed(() => update.value?.check.updateAvailable === true)
-const panelVersion = computed(() => update.value?.check.current || '')
-const updateDescription = computed(() => {
-  const payload = update.value
-  if (!payload) return ''
-  if (payload.status?.enabled && payload.status.updatable) return '升级会替换面板二进制并重启自身，配置与账号数据都会保留。'
-  if (payload.status && !payload.status.enabled) return '可直接在这里启用一键升级，不需要 SSH。'
-  if (payload.status?.problem) return `当前无法一键升级：${payload.status.problem}`
-  return '当前部署不支持一键升级，可重新执行一键部署命令。'
-})
+const panelUpdate = usePanelUpdate()
+provide(panelUpdateKey, panelUpdate)
+const { payload: updatePayload, run: updateRun } = panelUpdate
+const updateOutcome = computed(() => panelCheckOutcome(updatePayload.value?.check))
+const updateAvailable = computed(() => updateOutcome.value.kind === 'available')
+const updateVersion = computed(() => updateOutcome.value.kind === 'available' ? updateOutcome.value.version : '')
+const updateBlocked = computed(() => updateAvailable.value ? panelUpdateBlocked(updatePayload.value?.status) : '')
+const panelVersion = computed(() => updatePayload.value?.check.current || updatePayload.value?.status?.current || '')
+const updateBusyText = computed(() => updateRun.value.kind === 'downloading' ? '正在下载并校验' : '正在重启面板')
 
 function closePopovers(): void {
   document.querySelectorAll<HTMLElement>('[popover]:popover-open').forEach((popover) => popover.hidePopover())
-}
-
-async function checkUpdate(): Promise<void> {
-  try {
-    update.value = await getJSON<PanelUpdatePayload>('/api/v1/panel/update')
-  } catch {
-    update.value = null
-  }
-}
-
-function handleSelfUpdateChanged(event: Event): void {
-  const status = (event as CustomEvent<PanelUpdateStatus>).detail
-  if (update.value && status) update.value.status = status
 }
 
 async function logout(): Promise<void> {
@@ -133,13 +117,10 @@ watch(() => currentNavItem.value?.label, (label) => {
 watch(() => route.fullPath, closePopovers)
 onMounted(() => {
   window.addEventListener('kdae-panel:auth-expired', handleExpired)
-  window.addEventListener('kdae-panel:self-update-changed', handleSelfUpdateChanged)
-  void checkUpdate()
 })
 onBeforeUnmount(() => {
   document.title = 'kdae'
   window.removeEventListener('kdae-panel:auth-expired', handleExpired)
-  window.removeEventListener('kdae-panel:self-update-changed', handleSelfUpdateChanged)
 })
 </script>
 
@@ -168,12 +149,21 @@ onBeforeUnmount(() => {
                 <Bell :size="18" aria-hidden="true" /><span class="notification-badge" aria-hidden="true"></span>
               </span>
             </button>
-            <section v-if="update" id="update-popover" class="app-popover notification-popover" popover="auto" role="dialog" aria-label="面板更新">
-              <h2>面板有新版本 <span class="mono">{{ update.check.latest }}</span></h2>
-              <p>当前 {{ update.check.current }}。{{ updateDescription }}</p>
+            <section v-if="updatePayload" id="update-popover" class="app-popover notification-popover" popover="auto" role="dialog" aria-label="面板更新">
+              <h2>面板有新版本 <span class="mono">{{ updateVersion }}</span></h2>
+              <p>现在是 {{ updatePayload.check.current }}。</p>
+              <p v-if="updateBlocked">{{ updateBlocked }}</p>
+              <p v-if="updateRun.kind === 'downloading' || updateRun.kind === 'restarting'" role="status">
+                <UiBusy :text="updateBusyText" :started-at="updatePayload.job?.startedAt" />
+              </p>
+              <p v-else-if="updateRun.kind === 'failed'" class="ui-field-error" role="alert">更新失败：{{ updateRun.reason }}</p>
+              <p v-else-if="updateRun.kind === 'timeout'" class="ui-field-error" role="alert">面板没有回来，请刷新页面看看版本。</p>
               <div class="notification-popover__actions" @click.capture="closePopovers">
-                <a href="https://github.com/tuoro/kdae-panel/releases/latest" target="_blank" rel="noopener">查看发布说明</a>
-                <PanelUpdateAction :payload="update" label="立即升级" />
+                <a :href="panelReleaseUrl(updateVersion)" target="_blank" rel="noopener">发布说明</a>
+                <button
+                  v-if="!updateBlocked && updateRun.kind !== 'downloading' && updateRun.kind !== 'restarting'"
+                  class="ui-btn ui-btn--primary ui-btn--sm" type="button" @click="panelUpdate.confirmUpdate()"
+                >更新</button>
               </div>
             </section>
           </div>

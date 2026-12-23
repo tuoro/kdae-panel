@@ -161,69 +161,60 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const geoLink = mainNav.getByRole('link', { name: 'Geo 数据', exact: true })
     await geoLink.click()
     await expect(page).toHaveURL(/\/geo$/)
-    await expect(page.getByRole('heading', { name: 'Geo 数据', level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Geo 数据', level: 1, exact: true })).toBeVisible()
     await expect(geoLink).toHaveAttribute('aria-current', 'page')
     await expect(dashboardLink).not.toHaveAttribute('aria-current', 'page')
-    await expect(geoLink).toBeFocused()
     await expect(page.getByText('geoip.dat', { exact: true })).toBeVisible()
     await expect(page.getByText('geosite.dat', { exact: true })).toBeVisible()
+    for (const width of [320, 390, 641, 900, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+      const clipped = await page.locator('.sys .ui-btn').evaluateAll((buttons) =>
+        buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent?.trim()))
+      expect(clipped).toEqual([])
+    }
+    await page.setViewportSize({ width: 1600, height: 900 })
 
-    await page.getByRole('button', { name: '来源管理' }).click()
-    const manager = page.locator('.n-modal', { hasText: 'Geo 数据来源' })
-    await manager.getByRole('button', { name: '添加来源' }).click()
-    const editor = page.locator('.n-modal', { hasText: '添加自定义来源' })
-    await editor.getByPlaceholder('例如：自建规则集').fill('E2E 自建规则')
-    await editor.getByPlaceholder('https://…/geoip.dat', { exact: true }).fill('https://assets.example.com/geoip.dat')
-    await editor.getByPlaceholder('https://…/geoip.dat.sha256sum', { exact: true }).fill('https://checks.example.com/geoip.dat.sha256sum')
-    await editor.getByPlaceholder('https://…/geosite.dat', { exact: true }).fill('https://assets.example.com/geosite.dat')
-    await editor.getByPlaceholder('https://…/geosite.dat.sha256sum', { exact: true }).fill('https://checks.example.com/geosite.dat.sha256sum')
-    await editor.getByRole('button', { name: '保存来源' }).click()
-    await expect(manager.getByText('E2E 自建规则')).toBeVisible()
-    await manager.locator('.n-base-close').click()
+    // 自定义来源：添加走右侧编辑栏，保存后留在页面来源列表里。
+    await page.getByRole('button', { name: '添加来源', exact: true }).click()
+    const editor = page.locator('form.ed')
+    await editor.getByLabel('名称', { exact: true }).fill('E2E 自建规则')
+    await editor.getByLabel('geoip.dat 地址', { exact: true }).fill('https://assets.example.com/geoip.dat')
+    await editor.getByLabel('geoip.dat 的 SHA-256 地址', { exact: true }).fill('https://checks.example.com/geoip.dat.sha256sum')
+    await editor.getByLabel('geosite.dat 地址', { exact: true }).fill('https://assets.example.com/geosite.dat')
+    await editor.getByLabel('geosite.dat 的 SHA-256 地址', { exact: true }).fill('https://checks.example.com/geosite.dat.sha256sum')
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
+    const customRow = page.locator('.cf-row.gr').filter({ hasText: 'E2E 自建规则' })
+    await expect(customRow).toBeVisible()
+    await expect(customRow).toContainText('assets.example.com')
 
     await page.reload()
-    await page.getByRole('button', { name: '来源管理' }).click()
-    const reopenedManager = page.locator('.n-modal', { hasText: 'Geo 数据来源' })
-    const sourceRow = reopenedManager.locator('.geo-custom-source-row', { hasText: 'E2E 自建规则' })
-    await expect(sourceRow).toContainText('assets.example.com')
-    await reopenedManager.locator('.n-base-close').click()
-    await expect(reopenedManager).toBeHidden()
+    const reopenedRow = page.locator('.cf-row.gr').filter({ hasText: 'E2E 自建规则' })
+    await expect(reopenedRow).toBeVisible()
+    await expect(reopenedRow).toContainText('assets.example.com')
 
-    if (UPDATE_SCREENSHOTS) {
-      await page.route('**/api/v1/dae/geo', mockInstalledGeoForScreenshot)
-      await page.reload()
-      await expect(page.getByText('/etc/dae/geoip.dat')).toBeVisible()
-      await expect(page.getByText('Loyalsoldier 规则集', { exact: true })).toBeVisible()
-    }
-    await capture(page, 'geo.png', 1600, 1000)
-    if (UPDATE_SCREENSHOTS) {
-      await page.unroute('**/api/v1/dae/geo', mockInstalledGeoForScreenshot)
-      await page.reload()
-    }
+    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const editSheet = page.locator('form.ed')
+    await expect(editSheet.getByLabel('名称', { exact: true })).toHaveValue('E2E 自建规则')
+    await editSheet.getByRole('button', { name: '取消', exact: true }).click()
 
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.getByRole('button', { name: '来源管理' }).click()
-    const mobileManager = page.locator('.n-modal', { hasText: 'Geo 数据来源' })
-    await expect(mobileManager.getByText('E2E 自建规则')).toBeVisible()
-    const modalBox = await mobileManager.boundingBox()
-    expect(modalBox).not.toBeNull()
-    expect(modalBox!.x).toBeGreaterThanOrEqual(0)
-    expect(modalBox!.x + modalBox!.width).toBeLessThanOrEqual(390)
-    expect(await mobileManager.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
-    await mobileManager.locator('.n-base-close').click()
-    await expect(mobileManager).toBeHidden()
-
+    await expect(reopenedRow).toBeVisible()
+    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const mobileSheet = page.locator('dialog[open]')
+    await expect(mobileSheet).toBeVisible()
+    expect(await mobileSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobileSheet).toHaveCount(0)
     await page.setViewportSize({ width: 1600, height: 900 })
-    await page.getByRole('button', { name: '来源管理' }).click()
-    const cleanupManager = page.locator('.n-modal', { hasText: 'Geo 数据来源' })
-    const cleanupRow = cleanupManager.locator('.geo-custom-source-row', { hasText: 'E2E 自建规则' })
-    await expect(cleanupRow).toBeVisible()
-    await cleanupRow.getByRole('button', { name: '删除来源' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '删除来源' }).click()
-    await expect(cleanupRow).toHaveCount(0)
-    await expect(cleanupManager.getByText('尚未添加自定义来源')).toBeVisible()
-    await cleanupManager.locator('.n-base-close').click()
+
+    await reopenedRow.getByRole('button', { name: '来源操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    await page.locator('dialog.confirm[open]').getByRole('button', { name: '删除', exact: true }).click()
+    await expect(page.locator('.cf-row.gr').filter({ hasText: 'E2E 自建规则' })).toHaveCount(0)
 
     const residualRoute = async (route: import('@playwright/test').Route) => {
       if (route.request().method() !== 'GET') return route.continue()
@@ -238,23 +229,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
             updatable: false,
             problem: '发现上次 Geo 更新遗留的回滚点',
             residuals: [
-              {
-                path: '/etc/dae/geosite.dat.kdae-panel-previous',
-                kind: 'rollback',
-                size: 47_923_712,
-                modTime: '2026-08-01T07:00:00Z',
-                targetPath: '/etc/dae/geosite.dat',
-                restorable: true,
-                deletable: false,
-              },
-              {
-                path: '/etc/dae/.kdae-panel-geo-abandoned-transaction-file-with-a-long-name',
-                kind: 'temporary',
-                size: 24_371_200,
-                modTime: '2026-08-01T06:00:00Z',
-                restorable: false,
-                deletable: true,
-              },
+              { path: '/etc/dae/geosite.dat.kdae-panel-previous', kind: 'rollback', size: 47_923_712, modTime: '2026-08-01T07:00:00Z', targetPath: '/etc/dae/geosite.dat', restorable: true, deletable: false },
+              { path: '/etc/dae/.kdae-panel-geo-abandoned-transaction-file-with-a-long-name', kind: 'temporary', size: 24_371_200, modTime: '2026-08-01T06:00:00Z', restorable: false, deletable: true },
             ],
           },
         },
@@ -262,11 +238,33 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }
     await page.route('**/api/v1/dae/geo', residualRoute)
     await page.reload()
-    await expect(page.getByRole('button', { name: '恢复缺失文件' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '清理安全残留' })).toBeVisible()
+    await expect(page.getByText('geosite.dat 不见了，还留着更新前的一份。')).toBeVisible()
+    await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible()
+    await page.unroute('**/api/v1/dae/geo', residualRoute)
+
+    const cleanupRoute = async (route: import('@playwright/test').Route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      const body = await response.json()
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          status: {
+            ...body.status,
+            updatable: false,
+            residuals: [{ path: '/etc/dae/.kdae-panel-geo-abandoned-transaction-file-with-a-long-name', kind: 'temporary', size: 24_371_200, modTime: '2026-08-01T06:00:00Z', restorable: false, deletable: true }],
+          },
+        },
+      })
+    }
+    await page.route('**/api/v1/dae/geo', cleanupRoute)
+    await page.reload()
+    await expect(page.getByText(/上次更新中断，留下了 1 个临时文件/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '清理', exact: true })).toBeVisible()
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
-    await page.unroute('**/api/v1/dae/geo', residualRoute)
+    await page.unroute('**/api/v1/dae/geo', cleanupRoute)
     await page.setViewportSize({ width: 1600, height: 900 })
   })
 
@@ -1271,126 +1269,108 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/config/section-versions**')
   })
 
-  await test.step('设置页左右列保持同一底边', async () => {
+  await test.step('设置页：更新、Token、通道、密码与移动端', async () => {
     const targetPanelVersion = 'v1.0.0'
-    let upgradeStarted = false
+    let updateStarted = false
     let updateChannel: 'stable' | 'preview' = 'stable'
-    await page.route('**/api/v1/panel/update/check', (route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        check: {
-          current: 'v0.9.6',
-          latest: targetPanelVersion,
-          updateAvailable: true,
-          checkedAt: '2026-07-30T00:00:00Z',
-        },
-        status: {
-          current: 'v0.9.6',
-          binaryPath: '/usr/bin/kdae-panel',
-          platform: 'linux/amd64',
-          enabled: true,
-          updatable: true,
-          channel: updateChannel,
-        },
-        job: { phase: 'idle' },
-      }),
-    }))
-    await page.route('**/api/v1/panel/update/preference', async (route) => {
-      if (route.request().method() !== 'PUT') return route.continue()
-      const body = route.request().postDataJSON() as { channel?: 'stable' | 'preview'; enabled?: boolean }
-      if (!body.channel) return route.continue()
-      updateChannel = body.channel
-      await route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({
-          status: {
-            current: 'v0.9.6',
-            binaryPath: '/usr/bin/kdae-panel',
-            platform: 'linux/amd64',
-            enabled: true,
-            updatable: true,
-            channel: updateChannel,
-          },
-        }),
-      })
+    let preferenceBody: unknown
+    const payload = () => ({
+      check: { current: 'v0.9.6', latest: targetPanelVersion, updateAvailable: true, checkedAt: '2026-07-30T00:00:00Z' },
+      status: { current: 'v0.9.6', binaryPath: '/usr/bin/kdae-panel', platform: 'linux/amd64', enabled: true, updatable: true, channel: updateChannel },
+      job: { phase: 'idle' },
     })
     await page.route('**/api/v1/panel/update', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue()
-      upgradeStarted = true
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify({ job: { phase: 'downloading' } }),
-      })
+      const request = route.request()
+      if (request.method() === 'GET') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload()) })
+      if (request.method() === 'POST') {
+        updateStarted = true
+        return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job: { phase: 'downloading' } }) })
+      }
+      return route.continue()
+    })
+    await page.route('**/api/v1/panel/update/check', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload()) }))
+    await page.route('**/api/v1/panel/update/preference', async (route) => {
+      preferenceBody = route.request().postDataJSON()
+      const body = preferenceBody as { channel: 'stable' | 'preview' }
+      updateChannel = body.channel
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: payload().status }) })
     })
     await page.route('**/api/v1/health', (route) => {
-      if (!upgradeStarted) return route.continue()
-      return route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({ status: 'ok', version: targetPanelVersion }),
-      })
+      if (!updateStarted) return route.continue()
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'ok', version: targetPanelVersion }) })
     })
 
     await page.goto('/settings')
-    await expect(page.getByRole('heading', { name: '面板设置', level: 2 })).toBeVisible()
-    await expectColumnsAligned(page.locator('.settings-page .equal-height-grid > *'))
+    await expect(page.getByRole('heading', { name: '面板设置', level: 1, exact: true })).toBeVisible()
+    await expect(page.locator('.ui-facts')).toContainText('v0.9.6')
+    await expect(page.getByText(`有新版本 ${targetPanelVersion}`, { exact: true })).toBeVisible()
+    const release = page.getByRole('link', { name: '发布说明', exact: true })
+    await expect(release).toHaveAttribute('href', 'https://github.com/tuoro/kdae-panel/releases/tag/v1.0.0')
 
-    const githubCard = page.locator('.settings-github')
-    await expect(githubCard.getByText('匿名访问')).toBeVisible()
-    await githubCard.getByPlaceholder('github_pat_...').fill('github_pat_e2e0123456789abcdefghijklmnop')
-    await githubCard.getByRole('button', { name: '保存 Token' }).click()
-    await expect(githubCard.getByText('已配置')).toBeVisible()
-    await expect(githubCard.getByPlaceholder('github_pat_...')).toHaveValue('')
-    await githubCard.getByRole('button', { name: '清除' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '清除' }).click()
-    await expect(githubCard.getByText('匿名访问')).toBeVisible()
+    // GitHub Token：保存、清空回显、删除确认。
+    const tokenInput = page.getByLabel('GitHub Token', { exact: true })
+    await expect(tokenInput).toHaveAttribute('placeholder', 'github_pat_…')
+    await tokenInput.fill('github_pat_e2e0123456789abcdefghijklmnop')
+    await page.locator('#github').getByRole('button', { name: '保存', exact: true }).click()
+    await expect(page.getByText('GitHub Token 已保存并立即生效')).toBeVisible()
+    await expect(tokenInput).toHaveValue('')
+    await expect(tokenInput).toHaveAttribute('placeholder', '已保存，填新的可以替换')
+    await page.getByRole('button', { name: '清除 GitHub Token', exact: true }).click()
+    await page.locator('dialog.confirm[open]').getByRole('button', { name: '清除', exact: true }).click()
+    await expect(page.getByText('GitHub Token 已清除')).toBeVisible()
+    await expect(tokenInput).toHaveAttribute('placeholder', 'github_pat_…')
 
     const forcedPanelCheck = page.waitForResponse((response) =>
       response.url().endsWith('/api/v1/panel/update/check') && response.request().method() === 'POST')
-    await page.getByRole('button', { name: '立即检查' }).click()
+    await page.getByRole('button', { name: '检查更新', exact: true }).click()
     expect((await forcedPanelCheck).status()).toBe(200)
 
-    const upgradeButton = page.getByTestId('panel-upgrade')
-    await expect(upgradeButton).toHaveText(`升级到 ${targetPanelVersion}`)
-
-    const currentVersion = page.locator('.settings-update-details dd').filter({ hasText: 'v0.9.6' })
-    for (let index = 0; index < 5; index++) await currentVersion.click()
-    const channelPicker = page.getByLabel('面板更新通道')
+    // 连点当前版本 5 次才出现更新通道；改通道只提交 channel。
+    const versionFact = page.locator('.ui-facts .ui-fact').filter({ hasText: 'v0.9.6' })
+    for (let index = 0; index < 5; index++) await versionFact.click()
+    const channelPicker = page.getByLabel('更新通道', { exact: true })
     await expect(channelPicker).toBeVisible()
-    await channelPicker.locator('.n-base-selection').click()
-    await clickVisibleOption(page, '预发布版（测试）')
-    await expect(channelPicker).toContainText('预发布版（测试）')
-    await channelPicker.locator('.n-base-selection').click()
-    await clickVisibleOption(page, '稳定版')
-    await expect(channelPicker).toContainText('稳定版')
-    await capture(page, 'settings.png', 1600, 1250)
+    await channelPicker.selectOption('preview')
+    await expect.poll(() => preferenceBody).toEqual({ channel: 'preview' })
+    await channelPicker.selectOption('stable')
+    await expect.poll(() => preferenceBody).toEqual({ channel: 'stable' })
+    await expect(channelPicker).toHaveValue('stable')
 
-    await page.setViewportSize({ width: 390, height: 844 })
-    await expect.poll(() => page.locator('#main-content').evaluate((content) =>
-      content.getBoundingClientRect().left)).toBeLessThanOrEqual(64)
-    const buttonBoxes = await page.locator('.settings-update-buttons .n-button').evaluateAll((buttons) =>
-      buttons.map((button) => button.getBoundingClientRect().toJSON()))
-    expect(buttonBoxes).toHaveLength(2)
-    expect(buttonBoxes[1].top).toBeGreaterThanOrEqual(buttonBoxes[0].bottom)
-    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
-    for (const box of buttonBoxes) expect(box.right).toBeLessThanOrEqual(390)
+    // 账户卡片和密码面板；导出 sysdump 已删除。
+    await expect(page.getByText('导出 sysdump')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '允许面板一键升级' })).toHaveCount(0)
+    await page.getByRole('button', { name: '修改密码', exact: true }).click()
+    const passwordSheet = page.getByRole('dialog', { name: '修改密码' })
+    await expect(passwordSheet.getByLabel('当前密码', { exact: true })).toBeVisible()
+    await expect(passwordSheet.getByLabel('新密码', { exact: true })).toBeVisible()
+    await expect(passwordSheet.getByLabel('确认新密码', { exact: true })).toBeVisible()
+    await passwordSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(passwordSheet).toHaveCount(0)
+
+    for (const width of [320, 390, 641, 900, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+      const clipped = await page.locator('.settings-page .ui-btn').evaluateAll((buttons) =>
+        buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent?.trim()))
+      expect(clipped).toEqual([])
+    }
     await page.setViewportSize({ width: 1600, height: 900 })
 
-    const panelUpgrade = page.waitForRequest((request) =>
+    const panelUpdate = page.waitForRequest((request) =>
       request.url().endsWith('/api/v1/panel/update') && request.method() === 'POST')
-    await upgradeButton.click()
+    await page.getByTestId('panel-update').click()
+    const dialog = page.locator('dialog.confirm[open]')
+    await expect(dialog).toContainText('下载并校验后重启面板，这一页会断开几秒，dae 和代理不受影响。')
     const restarted = page.waitForEvent('load')
-    await page.locator('.n-dialog').getByRole('button', { name: '下载并升级' }).click()
-    const upgradeRequest = await panelUpgrade
-    expect(upgradeRequest.postDataJSON()).toEqual({ version: targetPanelVersion })
+    await dialog.getByRole('button', { name: '更新', exact: true }).click()
+    const updateRequest = await panelUpdate
+    expect(updateRequest.postDataJSON()).toEqual({ version: targetPanelVersion })
     await restarted
-    await page.unroute('**/api/v1/panel/update/check')
     await page.unroute('**/api/v1/panel/update')
+    await page.unroute('**/api/v1/panel/update/check')
     await page.unroute('**/api/v1/panel/update/preference')
     await page.unroute('**/api/v1/health')
-    await expect(page.getByRole('heading', { name: '面板设置', level: 2 })).toBeVisible()
-
-    await expect(page.getByRole('switch', { name: '允许面板一键升级' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: '面板设置', level: 1, exact: true })).toBeVisible()
   })
 
   await test.step('卸载 dae 时由用户独立选择配置与 geo 去留', async () => {
@@ -2413,7 +2393,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/service')
   })
 
-  await test.step('更新弹层里的升级动作先收起弹层再打开确认框', async () => {
+  await test.step('外框更新提示：发布说明、更新动作和确认框', async () => {
     const targetPanelVersion = 'v1.0.0'
     await page.route('**/api/v1/panel/update', (route) => {
       if (route.request().method() !== 'GET') return route.continue()
@@ -2421,14 +2401,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         contentType: 'application/json',
         body: JSON.stringify({
           check: { current: 'v0.9.6', latest: targetPanelVersion, updateAvailable: true, checkedAt: '2026-07-30T00:00:00Z' },
-          status: {
-            current: 'v0.9.6',
-            binaryPath: '/usr/bin/kdae-panel',
-            platform: 'linux/amd64',
-            enabled: true,
-            updatable: true,
-            channel: 'stable',
-          },
+          status: { current: 'v0.9.6', binaryPath: '/usr/bin/kdae-panel', platform: 'linux/amd64', enabled: true, updatable: true, channel: 'stable' },
         }),
       })
     })
@@ -2440,13 +2413,18 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       await bell.click()
       const popover = page.locator('#update-popover')
       await expect(popover).toBeVisible()
-      await popover.getByRole('button', { name: '立即升级', exact: true }).click()
+      await expect(popover).toContainText(`面板有新版本 ${targetPanelVersion}`)
+      await expect(popover).toContainText('现在是 v0.9.6')
+      await expect(popover.getByRole('link', { name: '发布说明', exact: true }))
+        .toHaveAttribute('href', 'https://github.com/tuoro/kdae-panel/releases/tag/v1.0.0')
+      await popover.getByRole('button', { name: '更新', exact: true }).click()
       await expect(popover).not.toBeVisible()
       await expect(page.locator('[popover]:popover-open')).toHaveCount(0)
-      const dialog = page.locator('.n-dialog').filter({ hasText: '升级面板到' })
-      await expect(dialog).toBeVisible()
+      const dialog = page.locator('dialog.confirm[open]')
+      await expect(dialog).toContainText(`更新面板到 ${targetPanelVersion}`)
+      await expect(dialog).toContainText('下载并校验后重启面板，这一页会断开几秒，dae 和代理不受影响。')
       await page.keyboard.press('Escape')
-      await expect(dialog).not.toBeVisible()
+      await expect(dialog).toHaveCount(0)
       await expect(popover).not.toBeVisible()
     }
     await page.unroute('**/api/v1/panel/update')

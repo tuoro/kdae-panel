@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { PackageSearch, RefreshCw, RotateCcw, Trash2 } from '@lucide/vue'
 import { APIError, deleteJSON, getJSON } from '../api/client'
@@ -28,7 +28,7 @@ const HINTS: Record<UpstreamSource, string> = { kdae: 'kdae 分支的自动构�
 const router = useRouter()
 const confirm = useConfirm()
 const mobile = useMobileViewport(640)
-const { data, loadError, startError, busy, load, start } = useTask<{ status: InstallStatus; provision?: InstallProvision; job?: InstallJob }>('/api/v1/dae/install', () => reload())
+const { data, held, loadError, startError, busy, load, start } = useTask<{ status: InstallStatus; provision?: InstallProvision; job?: InstallJob }>('/api/v1/dae/install', () => reload())
 
 const source = ref<UpstreamSource>('kdae')
 /** 读过的来源留着，来回切换不用再读。 */
@@ -40,9 +40,7 @@ const all = ref(false)
 const deleting = ref(false)
 const uninstalling = ref(false)
 
-/** 任务进行中状态会来回变，页面停在开始前的样子，结束了再换。 */
-const status = shallowRef<InstallStatus>()
-watch(data, (next) => { if (!status.value || !busy.value) status.value = next?.status }, { flush: 'sync' })
+const status = computed(() => held.value?.status)
 const job = computed(() => data.value?.job)
 const list = computed(() => lists[source.value])
 const disabled = computed(() => loadError.value instanceof APIError && loadError.value.code === 'dae_install_disabled')

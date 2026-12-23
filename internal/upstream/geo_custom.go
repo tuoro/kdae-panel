@@ -30,6 +30,16 @@ const (
 
 var ErrCustomGeoSourceNotFound = errors.New("自定义 geo 来源不存在")
 
+// CustomGeoSourceFieldError 指出自定义 geo 来源的哪个字段没有通过校验。
+// Field 用请求体里的 JSON 字段名，前端把提示放到对应的输入框下面。
+type CustomGeoSourceFieldError struct {
+	Field string
+	Err   error
+}
+
+func (e *CustomGeoSourceFieldError) Error() string { return e.Err.Error() }
+func (e *CustomGeoSourceFieldError) Unwrap() error { return e.Err }
+
 // CustomGeoSource 是管理员保存的一组 geo 数据直链。
 //
 // 四个地址都必须是公网 HTTPS。校验文件独立填写，是为了让数据与摘要可以来自
@@ -207,28 +217,28 @@ func normalizeCustomGeoSource(source *CustomGeoSource, id string) error {
 	source.Source = GeoSource(customGeoSourcePrefix + id)
 	source.Label = strings.TrimSpace(source.Label)
 	if source.Label == "" || utf8.RuneCountInString(source.Label) > 80 {
-		return errors.New("来源名称长度必须在 1 到 80 个字符之间")
+		return &CustomGeoSourceFieldError{Field: "label", Err: errors.New("来源名称长度必须在 1 到 80 个字符之间")}
 	}
 	for _, character := range source.Label {
 		if unicode.IsControl(character) {
-			return errors.New("来源名称不能包含控制字符")
+			return &CustomGeoSourceFieldError{Field: "label", Err: errors.New("来源名称不能包含控制字符")}
 		}
 	}
 	source.GeoIPURL = strings.TrimSpace(source.GeoIPURL)
 	source.GeoIPSHA256URL = strings.TrimSpace(source.GeoIPSHA256URL)
 	source.GeoSiteURL = strings.TrimSpace(source.GeoSiteURL)
 	source.GeoSiteSHA256URL = strings.TrimSpace(source.GeoSiteSHA256URL)
-	for label, target := range map[string]string{
-		"geoip.dat 地址":     source.GeoIPURL,
-		"geoip.dat 校验地址":   source.GeoIPSHA256URL,
-		"geosite.dat 地址":   source.GeoSiteURL,
-		"geosite.dat 校验地址": source.GeoSiteSHA256URL,
+	for _, item := range []struct{ field, label, target string }{
+		{"geoipUrl", "geoip.dat 地址", source.GeoIPURL},
+		{"geoipSha256Url", "geoip.dat 校验地址", source.GeoIPSHA256URL},
+		{"geositeUrl", "geosite.dat 地址", source.GeoSiteURL},
+		{"geositeSha256Url", "geosite.dat 校验地址", source.GeoSiteSHA256URL},
 	} {
-		if len(target) == 0 || len(target) > maxCustomGeoURLBytes {
-			return fmt.Errorf("%s长度必须在 1 到 %d 字节之间", label, maxCustomGeoURLBytes)
+		if len(item.target) == 0 || len(item.target) > maxCustomGeoURLBytes {
+			return &CustomGeoSourceFieldError{Field: item.field, Err: fmt.Errorf("%s长度必须在 1 到 %d 字节之间", item.label, maxCustomGeoURLBytes)}
 		}
-		if _, err := parsePublicHTTPSURL(target); err != nil {
-			return fmt.Errorf("%s: %w", label, err)
+		if _, err := parsePublicHTTPSURL(item.target); err != nil {
+			return &CustomGeoSourceFieldError{Field: item.field, Err: fmt.Errorf("%s: %w", item.label, err)}
 		}
 	}
 	return nil

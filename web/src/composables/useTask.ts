@@ -7,6 +7,8 @@ import { useJobPolling } from './useJobPolling'
 /** 一份状态和它的后台任务：读状态、发起任务、轮询到结束。dae 版本和 Geo 数据共用。 */
 export function useTask<T extends { job?: InstallJob }>(url: string, settled: () => void) {
   const data = shallowRef<T>()
+  /** 任务进行中状态会来回变，页面停在开始前的样子，结束了再换。 */
+  const held = shallowRef<T>()
   const loadError = shallowRef<Error>()
   const startError = shallowRef('')
   const busy = computed(() => jobBusy(data.value?.job))
@@ -22,6 +24,7 @@ export function useTask<T extends { job?: InstallJob }>(url: string, settled: ()
 
   const polling = useJobPolling({ refresh: load, phase: () => data.value?.job?.phase, onSettled: settled })
   watch(busy, (running) => { if (running) polling.start() })
+  watch(data, (next) => { if (!held.value || !busy.value) held.value = next }, { flush: 'sync' })
 
   async function start(path: string, payload?: unknown): Promise<void> {
     startError.value = ''
@@ -35,5 +38,5 @@ export function useTask<T extends { job?: InstallJob }>(url: string, settled: ()
     }
   }
 
-  return { data, loadError, startError, busy, load, start }
+  return { data, held, loadError, startError, busy, load, start }
 }

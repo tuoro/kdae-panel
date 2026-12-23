@@ -1,1 +1,0 @@
-import{Mr as e,Nr as t,gr as n,vr as r}from"./index-DdTWOWaU.js";function i(i=860){let a=window.matchMedia(`(max-width: ${i}px)`),o=t(a.matches),s=e=>{o.value=e.matches};return r(()=>a.addEventListener(`change`,s)),n(()=>a.removeEventListener(`change`,s)),e(o)}export{i as t};

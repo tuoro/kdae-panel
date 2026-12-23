@@ -1651,6 +1651,7 @@ type stubGeoService struct {
 	applied   int
 	requested upstream.GeoSource
 	custom    []upstream.CustomGeoSource
+	customErr error
 	cleaned   int
 	restored  string
 }
@@ -1712,6 +1713,9 @@ func (s *stubGeoService) CustomSources() []upstream.CustomGeoSource {
 func (s *stubGeoService) CreateCustomSource(source upstream.CustomGeoSource) (upstream.CustomGeoSource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.customErr != nil {
+		return upstream.CustomGeoSource{}, s.customErr
+	}
 	source.ID = "0123456789abcdef"
 	source.Source = "custom:" + upstream.GeoSource(source.ID)
 	s.custom = append(s.custom, source)
@@ -1721,6 +1725,9 @@ func (s *stubGeoService) CreateCustomSource(source upstream.CustomGeoSource) (up
 func (s *stubGeoService) UpdateCustomSource(id string, source upstream.CustomGeoSource) (upstream.CustomGeoSource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.customErr != nil {
+		return upstream.CustomGeoSource{}, s.customErr
+	}
 	for index := range s.custom {
 		if s.custom[index].ID == id {
 			source.ID = id
@@ -2045,6 +2052,39 @@ func TestGeoCustomSourceCRUD(t *testing.T) {
 	application.Handler().ServeHTTP(empty, httptest.NewRequest(http.MethodGet, "/api/v1/dae/geo/sources", nil))
 	if empty.Code != http.StatusOK || !strings.Contains(empty.Body.String(), `"sources":[]`) {
 		t.Fatalf("空来源列表必须编码成数组：%d %s", empty.Code, empty.Body.String())
+	}
+}
+
+func TestGeoCustomSourceFieldErrorDetails(t *testing.T) {
+	service := &stubGeoService{
+		status:    geodata.Status{Updatable: true},
+		customErr: &upstream.CustomGeoSourceFieldError{Field: "geoipUrl", Err: errors.New("geoip.dat 地址: 只接受公网 HTTPS 地址")},
+	}
+	application := newGeoApp(t, service)
+	requests := []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/api/v1/dae/geo/sources", strings.NewReader(`{"label":"自建规则"}`)),
+		httptest.NewRequest(http.MethodPut, "/api/v1/dae/geo/sources/0123456789abcdef", strings.NewReader(`{"label":"自建规则"}`)),
+	}
+	for _, request := range requests {
+		recorder := httptest.NewRecorder()
+		application.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s 状态码 = %d，期望 400：%s", request.Method, recorder.Code, recorder.Body.String())
+		}
+		var payload struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					Field string `json:"field"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Error.Code != "invalid_geo_source" || payload.Error.Details.Field != "geoipUrl" {
+			t.Fatalf("%s 错误体没有指出字段：%s", request.Method, recorder.Body.String())
+		}
 	}
 }
 

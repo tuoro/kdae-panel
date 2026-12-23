@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatElapsedSince, formatInterval, formatMetric } from './format'
+import { formatBytes, formatDueTime, formatElapsedSince, formatInterval, formatMetric } from './format'
 
 describe('formatBytes', () => {
   it('允许运行指标保留固定精度', () => {
@@ -36,6 +36,20 @@ describe('formatElapsedSince', () => {
     expect(formatElapsedSince(undefined, now)).toBe('—')
     expect(formatElapsedSince('不是时间', now)).toBe('—')
     expect(formatElapsedSince('2026-08-01T10:00:01Z', now)).toBe('—')
+  })
+})
+
+describe('formatDueTime', () => {
+  it('今天和明天说相对日期，其余给日期', () => {
+    const now = new Date(2026, 7, 1, 10, 0).getTime()
+    expect(formatDueTime(new Date(2026, 7, 1, 18, 3).toISOString(), now)).toBe('今天 18:03')
+    expect(formatDueTime(new Date(2026, 7, 2, 6, 3).toISOString(), now)).toBe('明天 06:03')
+    expect(formatDueTime(new Date(2026, 7, 5, 6, 3).toISOString(), now)).toBe('08-05 06:03')
+  })
+
+  it('缺失或非法时间给破折号', () => {
+    expect(formatDueTime(undefined)).toBe('—')
+    expect(formatDueTime('不是时间')).toBe('—')
   })
 })
 

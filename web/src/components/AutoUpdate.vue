@@ -7,7 +7,7 @@ import UiCard from './ui/UiCard.vue'
 import UiSelect from './ui/UiSelect.vue'
 
 // 订阅和 Geo 数据共用；intervals 是可选的分钟数。
-const props = defineProps<{ endpoint: string; intervals: number[]; hint: string }>()
+const props = defineProps<{ endpoint: string; intervals: number[]; hint: string; disabled?: boolean }>()
 const status = defineModel<ScheduleStatus>('status')
 
 const busy = ref(false)
@@ -38,6 +38,7 @@ async function run(failed: string, request: () => Promise<ScheduleStatus>): Prom
 const load = () => run('读取失败', () => getJSON(props.endpoint))
 /** 停用时间隔留着不变。 */
 const save = (next: string) => run('保存失败', () => putJSON(props.endpoint, { enabled: next !== '', intervalMinutes: Number(next) || status.value!.intervalMinutes }))
+const locked = computed(() => !status.value || busy.value || Boolean(props.disabled))
 onMounted(load)
 </script>
 
@@ -52,7 +53,7 @@ onMounted(load)
           <small v-if="status?.lastError" class="ui-field-error">上次更新失败：{{ status.lastError }}</small>
         </div>
         <div class="ui-setrow__control">
-          <UiSelect class="ui-setrow__short" :model-value="value" :options="options" label="自动更新" :disabled="!status || busy" @update:model-value="save" />
+          <UiSelect class="ui-setrow__short" :model-value="value" :options="options" label="自动更新" :disabled="locked" @update:model-value="save" />
           <p v-if="error" class="ui-field-error" role="alert">{{ error }}<button v-if="!status" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="load">重试</button></p>
         </div>
       </div>

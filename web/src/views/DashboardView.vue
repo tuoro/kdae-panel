@@ -20,11 +20,11 @@ import type {
   DaeReport,
   DiagnosticReport,
   GeoStatus,
-  PanelUpdatePayload,
   ServiceStatus,
   TrafficResponse,
 } from '../types/api'
 import { useConfirm } from '../composables/useConfirm'
+import { injectPanelUpdate } from '../composables/usePanelUpdate'
 import { useNativeAPI } from '../composables/useNativeAPI'
 import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { emptyConnectionNotice } from '../utils/connectionNotice'
@@ -73,7 +73,7 @@ const daeReport = ref<DaeReport | null>(null)
 const configContent = ref<string | null>(null)
 const geo = ref<GeoStatus | null>(null)
 const diagnostics = ref<DiagnosticReport | null>(null)
-const panelUpdate = ref<PanelUpdatePayload | null>(null)
+const { payload: panelUpdate } = injectPanelUpdate()
 let reloadedTimer: number | undefined
 let firstRead = true
 
@@ -116,17 +116,15 @@ async function refreshMeta(): Promise<void> {
   const config = data.groups === undefined
     ? getJSON<ConfigDocument>('/api/v1/config', { timeoutMs: POLL_TIMEOUT_MS })
     : Promise.resolve(null)
-  const [cap, geoResult, diag, update, configResult] = await Promise.allSettled([
+  const [cap, geoResult, diag, configResult] = await Promise.allSettled([
     getJSON<DaeReport>('/api/v1/dae/capabilities', { timeoutMs: SLOW_POLL_TIMEOUT_MS }),
     getJSON<GeoStatus>('/api/v1/dae/geo'),
     getJSON<DiagnosticReport>('/api/v1/diagnostics/report'),
-    getJSON<PanelUpdatePayload>('/api/v1/panel/update'),
     config,
   ] as const)
   if (cap.status === 'fulfilled') daeReport.value = cap.value
   if (geoResult.status === 'fulfilled') geo.value = geoResult.value
   if (diag.status === 'fulfilled') diagnostics.value = diag.value
-  if (update.status === 'fulfilled') panelUpdate.value = update.value
   if (configResult.status === 'fulfilled' && configResult.value) {
     configContent.value = configResult.value.content
   } else if (configResult.status === 'rejected' && configResult.reason instanceof APIError && configResult.reason.status === 404) {
@@ -388,7 +386,7 @@ const attention = computed<AttentionItem[]>(() => {
   if (panelUpdate.value?.check.updateAvailable) {
     items.push({
       id: 'panel-update', dot: 'off', title: `面板有新版本 ${panelUpdate.value.check.latest}`,
-      detail: `当前 ${panelUpdate.value.check.current}`, to: '/settings', action: '面板设置',
+      detail: `现在是 ${panelUpdate.value.check.current}`, to: '/settings', action: '面板设置',
     })
   }
   if (data.service && data.service.unitFileState !== 'enabled' && running.value) {
