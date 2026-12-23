@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   size?: 'md' | 'sm'
   // 弹层和按钮哪一边对齐 / Which edge of the trigger the list lines up with
   align?: 'start' | 'end'
+  // 触发按钮不用图标按钮的样子时给它的类 / Classes for a trigger that is not an icon button
   triggerClass?: string
 }>(), { size: 'sm', align: 'end' })
 const emit = defineEmits<{ select: [value: string] }>()
@@ -173,13 +174,15 @@ defineExpose({ close: () => hide(false) })
     <UiLeave>
       <div v-if="open" :id="id" ref="list" popover="manual" class="ui-menu ui-menu--pop" role="menu" tabindex="-1" :aria-label="label" @keydown="onKey" @click="onSheetClick">
         <p class="ui-menu__title" aria-hidden="true">{{ label }}</p>
-        <template v-for="(item, index) in items" :key="item.value">
-          <div v-if="item.danger && index > 0 && !items[index - 1]?.danger" class="ui-menu__sep" role="separator"></div>
-          <button class="ui-menu__item" :class="{ 'ui-menu__item--danger': item.danger }" type="button" role="menuitem" tabindex="-1" :disabled="item.disabled" @click="choose(item)">
-            <component :is="item.icon" v-if="item.icon" :size="14" aria-hidden="true" />
-            <span class="ui-menu__item-body"><span>{{ item.label }}</span><small v-if="item.description" class="ui-menu__item-desc">{{ item.description }}</small></span>
-          </button>
-        </template>
+        <div class="ui-menu__list">
+          <template v-for="(item, index) in items" :key="item.value">
+            <div v-if="item.danger && index > 0 && !items[index - 1]?.danger" class="ui-menu__sep" role="separator"></div>
+            <button class="ui-menu__item" :class="{ 'ui-menu__item--danger': item.danger }" type="button" role="menuitem" tabindex="-1" :disabled="item.disabled" @click="choose(item)">
+              <component :is="item.icon" v-if="item.icon" :size="14" aria-hidden="true" />
+              <span>{{ item.label }}<small v-if="item.description">{{ item.description }}</small></span>
+            </button>
+          </template>
+        </div>
       </div>
     </UiLeave>
   </span>

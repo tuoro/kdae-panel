@@ -11,276 +11,122 @@ import { getJSON } from '../api/client'
 import type { DaeOutline, NetworkInterface } from '../types/api'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useMobileViewport } from '../composables/useMobileViewport'
-import {
-  findGlobalGroup,
-  formatDurationZh,
-  GLOBAL_FIELD_BY_KEY,
-  GLOBAL_FIELD_GROUPS,
-  GLOBAL_FIELDS,
-  GLOBAL_LEGACY_FIELDS,
-  globalFieldDefault,
-  readGlobalCapabilities,
-  readGlobalState,
-  setGlobalValue,
-  type GlobalCapabilities,
-  type GlobalField,
-  type GlobalFieldGroup,
-} from '../utils/global'
+import { GLOBAL_FIELDS, GLOBAL_GROUPS, readGlobal, readGlobalDefaults, setGlobal, timeText, type GlobalField, type GlobalGroup } from '../utils/global'
 
-interface SettingView {
-  group: GlobalFieldGroup
-  field: GlobalField
-  value: string | null
-  defaultValue?: string
-  written: boolean
-  special: boolean
-  unsupported: boolean
-  legacy: boolean
-  changed: boolean
-  description: string
-  line?: number
-  search: string
-}
-
-const router = useRouter()
 const route = useRoute()
+const router = useRouter()
 const phone = useMobileViewport(640)
 const { loading, content, document } = injectConfigDraft()
+const defaults = ref<ReturnType<typeof readGlobalDefaults>>(null)
+const interfaces = ref<NetworkInterface[]>([])
 const query = ref('')
-const capabilities = ref<GlobalCapabilities | null>(null)
-const networkInterfaces = ref<NetworkInterface[]>([])
-const legacyKeys = new Set(GLOBAL_LEGACY_FIELDS.map((field) => field.key))
-const allFields = [...GLOBAL_FIELDS, ...GLOBAL_LEGACY_FIELDS]
 
-const state = computed(() => readGlobalState(content.value))
-const originalState = computed(() => readGlobalState(document.value?.content ?? ''))
-const searchActive = computed(() => query.value.trim() !== '')
-const requestedGroup = computed(() => findGlobalGroup(typeof route.query.group === 'string' ? route.query.group : undefined))
-const selectedGroup = computed(() => phone.value ? requestedGroup.value : (requestedGroup.value ?? GLOBAL_FIELD_GROUPS[0]))
+const draft = computed(() => readGlobal(content.value))
+const saved = computed(() => readGlobal(document.value?.content ?? ''))
+const defaultOf = (field: GlobalField) => defaults.value?.get(field.key) ?? field.defaultValue
+const valueOf = (key: string) => draft.value.items.get(key)?.value ?? defaultOf(GLOBAL_FIELDS.get(key)!) ?? ''
+const changed = ({ key }: GlobalField) => draft.value.items.get(key)?.value !== saved.value.items.get(key)?.value
 
-function fieldFor(key: string): GlobalField | undefined {
-  return GLOBAL_FIELD_BY_KEY.get(key) ?? GLOBAL_LEGACY_FIELDS.find((field) => field.key === key)
+function problemOf(field: GlobalField): string {
+  if (defaults.value && !defaults.value.has(field.key)) return '当前的 dae 不认识这一项，会拒绝整份配置。'
+  return field.deprecated ? field.description : ''
 }
 
-function buildRows(group: GlobalFieldGroup): SettingView[] {
-  const current = state.value
-  const original = originalState.value
-  const caps = capabilities.value
-  const sourceFields = group.key === 'tls' ? [...group.fields, ...GLOBAL_LEGACY_FIELDS] : group.fields
-  const rows: SettingView[] = []
-  for (const field of sourceFields) {
-    const value = current.values[field.key] ?? null
-    const written = current.writtenKeys.has(field.key)
-    const legacy = legacyKeys.has(field.key)
-    const special = current.duplicateKeys.has(field.key) || current.invalidKeys.has(field.key)
-    const unsupported = !legacy && caps !== null && !caps.supported.has(field.key)
-    if ((legacy || unsupported) && !written && !special) continue
-    if (special && !written) continue
-    const defaultValue = globalFieldDefault(field, caps)
-    let description = field.description
-    if (unsupported && !special) description = '当前的 dae 不认识这一项，会拒绝整份配置'
-    else if (field.key === 'dial_mode' && !special) {
-      const effective = value ?? defaultValue ?? ''
-      description = field.options?.find((option) => option.value === effective)?.description ?? field.description
+/** 改过默认值的项数。 */
+const customized = (fields: Iterable<GlobalField>) => [...fields].filter((field) => {
+  const value = draft.value.items.get(field.key)?.value
+  return value && value !== defaultOf(field)
+}).length
+
+// 电脑上没写分组就看第一组，手机上先看分组列表
+const current = computed(() => GLOBAL_GROUPS.find((group) => group.key === route.query.group) ?? (phone.value ? undefined : GLOBAL_GROUPS[0]))
+const keyword = computed(() => query.value.trim().toLowerCase())
+const sections = computed(() => (keyword.value ? GLOBAL_GROUPS : current.value ? [current.value] : [])
+  .map((group) => ({
+    ...group,
+    fields: group.fields.filter((field) => (draft.value.items.has(field.key) || !problemOf(field))
+      && (!keyword.value || `${field.key} ${field.label} ${field.description}`.toLowerCase().includes(keyword.value))),
+  }))
+  .filter((group) => group.fields.length))
+
+const facts = computed<UiFact[]>(() => [
+  { label: '改过默认值', value: `${customized(GLOBAL_FIELDS.values())} 项`, lead: '改过默认值' },
+  { label: '节点检查', value: `每 ${timeText(valueOf('check_interval'))}`, lead: '节点检查' },
+])
+
+const interfaceText = (key: string) => {
+  const value = valueOf(key).replace(/,\s*/g, '、')
+  return value === 'auto' ? '自动识别' : value ? ` ${value}` : '未接管'
+}
+function summary(group: GlobalGroup): string {
+  switch (group.key) {
+    case 'interface': return `局域网${interfaceText('lan_interface')} · 广域网${interfaceText('wan_interface')}`
+    case 'check': return `每 ${timeText(valueOf('check_interval'))}检查一次`
+    case 'tls': return `拨号模式 ${valueOf('dial_mode')}`
+    case 'log': return `日志级别 ${valueOf('log_level')}`
+    default: {
+      const count = customized(group.fields)
+      return count ? `改过 ${count} 项` : '全部默认'
     }
-    const changed = !special && value !== (original.values[field.key] ?? null)
-    const search = [
-      field.key, field.label, field.description, description,
-      ...(field.options ?? []).flatMap((option) => [option.value, option.description ?? '']),
-    ].join(' ').toLowerCase()
-    rows.push({
-      group, field, value, defaultValue, written, special, unsupported, legacy, changed, description,
-      line: current.entryLines[field.key], search,
-    })
   }
-  return rows
 }
 
-const groupViews = computed(() => GLOBAL_FIELD_GROUPS.map((group) => ({ group, rows: buildRows(group) })))
-const selectedRows = computed(() => selectedGroup.value
-  ? groupViews.value.find((view) => view.group.key === selectedGroup.value?.key)?.rows ?? []
-  : [])
-const searchResults = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  if (!needle) return []
-  return groupViews.value
-    .map(({ group, rows }) => ({ group, rows: rows.filter((row) => row.search.includes(needle)) }))
-    .filter((result) => result.rows.length > 0)
-})
-
-function groupDirty(group: GlobalFieldGroup): boolean {
-  const fields = group.key === 'tls' ? [...group.fields, ...GLOBAL_LEGACY_FIELDS] : group.fields
-  return fields.some((field) => (state.value.values[field.key] ?? null) !== (originalState.value.values[field.key] ?? null))
-}
-
-function summary(group: GlobalFieldGroup): string {
-  const values = state.value.values
-  const caps = capabilities.value
-  const fallback = (key: string) => globalFieldDefault(fieldFor(key)!, caps)
-  if (group.key === 'interface') {
-    const lan = splitSummary(values.lan_interface ?? null)
-    const wanItems = splitSummary(values.wan_interface ?? null)
-    const wan = wanItems.includes('auto') ? '自动识别' : wanItems.length ? wanItems.join('、') : '未设置'
-    return `局域网 ${lan.length ? lan.join('、') : '未设置'} · 广域网${wan === '自动识别' ? wan : ` ${wan}`}`
-  }
-  if (group.key === 'check') return `每 ${formatDurationZh(values.check_interval ?? fallback('check_interval') ?? '30s')}检查一次`
-  if (group.key === 'tls') return `拨号模式 ${values.dial_mode ?? fallback('dial_mode') ?? 'domain'}`
-  if (group.key === 'log') return `日志级别 ${values.log_level ?? fallback('log_level') ?? 'info'}`
-  const changed = group.fields.filter((field) => {
-    const value = values[field.key]
-    if (value === null || value === undefined) return false
-    const def = globalFieldDefault(field, caps)
-    return def === undefined || value !== def
-  }).length
-  return changed ? `改过 ${changed} 项` : '全部默认'
-}
-
-function splitSummary(value: string | null): string[] {
-  if (!value) return []
-  return [...new Set(value.split(',').map((item) => item.trim()).filter(Boolean))]
-}
-
-const facts = computed<UiFact[]>(() => {
-  let changed = 0
-  for (const field of allFields) {
-    const value = state.value.values[field.key]
-    if (value === null || value === undefined) continue
-    const def = globalFieldDefault(field, capabilities.value)
-    if (def === undefined || value !== def) changed += 1
-  }
-  const interval = state.value.values.check_interval ?? globalFieldDefault(fieldFor('check_interval')!, capabilities.value) ?? '30s'
-  return [
-    { label: '改过默认值', value: `${changed} 项`, lead: '改过默认值' },
-    { label: '节点检查', value: `每 ${formatDurationZh(interval)}`, lead: '节点检查' },
-  ]
-})
-
-const uneditableNames = computed(() => {
-  const names = [...new Set(state.value.unknownKeys.map((item) => item.key))]
-  if (state.value.unparsedLines > 0) names.push(`${state.value.unparsedLines} 行读不懂的写法`)
-  return names
-})
-const uneditableCount = computed(() => state.value.unknownKeys.length + state.value.unparsedLines)
-const uneditableLine = computed(() => state.value.unknownKeys[0]?.line ?? state.value.firstUnreadableLine ?? 1)
-
-function selectGroup(group: GlobalFieldGroup): void {
+function openGroup(key?: string): void {
   query.value = ''
-  if (phone.value) void router.push({ query: { ...route.query, group: group.key } })
-  else void router.replace({ query: { ...route.query, group: group.key } })
+  const to = { query: { group: key } }
+  void (phone.value ? router.push(to) : router.replace(to))
 }
 
-function backToList(): void {
-  query.value = ''
-  const { group: _group, ...rest } = route.query
-  void router.push({ query: rest })
+/** 改回默认值而磁盘上本来就没写这一项，就去掉它，不留多余的一行。 */
+function update(field: GlobalField, value: string | null): void {
+  const redundant = value === defaultOf(field) && !saved.value.items.has(field.key)
+  content.value = setGlobal(content.value, field.key, redundant ? null : value)
 }
 
-function updateField(field: GlobalField, value: string | null): void {
-  const next = setGlobalValue(content.value, field.key, value, {
-    original: originalState.value.values[field.key] ?? null,
-    defaultValue: globalFieldDefault(field, capabilities.value) ?? null,
-  })
-  if (next !== content.value) content.value = next
-}
+const openSource = (line: number) => router.push({ path: '/config', hash: `#L${line}` })
 
-function goRaw(line: number): void {
-  void router.push({ path: '/config', hash: `#L${line}` })
-}
-
-async function loadOutline(): Promise<void> {
-  try {
-    capabilities.value = readGlobalCapabilities(await getJSON<DaeOutline>('/api/v1/dae/outline'))
-  } catch {
-    capabilities.value = null
-  }
-}
-
-async function loadInterfaces(): Promise<void> {
-  try {
-    const list = await getJSON<NetworkInterface[]>('/api/v1/host/interfaces')
-    networkInterfaces.value = Array.isArray(list) ? list : []
-  } catch {
-    networkInterfaces.value = []
-  }
-}
-
+// 两样都读不到也能用：默认值改用代码里的，接口名自己填
 onMounted(() => {
-  void loadOutline()
-  void loadInterfaces()
+  getJSON<DaeOutline>('/api/v1/dae/outline').then((outline) => { defaults.value = readGlobalDefaults(outline) }, () => {})
+  getJSON<NetworkInterface[]>('/api/v1/host/interfaces').then((list) => { interfaces.value = list }, () => {})
 })
 </script>
 
 <template>
-  <div class="cf set-page">
+  <div class="cf">
     <UiPageHeader title="全局设置">
       <template v-if="!loading" #meta><UiFacts :facts="facts" /></template>
     </UiPageHeader>
-
-    <UiCard v-if="loading" flush>
-      <UiSkeleton :lines="8" label="正在读取全局设置" />
-    </UiCard>
+    <UiCard v-if="loading" flush><UiSkeleton :lines="8" label="正在读取全局设置" /></UiCard>
     <template v-else>
-      <UiCard flush class="set-card">
-        <div class="set-layout" :class="{ 'set-layout--list': phone && !selectedGroup }">
-          <aside v-if="!phone || !selectedGroup" class="set-nav">
-            <label class="ui-input set-search">
-              <Search :size="16" aria-hidden="true" />
-              <input v-model="query" type="search" placeholder="搜索设置" aria-label="搜索设置" autocomplete="off">
-            </label>
-            <div v-if="!(phone && searchActive)" class="set-groups">
-              <button
-                v-for="group in GLOBAL_FIELD_GROUPS" :key="group.key" class="set-i"
-                :class="{ on: !searchActive && selectedGroup?.key === group.key }" type="button"
-                :aria-current="selectedGroup?.key === group.key ? 'page' : undefined" @click="selectGroup(group)"
-              >
-                <span>{{ group.label }}<i v-if="groupDirty(group)" class="ui-dot ui-dot--ink" aria-label="有改动" /></span>
-                <small>{{ summary(group) }}</small>
-                <ChevronRight v-if="phone" :size="16" aria-hidden="true" />
-              </button>
-            </div>
-          </aside>
-
-          <section v-if="!phone || selectedGroup || searchActive" class="set-pane">
-            <template v-if="searchActive">
-              <p v-if="searchResults.length === 0" class="set-empty">没有找到匹配的设置</p>
-              <template v-else>
-                <div v-for="result in searchResults" :key="result.group.key" class="set-result-group">
-                  <h2>{{ result.group.label }}</h2>
-                  <div class="set-rows">
-                    <SettingRow
-                      v-for="row in result.rows" :key="row.field.key" :field="row.field" :value="row.value"
-                      :default-value="row.defaultValue" :written="row.written" :special="row.special"
-                      :unsupported="row.unsupported" :legacy="row.legacy" :changed="row.changed" :line="row.line"
-                      :interfaces="networkInterfaces" :description="row.description" show-key
-                      @update="(value) => updateField(row.field, value)" @go-raw="goRaw"
-                    />
-                  </div>
-                </div>
-              </template>
-            </template>
-            <template v-else-if="selectedGroup">
-              <button v-if="phone" class="ui-btn ui-btn--text ui-btn--sm set-back" type="button" @click="backToList">
-                <ChevronLeft :size="16" aria-hidden="true" /><span>全部设置</span>
-              </button>
-              <h2>{{ selectedGroup.label }}</h2>
-              <p>{{ selectedGroup.description }}</p>
-              <div class="set-rows">
-                <SettingRow
-                  v-for="row in selectedRows" :key="row.field.key" :field="row.field" :value="row.value"
-                  :default-value="row.defaultValue" :written="row.written" :special="row.special"
-                  :unsupported="row.unsupported" :legacy="row.legacy" :changed="row.changed" :line="row.line"
-                  :interfaces="networkInterfaces" :description="row.description"
-                  @update="(value) => updateField(row.field, value)" @go-raw="goRaw"
-                />
-              </div>
-            </template>
+      <section class="ui-card set">
+        <nav v-if="!phone || !current" class="set-nav" aria-label="设置分组">
+          <label class="ui-input"><Search :size="16" aria-hidden="true" /><input v-model="query" type="search" placeholder="搜索设置" aria-label="搜索设置"></label>
+          <template v-if="!phone || !keyword">
+            <button v-for="group in GLOBAL_GROUPS" :key="group.key" class="set-group" type="button" :aria-current="!keyword && group === current || undefined" @click="openGroup(group.key)">
+              <span>{{ group.label }}<i v-if="group.fields.some(changed)" class="ui-dot ui-dot--ink" role="img" aria-label="有没保存的修改" /></span>
+              <small>{{ summary(group) }}</small>
+              <ChevronRight :size="16" aria-hidden="true" />
+            </button>
+          </template>
+        </nav>
+        <div v-if="current || keyword" class="set-pane">
+          <button v-if="phone && current" class="ui-btn ui-btn--text ui-btn--sm set-back" type="button" @click="openGroup()"><ChevronLeft :size="16" aria-hidden="true" />全部设置</button>
+          <p v-if="!sections.length" class="set-none">没有找到匹配的设置</p>
+          <section v-for="section in sections" :key="section.key" class="ui-setrows">
+            <h2>{{ section.label }}</h2>
+            <p v-if="!keyword">{{ section.description }}</p>
+            <SettingRow
+              v-for="field in section.fields" :key="field.key" :field="field" :item="draft.items.get(field.key)" :fallback="defaultOf(field)"
+              :changed="changed(field)" :problem="problemOf(field)" :interfaces="interfaces" :show-key="Boolean(keyword)"
+              @update="update(field, $event)" @source="openSource"
+            />
           </section>
         </div>
-      </UiCard>
-
-      <p v-if="uneditableCount > 0" class="set-unknown">
-        <span>还有 {{ uneditableCount }} 项在这里改不了：{{ uneditableNames.join('、') }}</span>
-        <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="goRaw(uneditableLine)">去原文改</button>
+      </section>
+      <p v-if="draft.others.length" class="set-others">
+        还有 {{ draft.others.length }} 项在这里改不了：{{ draft.others.map((item) => item.name).join('、') }}
+        <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="openSource(draft.others[0]!.line)">去原文改</button>
       </p>
     </template>
   </div>

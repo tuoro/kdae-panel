@@ -1,448 +1,239 @@
-import {
-  appendToSection,
-  findSection,
-  isQuotable,
-  quote,
-  readSection,
-  removeLine,
-  replaceLine,
-  type Entry,
-} from './daeconf'
-import type { DaeOutline, OutlineElement } from '../types/api'
+import type { DaeOutline } from '../types/api'
+import { appendToSection, quote, readSection, removeLine, replaceLine } from './daeconf'
+
+/** 返回哪里不对，空字符串是通过。`dae validate` 会放过很多写错的值，所以写进草稿前先查一遍。 */
+type Check = (value: string) => string
 
 export interface GlobalField {
   key: string
   label: string
   description: string
-  kind: 'switch' | 'select' | 'text' | 'interface'
+  /** short 是短框，number 是带数字键盘的短框。 */
+  kind: 'switch' | 'select' | 'interface' | 'text' | 'short' | 'number'
+  /** 读不到当前 dae 的默认值时才用；没有默认值的写 placeholder。 */
   defaultValue?: string
+  placeholder?: string
   options?: { value: string; description?: string }[]
-  quote?: boolean
-  numeric?: boolean
-  check?: (value: string) => string
+  check?: Check
+  deprecated?: boolean
 }
 
-export interface GlobalFieldGroup {
+export interface GlobalGroup {
   key: string
   label: string
   description: string
   fields: GlobalField[]
 }
 
-const bareValuePattern = /^[A-Za-z0-9_/\\^*.+=@$!%-]+$/
-const DURATION_UNITS: Record<string, number> = { ns: 1e-6, us: 1e-3, µs: 1e-3, μs: 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 }
-
-function parseDurationMs(raw: string): number | null {
-  const text = raw.trim()
-  if (text === '0' || text === '+0' || text === '-0') return 0
-  const whole = /^([+-]?)((?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+$/.exec(text)
-  if (!whole) return null
-  const parts = text.matchAll(/(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)/g)
-  let total = 0
-  for (const part of parts) total += Number(part[1]) * DURATION_UNITS[part[2]]
-  if (!Number.isFinite(total)) return null
-  return whole[1] === '-' ? -total : total
+const UINT32 = 4_294_967_295
+const TIME_UNITS: Record<string, { ms: number; label: string }> = {
+  ns: { ms: 1e-6, label: '纳秒' },
+  us: { ms: 1e-3, label: '微秒' },
+  µs: { ms: 1e-3, label: '微秒' },
+  ms: { ms: 1, label: '毫秒' },
+  s: { ms: 1000, label: '秒' },
+  m: { ms: 60_000, label: '分钟' },
+  h: { ms: 3_600_000, label: '小时' },
 }
 
-function durationCheck(label: string, positive = false) {
-  return (value: string): string => {
-    const ms = parseDurationMs(value)
-    if (ms === null) return `${label}不是有效的 Go 时长，例如 30s、500ms 或 1m30s`
-    if (positive && ms <= 0) return `${label}必须大于 0`
-    return ''
-  }
+/** Go 的时长写法拆成一段段；写错返回空数组。 */
+function timeParts(value: string): { amount: string; unit: { ms: number; label: string } }[] {
+  if (!/^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/.test(value)) return []
+  return [...value.matchAll(/([\d.]+)(\D+)/g)].map(([, amount, unit]) => ({ amount, unit: TIME_UNITS[unit] }))
 }
 
-function integerCheck(label: string, min: number, max = Number.MAX_SAFE_INTEGER) {
-  return (value: string): string => {
-    const text = value.trim()
-    if (!/^\d+$/.test(text)) return `${label}需要是整数`
-    const parsed = Number(text)
-    if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
-      return max === Number.MAX_SAFE_INTEGER ? `${label}不能小于 ${min}` : `${label}需要在 ${min} 到 ${max} 之间`
-    }
-    return ''
-  }
+/** `1m30s` → `1 分钟 30 秒`；认不出的原样返回。 */
+export function timeText(value: string): string {
+  return timeParts(value).map(({ amount, unit }) => `${amount} ${unit.label}`).join(' ') || value
 }
 
-function rangeCheck(label: string) {
-  return (value: string): string => {
-    const match = /^(\d+)\s*-\s*(\d+)$/.exec(value.trim())
-    if (!match) return `${label}需要是「数字-数字」，例如 50-100`
-    if (Number(match[1]) > Number(match[2])) return `${label}前面的数字不能大于后面的数字`
-    return ''
-  }
+const time = (min = 0, max = Infinity, range = ''): Check => (value) => {
+  const parts = timeParts(value)
+  if (!parts.length && value !== '0') return '要写成 30s、500ms、1m30s 这样的时间'
+  const ms = parts.reduce((sum, { amount, unit }) => sum + Number(amount) * unit.ms, 0)
+  return ms < min || ms > max ? range : ''
 }
 
-function isIPv4(value: string): boolean {
-  const parts = value.split('.')
-  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+const integer = (min: number, max: number): Check => (value) =>
+  /^(?:0x[\da-f]+|\d+)$/i.test(value) && Number(value) >= min && Number(value) <= max ? '' : `要填 ${min} 到 ${max} 的整数`
+
+const range: Check = (value) => {
+  const [, low, high] = /^(\d+)-(\d+)$/.exec(value) ?? []
+  return low && Number(low) <= Number(high) ? '' : '要写成 50-100 这样，前面的不能比后面的大'
 }
 
-function isIPv6(value: string): boolean {
-  if (!value.includes(':') || /[^0-9A-Fa-f:.]/.test(value)) return false
-  try { new URL(`http://[${value}]/`); return true } catch { return false }
+const bandwidth: Check = (value) =>
+  /^\d+\s*(?:[kmgt]?b(?:ps)?|[kmgt])?$/i.test(value) ? '' : '要写成 200 mbps、1 gbps 这样，数字要是整数'
+
+function isURL(value: string): boolean {
+  try { return Boolean(new URL(value)) } catch { return false }
 }
 
 function isIP(value: string): boolean {
-  return isIPv4(value) || isIPv6(value)
+  return /^\d+(?:\.\d+){3}$/.test(value)
+    ? value.split('.').every((part) => Number(part) < 256)
+    : /^[\da-f:.]*:[\da-f:.]*$/i.test(value) && isURL(`http://[${value}]`)
 }
 
-function parseHostPort(value: string): { host: string; port: string } | null {
-  const text = value.trim()
-  if (text.startsWith('[')) {
-    const close = text.indexOf(']:')
-    if (close < 0) return null
-    return { host: text.slice(1, close), port: text.slice(close + 2) }
-  }
-  const colon = text.indexOf(':')
-  if (colon <= 0 || colon !== text.lastIndexOf(':')) return null
-  return { host: text.slice(0, colon), port: text.slice(colon + 1) }
+/** 取出 `主机:端口` 的主机，IPv6 要带方括号；写错返回空字符串。 */
+function hostOf(value: string): string {
+  const [, ipv6, name, port] = /^(?:\[([\da-f:.]+)\]|([^\s:,'"[\]]+)):(\d+)$/i.exec(value) ?? []
+  return Number(port) > 0 && Number(port) <= 65535 ? ipv6 ?? name : ''
 }
 
-function validPort(port: string): boolean {
-  return /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535
+const tcpTarget: Check = (value) => {
+  const [url, ...ips] = value.split(',')
+  return /^https?:\/\/[^\s'"]+$/i.test(url) && isURL(url) && ips.every(isIP)
+    ? '' : '第一项要以 http:// 或 https:// 开头，后面只能跟 IP，不加空格'
 }
 
-function checkListExtras(items: string[]): boolean {
-  return items.every((item) => item !== '' && isIP(item))
+const udpTarget: Check = (value) => {
+  const [server, ...ips] = value.split(',')
+  return hostOf(server) && ips.every(isIP) ? '' : '第一项要写成 dns.google:53 这样，后面只能跟 IP，不加空格'
 }
 
-const tcpCheck = (value: string): string => {
-  const [first, ...rest] = value.trim().split(',').map((part) => part.trim())
-  if (!first || !/^https?:\/\//i.test(first)) return 'TCP 检查地址需要以 http:// 或 https:// 开头'
-  try {
-    const url = new URL(first)
-    if (!url.hostname) return 'TCP 检查地址需要包含主机名'
-  } catch { return 'TCP 检查地址不是有效的网址' }
-  if (!checkListExtras(rest)) return 'TCP 检查地址后面的每一项都需要是 IP'
-  return ''
-}
+const resolver: Check = (value) => isIP(hostOf(value)) ? '' : '要写成 8.8.8.8:53 这样，IPv6 要带方括号'
 
-const udpCheck = (value: string): string => {
-  const [first, ...rest] = value.trim().split(',').map((part) => part.trim())
-  const parsed = first ? parseHostPort(first) : null
-  if (!parsed || !parsed.host || !validPort(parsed.port)) return 'UDP 检查地址第一项需要是 主机:端口'
-  if (first.startsWith('[')) {
-    if (!isIPv6(parsed.host)) return 'UDP 检查地址第一项需要是 主机:端口'
-  } else if (/[\s:,\[\]{}]/.test(parsed.host)) return 'UDP 检查地址第一项需要是 主机:端口'
-  if (!checkListExtras(rest)) return 'UDP 检查地址后面的每一项都需要是 IP'
-  return ''
-}
+/** 不加引号也能写进配置的值；带冒号、逗号、空格的要加引号。 */
+const BARE_VALUE = /^[\w/\\^*.+=@$!%-]+$/
+const bare: Check = (value) => BARE_VALUE.test(value) ? '' : '只能用字母、数字和下划线'
 
-const resolverCheck = (label: string) => (value: string): string => {
-  const text = value.trim()
-  const parsed = parseHostPort(text)
-  if (!parsed || !parsed.host || !validPort(parsed.port)) return `${label}需要是 IP:端口`
-  if (text.startsWith('[')) {
-    if (!isIPv6(parsed.host)) return `${label}需要是 IP:端口，IPv6 要带方括号`
-  } else if (!isIPv4(parsed.host)) return `${label}需要是 IP:端口，IPv6 要带方括号`
-  return ''
-}
+const toggle = (key: string, label: string, description: string, on = false): GlobalField =>
+  ({ key, label, description, kind: 'switch', defaultValue: String(on) })
+const choice = (key: string, label: string, description: string, values: string[], defaultValue = values[0]): GlobalField =>
+  ({ key, label, description, kind: 'select', defaultValue, options: values.map((value) => ({ value })) })
 
-const bandwidthCheck = (value: string): string => /^\d+(?:\.\d+)?(?:\s*[bkmgt](?:b|bps)?)?$/i.test(value.trim())
-  ? '' : '带宽需要是数字，可以带 b、k、m、g、t，后面可跟 b 或 bps'
-
-const ttlCheck = (value: string): string => {
-  const ms = parseDurationMs(value)
-  if (ms === null) return '记多久不是有效的 Go 时长'
-  if (ms < 30_000 || ms > 3_600_000) return '记多久需要在 30 秒到 1 小时之间'
-  return ''
-}
-
-const switchField = (key: string, label: string, description: string, defaultValue: string): GlobalField => ({ key, label, description, kind: 'switch', defaultValue })
-const textField = (key: string, label: string, description: string, extra: Partial<GlobalField> = {}): GlobalField => ({ key, label, description, kind: 'text', ...extra })
-
-export const GLOBAL_FIELD_GROUPS: GlobalFieldGroup[] = [
+export const GLOBAL_GROUPS: GlobalGroup[] = [
   {
-    key: 'interface', label: '网络接口', description: 'dae 接管哪些接口上的流量',
+    key: 'interface',
+    label: '网络接口',
+    description: 'dae 接管哪些接口上的流量',
     fields: [
-      { key: 'lan_interface', label: '局域网接口', description: '接管从这里进来的其他设备。', kind: 'interface', quote: true },
-      { key: 'wan_interface', label: '广域网接口', description: '接管这台机器自己的流量。', kind: 'interface', quote: true },
-      switchField('auto_config_kernel_parameter', '自动配置内核参数', '自动打开转发等需要的内核参数。', 'false'),
+      { key: 'lan_interface', label: '局域网接口', description: '接管从这里进来的其他设备。', kind: 'interface' },
+      { key: 'wan_interface', label: '广域网接口', description: '接管这台机器自己的流量。', kind: 'interface' },
+      toggle('auto_config_kernel_parameter', '自动配置内核参数', '自动打开转发等需要的内核参数。'),
     ],
   },
   {
-    key: 'check', label: '节点检查', description: 'dae 怎么判断节点能不能用、快不快',
+    key: 'check',
+    label: '节点检查',
+    description: 'dae 怎么判断节点能不能用、快不快',
     fields: [
-      textField('check_interval', '检查间隔', '多久检查一次所有节点。', { defaultValue: '30s', numeric: true, check: durationCheck('检查间隔', true) }),
-      textField('check_tolerance', '切换容差', '新节点至少快这么多才换过去，避免来回跳。', { defaultValue: '0', numeric: true, check: durationCheck('切换容差') }),
-      textField('tcp_check_url', 'TCP 检查地址', '第一项是网址，后面可以跟它的 IP，用逗号隔开。', { defaultValue: 'http://cp.cloudflare.com,1.1.1.1,2606:4700:4700::1111', quote: true, check: tcpCheck }),
-      { key: 'tcp_check_http_method', label: 'TCP 检查方法', description: '向检查地址发什么请求。', kind: 'select', defaultValue: 'HEAD', options: ['HEAD', 'GET'].map((value) => ({ value })) },
-      textField('udp_check_dns', 'UDP 检查地址', '第一项是 DNS 服务器和端口，后面可以跟它的 IP。', { defaultValue: 'dns.google:53,8.8.8.8,2001:4860:4860::8888', quote: true, check: udpCheck }),
-      switchField('check_dns_tcp', '同时检查 TCP 的 DNS', '只记到日志里，不影响选节点。关掉可以少两次探测。', 'true'),
-      textField('bootstrap_resolver', '启动时用的 DNS', 'dae 自己的 DNS 还没准备好时，用它解析节点域名。', { quote: true, check: resolverCheck('启动时用的 DNS') }),
-      textField('fallback_resolver', '备用 DNS', '系统的 DNS 用不了时，改用它。', { defaultValue: '8.8.8.8:53', quote: true, check: resolverCheck('备用 DNS') }),
+      { key: 'check_interval', label: '检查间隔', description: '多久检查一次所有节点。', kind: 'short', defaultValue: '30s', check: time(1e-6, Infinity, '要大于 0') },
+      { key: 'check_tolerance', label: '切换容差', description: '新节点至少快这么多才换过去，避免来回跳。', kind: 'short', defaultValue: '0', check: time() },
+      { key: 'tcp_check_url', label: 'TCP 检查地址', description: '第一项是网址，后面可以跟它的 IP，用逗号隔开。', kind: 'text', defaultValue: 'http://cp.cloudflare.com,1.1.1.1,2606:4700:4700::1111', check: tcpTarget },
+      choice('tcp_check_http_method', 'TCP 检查方法', '向检查地址发什么请求。', ['HEAD', 'GET']),
+      { key: 'udp_check_dns', label: 'UDP 检查地址', description: '第一项是 DNS 服务器和端口，后面可以跟它的 IP。', kind: 'text', defaultValue: 'dns.google:53,8.8.8.8,2001:4860:4860::8888', check: udpTarget },
+      toggle('check_dns_tcp', '同时检查 TCP 的 DNS', '只记到日志里，不影响选节点。关掉可以少两次探测。', true),
+      { key: 'bootstrap_resolver', label: '启动时用的 DNS', description: 'dae 自己的 DNS 还没准备好时，用它解析节点域名。', kind: 'text', placeholder: '不填就用内置的', check: resolver },
+      { key: 'fallback_resolver', label: '备用 DNS', description: '系统的 DNS 用不了时，改用它。', kind: 'text', defaultValue: '8.8.8.8:53', check: resolver },
     ],
   },
   {
-    key: 'tls', label: '连接与 TLS', description: 'dae 怎么连接节点',
+    key: 'tls',
+    label: '连接与 TLS',
+    description: 'dae 怎么连接节点',
     fields: [
       {
-        key: 'dial_mode', label: '拨号模式', description: '怎么连接节点。', kind: 'select', defaultValue: 'domain',
+        key: 'dial_mode', label: '拨号模式', description: '用 DNS 给出的 IP 还是识别出的域名去连接。', kind: 'select', defaultValue: 'domain',
         options: [
           { value: 'ip', description: '用 DNS 给出的 IP 连接，不识别域名。' },
-          { value: 'domain', description: '用识别出的域名连接，会先核对域名是不是真的。' },
-          { value: 'domain+', description: '和 domain 一样，但不核对。' },
-          { value: 'domain++', description: '不核对，还会按域名重新分流，更费 CPU。' },
+          { value: 'domain', description: '用识别出的域名连接，会先核对真假。' },
+          { value: 'domain+', description: '用识别出的域名连接，不核对真假。' },
+          { value: 'domain++', description: '用识别出的域名连接，不核对真假，还会按域名重新分流，更费 CPU。' },
         ],
       },
-      switchField('allow_insecure', '允许不安全的证书', '不检查节点的 TLS 证书，确有需要再开。', 'false'),
-      { key: 'tls_implementation', label: 'TLS 实现', description: 'utls 可以模仿浏览器，tls 是标准实现。', kind: 'select', defaultValue: 'tls', options: ['tls', 'utls'].map((value) => ({ value })) },
-      textField('utls_imitate', '模仿哪种浏览器', 'TLS 实现选 utls 时才有用。', { defaultValue: 'chrome_auto', check: (value) => bareValuePattern.test(value.trim()) ? '' : '模仿哪种浏览器只能包含字母、数字和常用符号' }),
-      switchField('tls_fragment', '拆开 TLS 握手', '把握手的第一个包拆成几片发，应对按域名拦截。', 'false'),
-      textField('tls_fragment_length', '每片多长', '在这个范围里随机取，单位是字节。', { defaultValue: '50-100', quote: true, check: rangeCheck('每片多长') }),
-      textField('tls_fragment_interval', '每片隔多久', '在这个范围里随机取，单位是毫秒。', { defaultValue: '10-20', quote: true, check: rangeCheck('每片隔多久') }),
-      switchField('mptcp', '多路径 TCP', '节点也支持时才有用。', 'false'),
-      textField('bandwidth_max_tx', '上行带宽', '给 Hysteria2 这类协议参考，例如 200 mbps。', { defaultValue: '0', quote: true, check: bandwidthCheck }),
-      textField('bandwidth_max_rx', '下行带宽', '给 Hysteria2 这类协议参考，例如 1 gbps。', { defaultValue: '0', quote: true, check: bandwidthCheck }),
-      textField('udphop_interval', 'UDP 换端口间隔', '支持端口跳跃的节点，多久换一次端口。', { defaultValue: '30s', check: durationCheck('UDP 换端口间隔') }),
+      toggle('allow_insecure', '允许不安全的证书', '不检查节点的 TLS 证书，确有需要再开。'),
+      choice('tls_implementation', 'TLS 实现', 'utls 可以模仿浏览器，tls 是标准实现。', ['tls', 'utls']),
+      { key: 'utls_imitate', label: '模仿哪种浏览器', description: 'TLS 实现选 utls 时才有用。', kind: 'short', defaultValue: 'chrome_auto', check: bare },
+      toggle('tls_fragment', '拆开 TLS 握手', '把握手的第一个包拆成几片发，应对按域名拦截。'),
+      { key: 'tls_fragment_length', label: '每片多长', description: '在这个范围里随机取，单位是字节。', kind: 'short', defaultValue: '50-100', check: range },
+      { key: 'tls_fragment_interval', label: '每片隔多久', description: '在这个范围里随机取，单位是毫秒。', kind: 'short', defaultValue: '10-20', check: range },
+      toggle('mptcp', '多路径 TCP', '节点也支持时才有用。'),
+      { key: 'bandwidth_max_tx', label: '上行带宽', description: '给 Hysteria2 这类协议参考，例如 200 mbps。', kind: 'short', defaultValue: '0', check: bandwidth },
+      { key: 'bandwidth_max_rx', label: '下行带宽', description: '给 Hysteria2 这类协议参考，例如 1 gbps。', kind: 'short', defaultValue: '0', check: bandwidth },
+      { key: 'udphop_interval', label: 'UDP 换端口间隔', description: '支持端口跳跃的节点，多久换一次端口。', kind: 'short', defaultValue: '30s', check: time() },
+      { ...toggle('enable_local_tcp_fast_redirect', '本机 TCP 快速重定向', '已经不起作用，可以去掉。'), deprecated: true },
     ],
   },
   {
-    key: 'log', label: '日志与端口', description: '日志、内部端口和内存',
+    key: 'log',
+    label: '日志与端口',
+    description: '日志、内部端口和内存',
     fields: [
-      { key: 'log_level', label: '日志级别', description: '越往后记得越细。', kind: 'select', defaultValue: 'info', options: ['error', 'warn', 'info', 'debug', 'trace'].map((value) => ({ value })) },
-      textField('tproxy_port', '透明代理端口', 'dae 内部使用，不是 HTTP 或 SOCKS 代理端口。', { defaultValue: '12345', numeric: true, check: integerCheck('透明代理端口', 0, 65535) }),
-      switchField('tproxy_port_protect', '保护透明代理端口', '只接受 dae 自己转过来的流量。', 'true'),
-      textField('so_mark_from_dae', '流量标记', 'dae 给自己发出的连接打的标记，一般不用改。', { defaultValue: '0', numeric: true, check: integerCheck('流量标记', 0, 4294967295) }),
-      textField('pprof_port', '性能分析端口', '0 是不开，排查问题时才用。', { defaultValue: '0', numeric: true, check: integerCheck('性能分析端口', 0, 65535) }),
-      switchField('disable_waiting_network', '启动时不等网络', '不等网络连通就去拉取订阅。', 'false'),
-      switchField('disable_thp', '不用透明大页', '内存占用明显偏高时可以试试。', 'false'),
-      textField('bpf_conn_state_map_size', '连接表容量', '能同时记录多少条连接。调小省内存，重启 dae 后生效。', { defaultValue: '65536', numeric: true, check: integerCheck('连接表容量', 1) }),
+      choice('log_level', '日志级别', '越往后记得越细。', ['error', 'warn', 'info', 'debug', 'trace'], 'info'),
+      { key: 'tproxy_port', label: '透明代理端口', description: 'dae 内部使用，不是 HTTP 或 SOCKS 代理端口。', kind: 'number', defaultValue: '12345', check: integer(0, 65535) },
+      toggle('tproxy_port_protect', '保护透明代理端口', '只接受 dae 自己转过来的流量。', true),
+      { key: 'so_mark_from_dae', label: '流量标记', description: 'dae 给自己发出的连接打的标记，一般不用改。', kind: 'short', placeholder: '不填就自动选', check: integer(0, UINT32) },
+      { key: 'pprof_port', label: '性能分析端口', description: '0 是不开，排查问题时才用。', kind: 'number', defaultValue: '0', check: integer(0, 65535) },
+      toggle('disable_waiting_network', '启动时不等网络', '不等网络连通就去拉取订阅。'),
+      toggle('disable_thp', '不用透明大页', '内存占用明显偏高时可以试试。'),
+      { key: 'bpf_conn_state_map_size', label: '连接表容量', description: '能同时记录多少条连接。调小省内存，重启 dae 后生效。', kind: 'number', defaultValue: '65536', check: integer(1, UINT32) },
     ],
   },
   {
-    key: 'sniff', label: '识别与学习', description: '从流量里识别域名，让域名规则生效',
+    key: 'sniff',
+    label: '识别与学习',
+    description: '从流量里识别域名，让域名规则生效',
     fields: [
-      textField('sniffing_timeout', '识别等多久', '网络延迟高时可以加到 100ms 以上。拨号模式是 ip 时不识别。', { defaultValue: '30ms', check: durationCheck('识别等多久') }),
-      switchField('auto_sniff_punt', '设备白名单补识别', '设备用自己的加密 DNS 时，只让部分域名走代理的规则也能生效。', 'true'),
-      switchField('sni_learning', '记住识别结果', '记住 IP 对应的域名，后面的连接不用再识别。', 'true'),
-      textField('sni_learning_ttl', '记多久', '30 秒到 1 小时。', { defaultValue: '300s', check: ttlCheck }),
-      switchField('sni_learning_direct', '直连和拒绝也用记住的结果', '几个网站共用一个 IP 时可能判错，所以默认关着。', 'false'),
+      { key: 'sniffing_timeout', label: '识别等多久', description: '网络延迟高时可以加到 100ms 以上。拨号模式是 ip 时不识别。', kind: 'short', defaultValue: '30ms', check: time() },
+      toggle('auto_sniff_punt', '设备白名单补识别', '设备用自己的加密 DNS 时，只让部分域名走代理的规则也能生效。', true),
+      toggle('sni_learning', '记住识别结果', '记住 IP 对应的域名，后面的连接不用再识别。', true),
+      { key: 'sni_learning_ttl', label: '记多久', description: '30 秒到 1 小时。', kind: 'short', defaultValue: '300s', check: time(30_000, 3_600_000, '要在 30s 到 1h 之间') },
+      toggle('sni_learning_direct', '直连和拒绝也用记住的结果', '几个网站共用一个 IP 时可能判错，所以默认关着。'),
     ],
   },
 ]
 
-/** 已经不起作用、只在配置里写过时才显示的旧键。 */
-export const GLOBAL_LEGACY_FIELDS: GlobalField[] = [
-  { key: 'enable_local_tcp_fast_redirect', label: 'enable_local_tcp_fast_redirect', description: '已经不起作用，可以去掉', kind: 'text' },
-]
+export const GLOBAL_FIELDS = new Map(GLOBAL_GROUPS.flatMap((group) => group.fields).map((field) => [field.key, field]))
 
-export const GLOBAL_FIELDS = GLOBAL_FIELD_GROUPS.flatMap((group) => group.fields)
-export const GLOBAL_FIELD_BY_KEY = new Map(GLOBAL_FIELDS.map((field) => [field.key, field]))
-const ALL_FIELD_BY_KEY = new Map([...GLOBAL_FIELDS, ...GLOBAL_LEGACY_FIELDS].map((field) => [field.key, field]))
-
-export function findGlobalGroup(key: string | null | undefined): GlobalFieldGroup | undefined {
-  const aliases: Record<string, string> = { interfaces: 'interface', checks: 'check', connectivity: 'check', connection: 'tls', software: 'log', logs: 'log', sniffing: 'sniff', learning: 'sniff' }
-  const canonical = key ? (aliases[key] || key) : ''
-  return GLOBAL_FIELD_GROUPS.find((group) => group.key === canonical)
+/** 当前 dae 认识哪些设置、默认值是多少；读不出来返回 null，不把所有设置都当成不认识。 */
+export function readGlobalDefaults(outline: DaeOutline): Map<string, string | undefined> | null {
+  const fields = outline.structure.find((node) => node.mapping === 'global')?.structure
+  return fields?.length ? new Map(fields.map((field) => [field.mapping ?? '', field.defaultValue])) : null
 }
 
-/** 在界面多选值与 dae 使用的逗号分隔接口列表之间转换。 */
-export function splitInterfaceValue(value: string | null): string[] {
-  if (typeof value !== 'string') return []
-  return [...new Set(value.split(',').map((item) => item.trim()).filter(Boolean))]
+export interface GlobalItem {
+  /** 重复声明、跨行写法、认不出的开关值是 null，只能去原文改。 */
+  value: string | null
+  line: number
 }
 
-export function joinInterfaceValues(values: string[] | null): string | null {
-  if (!values) return null
-  const normalized = [...new Set(values
-    .flatMap((value) => String(value).split(','))
-    .map((value) => value.trim())
-    .filter(Boolean))]
-  return normalized.length > 0 ? normalized.join(',') : null
+export interface GlobalConfig {
+  items: Map<string, GlobalItem>
+  /** 设置页改不了的内容：面板不认识的键和读不懂的行。 */
+  others: { name: string; line: number }[]
 }
 
-/** WAN 的 auto 与具体接口互斥；选择自动识别时只留它，否则去掉它再加新接口。 */
-export function resolveInterfaceSelection(key: string, previousValue: string | null, value: string): string | null {
-  const previous = splitInterfaceValue(previousValue)
-  if (key === 'wan_interface' && value === 'auto') return 'auto'
-  const withoutAuto = key === 'wan_interface' ? previous.filter((item) => item !== 'auto') : previous
-  return joinInterfaceValues([...withoutAuto, value])
+/** dae 认的开关写法不止 true、false；认不出返回 null。 */
+function readToggle(value: string): string | null {
+  if (/^(?:true|t|1|y|yes|on)$/i.test(value)) return 'true'
+  return /^(?:false|f|0|n|no|off)$/i.test(value) ? 'false' : null
 }
 
-export interface GlobalCapabilities {
-  version: string
-  supported: Set<string>
-  defaults: Map<string, string>
-}
-
-function findGlobalOutline(nodes: OutlineElement[]): OutlineElement | null {
-  for (const node of nodes) {
-    if (node.mapping === 'global') return node
-    const nested = findGlobalOutline(node.structure || [])
-    if (nested) return nested
+export function readGlobal(text: string): GlobalConfig {
+  const { entries, unparsed } = readSection(text, 'global')
+  const lineAt = (offset: number) => text.slice(0, offset).split('\n').length
+  const items = new Map<string, GlobalItem>()
+  const others = unparsed.map((offset) => ({ name: `第 ${lineAt(offset)} 行`, line: lineAt(offset) }))
+  for (const { tag, value, editable, lineStart } of entries) {
+    const field = GLOBAL_FIELDS.get(tag ?? '')
+    const known = field && items.get(field.key)
+    if (known) known.value = null
+    else if (!field) others.push({ name: tag ?? value, line: lineAt(lineStart) })
+    else items.set(field.key, { value: !editable ? null : field.kind === 'switch' ? readToggle(value) : value, line: lineAt(lineStart) })
   }
-  return null
+  return { items, others: others.sort((left, right) => left.line - right.line) }
 }
 
-/** 从当前二进制导出的 outline 提取 global 字段；结构不完整时返回 null，避免把全部字段误判为不支持。 */
-export function readGlobalCapabilities(outline: DaeOutline | null): GlobalCapabilities | null {
-  const global = findGlobalOutline(outline?.structure || [])
-  if (!global?.structure?.length) return null
-  const fields = global.structure.filter((field) => field.mapping)
-  if (fields.length === 0) return null
-  return {
-    version: outline?.version || '',
-    supported: new Set(fields.map((field) => field.mapping!)),
-    defaults: new Map(fields
-      .filter((field) => field.defaultValue !== undefined && field.defaultValue !== '')
-      .map((field) => [field.mapping!, field.defaultValue!])),
-  }
-}
-
-function parseBool(value: string): boolean | null {
-  const lower = value.trim().toLowerCase()
-  if (['true', 't', '1', 'y', 'yes', 'on'].includes(lower)) return true
-  if (['false', 'f', '0', 'n', 'no', 'off'].includes(lower)) return false
-  return null
-}
-
-/** 字段的生效默认值：当前 dae outline 优先，读不到才回落到代码常量。 */
-export function globalFieldDefault(field: GlobalField, capabilities?: GlobalCapabilities | null): string | undefined {
-  const fromOutline = capabilities?.defaults.get(field.key)
-  const raw = fromOutline !== undefined ? fromOutline : field.defaultValue
-  if (raw === undefined) return undefined
-  if (field.kind === 'switch') {
-    const parsed = parseBool(raw)
-    if (parsed !== null) return parsed ? 'true' : 'false'
-  }
-  return raw
-}
-
-export interface GlobalState {
-  values: Record<string, string | null>
-  entries: Entry[]
-  writtenKeys: Set<string>
-  duplicateKeys: Set<string>
-  invalidKeys: Set<string>
-  entryLines: Record<string, number>
-  unknownKeys: Array<{ key: string; line: number }>
-  unparsedLines: number
-  firstUnreadableLine?: number
-}
-
-export function readGlobalState(text: string): GlobalState {
-  const section = readSection(text, 'global')
-  const byKey = new Map<string, Entry[]>()
-  for (const entry of section.entries) {
-    if (entry.tag === null) continue
-    const group = byKey.get(entry.tag) || []
-    group.push(entry)
-    byKey.set(entry.tag, group)
-  }
-  const values: Record<string, string | null> = {}
-  for (const field of ALL_FIELD_BY_KEY.values()) values[field.key] = null
-  const writtenKeys = new Set<string>()
-  const duplicateKeys = new Set<string>()
-  const invalidKeys = new Set<string>()
-  const entryLines: Record<string, number> = {}
-  for (const [key, entries] of byKey) {
-    if (!ALL_FIELD_BY_KEY.has(key)) continue
-    writtenKeys.add(key)
-    entryLines[key] = text.slice(0, entries[0].lineStart).split('\n').length
-    if (entries.length > 1) {
-      duplicateKeys.add(key)
-      invalidKeys.add(key)
-      continue
-    }
-    const entry = entries[0]
-    if (!entry.editable) {
-      invalidKeys.add(key)
-      continue
-    }
-    const field = ALL_FIELD_BY_KEY.get(key)!
-    if (field.kind === 'switch') {
-      const parsed = parseBool(entry.value)
-      if (parsed === null) invalidKeys.add(key)
-      else values[key] = parsed ? 'true' : 'false'
-    } else {
-      values[key] = entry.value
-    }
-  }
-  const unknownKeys = section.entries
-    .filter((entry) => entry.tag !== null && !ALL_FIELD_BY_KEY.has(entry.tag))
-    .map((entry) => ({ key: entry.tag!, line: text.slice(0, entry.lineStart).split('\n').length }))
-  let firstUnreadableLine: number | undefined
-  const sectionInfo = findSection(text, 'global')
-  if (sectionInfo) {
-    const body = text.slice(sectionInfo.bodyStart, sectionInfo.bodyEnd)
-    let offset = sectionInfo.bodyStart
-    for (const line of body.split('\n')) {
-      const trimmed = line.trim()
-      if (trimmed && !trimmed.startsWith('#') && !section.entries.some((entry) => offset >= entry.lineStart && offset < entry.lineEnd)) {
-        firstUnreadableLine = text.slice(0, offset).split('\n').length
-        break
-      }
-      offset += line.length + 1
-    }
-  }
-  return {
-    values, entries: section.entries, writtenKeys, duplicateKeys, invalidKeys, entryLines,
-    unknownKeys, unparsedLines: section.unparsedLines, firstUnreadableLine,
-  }
-}
-
-export function formatDurationZh(value: string): string {
-  const ms = parseDurationMs(value)
-  if (ms === null) return value
-  const parts = [...value.matchAll(/(?:\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)/g)].map((part) => part[1])
-  if (parts.includes('m') || parts.includes('h')) {
-    const totalSeconds = Math.round(ms / 1000)
-    const hours = Math.floor(Math.abs(totalSeconds) / 3600)
-    const minutes = Math.floor((Math.abs(totalSeconds) % 3600) / 60)
-    const seconds = Math.abs(totalSeconds) % 60
-    const sign = totalSeconds < 0 ? '-' : ''
-    return sign + ([hours ? `${hours} 时` : '', minutes ? `${minutes} 分` : '', seconds ? `${seconds} 秒` : ''].filter(Boolean).join(' ') || '0 秒')
-  }
-  if (Math.abs(ms) < 1000) return `${Number(ms.toFixed(3))} 毫秒`
-  return `${Number((ms / 1000).toFixed(3))} 秒`
-}
-
-export function setGlobalValue(
-  text: string,
-  key: string,
-  value: string | null,
-  options: { original?: string | null; defaultValue?: string | null } = {},
-): string {
-  const field = ALL_FIELD_BY_KEY.get(key)
-  if (!field) return text
-  const section = readSection(text, 'global')
-  const matches = section.entries.filter((entry) => entry.tag === key)
-  if (matches.length > 1 || matches.some((entry) => !entry.editable)) return text
-  if (readGlobalState(text).invalidKeys.has(key)) return text
-  const entry = matches[0]
-  if (field.kind === 'switch' && value !== null && value !== '') {
-    const parsed = parseBool(value)
-    if (parsed === null) return text
-    value = parsed ? 'true' : 'false'
-  }
-  if (value === '') value = null
-  const fallbackOriginal = readGlobalState(text).values[key]
-  const original = options.original !== undefined ? options.original : fallbackOriginal
-  const defaultValue = options.defaultValue !== undefined
-    ? options.defaultValue
-    : (field.kind === 'switch' && field.defaultValue !== undefined ? (parseBool(field.defaultValue) ? 'true' : 'false') : field.defaultValue ?? null)
-  let nextValue = value
-  if (nextValue === defaultValue && original === null) nextValue = null
-  if (nextValue === null) {
-    return entry ? removeLine(text, entry.lineStart, entry.lineEnd) : text
-  }
-  if (field.kind === 'select' && field.options && !field.options.some((option) => option.value === nextValue)) return text
-  if (field.check && field.check(nextValue)) return text
-  if (field.check === undefined && field.kind !== 'select' && field.kind !== 'interface' && field.kind !== 'switch' && !bareValuePattern.test(nextValue) && !field.quote) return text
-  let serialized = nextValue
-  if (field.quote) {
-    if (!isQuotable(nextValue)) return text
-    serialized = quote(nextValue)
-  } else if (field.kind !== 'select' && field.kind !== 'switch' && !bareValuePattern.test(nextValue)) {
-    return text
-  }
-  const line = `${key}: ${serialized}`
+/** 改、加或去掉（null）一项，其余原文不动。重复或跨行的写法没法按行改，直接报错。 */
+export function setGlobal(text: string, key: string, value: string | null): string {
+  const { entries } = readSection(text, 'global')
+  const [entry, ...repeats] = entries.filter((item) => item.tag === key)
+  if (repeats.length || entry?.editable === false) throw new Error(`${key} 重复或跨行了，请到配置文件里改`)
+  if (value === null) return entry ? removeLine(text, entry.lineStart, entry.lineEnd) : text
+  const line = `${key}: ${BARE_VALUE.test(value) ? value : quote(value)}`
   if (entry) return replaceLine(text, entry.lineStart, entry.lineEnd, line)
-  const indentation = section.entries
-    .map((item) => /^[ \t]*/.exec(text.slice(item.lineStart, item.lineEnd))?.[0] || '')
-    .find((item) => item !== '') || '  '
-  return appendToSection(text, 'global', [line], indentation)
+  const indent = entries.map((item) => /^[ \t]*/.exec(text.slice(item.lineStart))?.[0]).find(Boolean)
+  return appendToSection(text, 'global', [line], indent)
 }

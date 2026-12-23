@@ -56,8 +56,7 @@ const menuItems: UiMenuItem[] = [
   { value: 'stop', label: '停止', danger: true },
 ]
 const menuPicked = ref('')
-const switchOn = ref(true)
-const switchOff = ref(false)
+const switches = ref([false, true])
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
 function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
@@ -226,20 +225,16 @@ async function openConfirm() {
     </section>
     <section class="ui-kit__section">
       <h2>开关与设置行</h2>
-      <div class="ui-kit__stack">
-        <div class="ui-kit__row">
-          <UiSwitch v-model="switchOn" label="开启的开关" />
-          <UiSwitch v-model="switchOff" label="关闭的开关" />
-        </div>
-        <div class="ui-setrow ui-setrow--toggle">
-          <div class="ui-setrow__label"><span>默认开关行</span><small>说明文字在这里。</small></div>
-          <div class="ui-setrow__control"><div class="ui-setrow__line"><UiSwitch v-model="switchOn" label="设置行开关" /><small class="set-default">默认</small></div></div>
+      <div class="ui-setrows">
+        <div v-for="on in [true, false]" :key="String(on)" class="ui-setrow ui-setrow--switch">
+          <div class="ui-setrow__label"><span>开关<i v-if="!on" class="ui-dot ui-dot--ink" aria-hidden="true" /></span><small>{{ on ? '没改过的写「默认」。' : '改过的名字后面有墨点。' }}</small></div>
+          <div class="ui-setrow__control"><UiSwitch v-model="switches[Number(on)]!" label="开关" /><small v-if="on">默认</small></div>
         </div>
         <div class="ui-setrow">
-          <div class="ui-setrow__label"><span>文字设置行</span><small>格式不正确时框变红，原因写在框下面。</small></div>
+          <div class="ui-setrow__label"><span>短框</span><small>写错时框变红，原因在框下面。</small></div>
           <div class="ui-setrow__control">
-            <div class="ui-setrow__line"><label class="ui-input"><input type="text" value="admin@" aria-label="示例设置" aria-invalid="true"></label></div>
-            <p class="ui-field-error">没有写进配置：示例格式不正确</p>
+            <label class="ui-input ui-setrow__short"><input type="text" value="abc" aria-label="短框" aria-invalid="true"></label>
+            <p class="ui-field-error">没有写进配置：要写成 30s、500ms、1m30s 这样的时间</p>
           </div>
         </div>
       </div>

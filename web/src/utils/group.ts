@@ -260,7 +260,7 @@ function resolveLocalCandidates(
 ): FixedCandidateResult {
   const nodeSection = readSection(content, 'node')
   const subscriptionSection = readSection(content, 'subscription')
-  if (nodeSection.unparsedLines > 0 || subscriptionSection.unparsedLines > 0) {
+  if (nodeSection.unparsed.length > 0 || subscriptionSection.unparsed.length > 0) {
     return fixedUnresolvable('配置中有跨行或无法解析的节点声明，无法确认固定索引')
   }
 
@@ -333,7 +333,7 @@ export function resolveFixedCandidates(
   sourcesLoaded: boolean,
 ): FixedCandidateResult {
   const subscriptionSection = readSection(content, 'subscription')
-  if (subscriptionSection.unparsedLines > 0) {
+  if (subscriptionSection.unparsed.length > 0) {
     return fixedUnresolvable('配置中有跨行或无法解析的订阅声明，无法确认固定索引')
   }
 

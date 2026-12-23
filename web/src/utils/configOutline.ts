@@ -1,5 +1,5 @@
 import type { DaeOutline, OutlineElement } from '../types/api'
-import { GLOBAL_FIELD_GROUPS } from './global'
+import { GLOBAL_FIELDS } from './global'
 
 export interface ConfigField {
   section: string
@@ -28,8 +28,6 @@ const TYPE_LABELS: Record<string, string> = {
   'config.DnsResponseRouting': 'DNS 应答路由',
 }
 
-const globalFields = new Map(GLOBAL_FIELD_GROUPS.flatMap((group) => group.fields.map((field) => [field.key as string, field])))
-
 function typeLabel(node: OutlineElement): string {
   const type = node.type || ''
   return [TYPE_LABELS[type] ?? type, node.required && '必填', node.isArray && '可重复'].filter(Boolean).join(' · ') || '—'
@@ -42,7 +40,7 @@ function keyOf(node: OutlineElement): string {
 }
 
 function visit(node: OutlineElement, section: string, path: string, rows: ConfigField[]): void {
-  const known = section === 'global' ? globalFields.get(path) : undefined
+  const known = section === 'global' ? GLOBAL_FIELDS.get(path) : undefined
   const type = typeLabel(node)
   const defaultValue = node.defaultValue ?? ''
   const description = known?.description || node.desc || ''

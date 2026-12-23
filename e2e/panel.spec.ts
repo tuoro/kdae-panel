@@ -306,24 +306,24 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page).toHaveURL(/\/global$/)
     await expect(page.getByRole('heading', { name: '全局设置', level: 1, exact: true })).toBeVisible()
     await expect(page.locator('.desktop-nav a[aria-current="page"]')).toContainText('全局设置')
-    const groupButtons = page.locator('.set-i')
+    const groupButtons = page.locator('.set-group')
     await expect(groupButtons).toHaveCount(5)
 
-    const lanRow = page.locator('.set-row').filter({ hasText: '局域网接口' })
+    const lanRow = page.locator('.ui-setrow').filter({ hasText: '局域网接口' })
     await lanRow.getByRole('button', { name: '添加局域网接口', exact: true }).click()
     await expect(page.getByRole('menuitem').filter({ hasText: 'eth0' })).toContainText('198.51.100.10/24')
     await page.getByRole('menuitem').filter({ hasText: 'eth0' }).click()
     await expect(lanRow).toContainText('eth0')
 
-    const wanRow = page.locator('.set-row').filter({ hasText: '广域网接口' })
+    const wanRow = page.locator('.ui-setrow').filter({ hasText: '广域网接口' })
     await wanRow.getByRole('button', { name: '添加广域网接口', exact: true }).click()
     await page.getByRole('menuitem').filter({ hasText: '自动识别' }).click()
     await expect(wanRow).toContainText('自动识别')
 
     await groupButtons.filter({ hasText: '日志与端口' }).click()
     await expect(page).toHaveURL(/\/global\?group=log$/)
-    const logRow = page.locator('.set-row').filter({ hasText: '日志级别' })
-    await logRow.getByLabel('日志级别').selectOption('debug')
+    const logRow = page.locator('.ui-setrow').filter({ hasText: '日志级别' })
+    await logRow.getByRole('combobox').selectOption('debug')
     await expect(savebar).toBeVisible()
     await expect(savebar).toContainText('已修改')
     await expect(logRow.locator('.ui-dot--ink')).toBeVisible()
@@ -591,8 +591,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(saved).toContain('filter: subtag(e2e_sub) && name(SUB-HK)')
     expect(saved).toContain('domain(geosite:gfw) -> proxy')
     expect(saved).toContain('log_level: debug')
-    expect(saved).toContain("lan_interface: 'eth0'")
-    expect(saved).toContain("wan_interface: 'auto'")
+    expect(saved).toContain('lan_interface: eth0')
+    expect(saved).toContain('wan_interface: auto')
     expect(saved).toContain("alidns: 'udp://1.1.1.1:53'")
     expect(saved).toContain('node(name_keyword: hk) -> alidns')
     expect(saved).not.toContain('仅保留在进阶草稿')
@@ -1013,188 +1013,102 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.unroute('**/api/v1/config/backups**')
   })
 
-  await test.step('全局设置：搜索、分组、恢复默认、格式校验、接口增删和去原文改', async () => {
-    const globalContent = [
-      'global {',
-      '  lan_interface: eth0',
-      '  wan_interface: auto',
-      '  auto_config_kernel_parameter: true',
-      '  log_level: debug',
-      '  check_interval: 60s',
-      '  check_dns_tcp: yes',
-      '  allow_insecure: no',
-      '  dial_mode: domain',
-      '  tls_fragment_length: 50-100',
-      '  tls_fragment_interval: 10-20',
-      '  tls_fragment_interval: 10-30',
-      '  bootstrap_resolver: 198.51.100.53:53',
-      '  enable_local_tcp_fast_redirect: true',
-      '  auto_config_firewall_rule: true',
-      '  garbage line',
-      '}',
-      '',
-      'dns {',
-      '  upstream {',
-      "    alidns: 'udp://198.51.100.53:53'",
-      '  }',
-      '}',
-      '',
-    ].join('\n')
-    const firstIntervalLine = globalContent.split('\n').findIndex((line) => line.includes('tls_fragment_interval')) + 1
-    const fields = [
-      ['lan_interface', 'string'], ['wan_interface', 'string'], ['log_level', 'string', 'info'],
-      ['check_interval', 'time.Duration', '30s'], ['check_dns_tcp', 'bool', 'true'], ['allow_insecure', 'bool', 'false'],
-      ['dial_mode', 'string', 'domain'], ['tls_fragment_length', 'string', '50-100'], ['tls_fragment_interval', 'string', '10-20'],
-      ['bootstrap_resolver', 'string'], ['bpf_conn_state_map_size', 'uint32', '262144'],
-      ['tcp_check_url', 'string', 'http://198.51.100.53:8080/check'], ['tcp_check_http_method', 'string', 'HEAD'],
-      ['udp_check_dns', 'string', 'resolver.test:53'], ['check_tolerance', 'time.Duration', '0'],
-      ['fallback_resolver', 'string', '198.51.100.53:53'], ['tproxy_port', 'uint16', '12345'],
-      ['tproxy_port_protect', 'bool', 'true'], ['so_mark_from_dae', 'uint32'], ['pprof_port', 'uint16', '0'],
-      ['disable_waiting_network', 'bool', 'false'], ['disable_thp', 'bool', 'false'],
-      ['tls_implementation', 'string', 'tls'], ['utls_imitate', 'string', 'chrome_auto'],
-      ['tls_fragment', 'bool', 'false'], ['mptcp', 'bool', 'false'], ['bandwidth_max_tx', 'string', '0'],
-      ['bandwidth_max_rx', 'string', '0'], ['udphop_interval', 'time.Duration', '30s'],
-      ['sniffing_timeout', 'time.Duration', '30ms'], ['auto_sniff_punt', 'bool', 'true'],
-      ['sni_learning', 'bool', 'true'], ['sni_learning_ttl', 'time.Duration', '300s'], ['sni_learning_direct', 'bool', 'false'],
+  await test.step('全局设置：填错、恢复默认、接口、搜索和改不了的写法', async () => {
+    const lines = [
+      'global {', '  lan_interface: eth0', '  auto_config_kernel_parameter: true', '  log_level: debug', '  check_interval: 60s',
+      '  tls_fragment_interval: 10-20', '  tls_fragment_interval: 10-30', '  enable_local_tcp_fast_redirect: true', '  future_key: 1', '  what is this', '}',
+      'dns {', '  upstream {', "    alidns: 'udp://198.51.100.53:53'", '  }', '}', '',
     ]
-    const outlineHandler = (route: import('@playwright/test').Route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        version: 'e2e-global',
-        leaves: [],
-        structure: [{
-          name: 'Global', mapping: 'global', structure: fields.map(([mapping, type, defaultValue]) => ({
-            mapping, type, ...(defaultValue === undefined ? {} : { defaultValue }),
-          })),
-        }],
-      }),
-    })
-    const configHandler = (route: import('@playwright/test').Route) => {
-      if (route.request().method() !== 'GET') return route.continue()
-      return route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({
-          path: '/etc/dae/config.dae', content: globalContent, hash: 'global-e2e', size: globalContent.length,
-          mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z',
-        }),
-      })
-    }
-    await page.route('**/api/v1/dae/outline', outlineHandler)
-    await page.route('**/api/v1/config', configHandler)
+    const content = lines.join('\n')
+    // 不给 auto_config_kernel_parameter，当作当前的 dae 不认识它
+    const outline = [
+      ['lan_interface'], ['wan_interface'], ['log_level', 'info'], ['check_interval', '30s'], ['check_tolerance', '0'], ['tls_fragment_length', '50-100'],
+      ['tls_fragment_interval', '10-20'], ['enable_local_tcp_fast_redirect', 'false'], ['bpf_conn_state_map_size', '262144'],
+    ].map(([mapping, defaultValue]) => ({ mapping, defaultValue }))
+    await page.route('**/api/v1/dae/outline', (route) => route.fulfill({ json: { version: 'v9.9.9', leaves: [], structure: [{ mapping: 'global', structure: outline }] } }))
+    await page.route('**/api/v1/config', (route) => route.fulfill({
+      json: { path: '/etc/dae/config.dae', content, hash: 'global-e2e', size: content.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z' },
+    }))
     await page.goto('/global')
-    const globalPage = page.locator('.set-page')
-    const facts = globalPage.locator('.ui-facts')
-    await expect(facts).toContainText('改过默认值')
-    await expect(facts).toContainText('节点检查')
-    await expect(facts).toContainText('每 60 秒')
-    await expect(globalPage.locator('.set-i')).toHaveCount(5)
-    const globalSavebar = page.locator('.cf-save-dock .ui-savebar')
+    const row = (label: string) => page.locator('.ui-setrow').filter({ has: page.getByText(label, { exact: true }) })
+    const openGroup = (label: string) => page.locator('.set-group').filter({ hasText: label }).click()
+    const savebar = page.locator('.ui-savebar')
+    await expect(page.locator('.ui-facts')).toContainText('每 60 秒')
 
-    // 当前 dae 不认识的已写项和失效旧键，只在写了时出现，点「去掉」才删
-    const unsupported = page.locator('.set-row').filter({ hasText: '自动配置内核参数' })
-    await expect(unsupported).toContainText('当前的 dae 不认识这一项，会拒绝整份配置')
-    await expect(unsupported.getByRole('button', { name: '去掉', exact: true })).toBeVisible()
-    await unsupported.getByRole('button', { name: '去掉', exact: true }).click()
-    await expect(unsupported).toHaveCount(0)
-    await page.locator('.set-i').filter({ hasText: '连接与 TLS' }).click()
-    const legacy = page.locator('.set-row').filter({ hasText: 'enable_local_tcp_fast_redirect' })
-    await expect(legacy).toContainText('已经不起作用，可以去掉')
-    await legacy.getByRole('button', { name: '去掉', exact: true }).click()
-    await expect(legacy).toHaveCount(0)
-    await expect(globalSavebar).toContainText('已修改')
+    // 当前的 dae 不认识的、已经不起作用的，只在写了时出现，只能去掉
+    await expect(row('自动配置内核参数')).toContainText('当前的 dae 不认识这一项')
+    await row('自动配置内核参数').getByRole('button', { name: '去掉', exact: true }).click()
+    await expect(row('自动配置内核参数')).toHaveCount(0)
+    await expect(savebar).toContainText('已修改 1 处')
+    await openGroup('连接与 TLS')
+    await expect(row('本机 TCP 快速重定向')).toContainText('已经不起作用')
+    await expect(page.locator('.ui-setrow')).toHaveCount(3)
 
-    // 搜索匹配中文名、说明和键名，结果按分组列出并多显示键名
+    // 填错：框变红、内容留着、不写进草稿；改对了才写
+    const length = row('每片多长').getByRole('textbox')
+    await length.fill('100-50')
+    await length.blur()
+    await expect(length).toHaveAttribute('aria-invalid', 'true')
+    await expect(length).toHaveValue('100-50')
+    await expect(row('每片多长').getByRole('alert')).toContainText('没有写进配置：')
+    await expect(savebar).toContainText('已修改 1 处')
+    await length.fill('60-80')
+    await length.blur()
+    await expect(row('每片多长').getByRole('alert')).toHaveCount(0)
+    await expect(savebar).toContainText('已修改 2 处')
+
+    // 恢复默认；默认值以当前的 dae 为准
+    await openGroup('日志与端口')
+    await expect(row('连接表容量').getByRole('textbox')).toHaveAttribute('placeholder', '262144')
+    await row('日志级别').getByRole('button', { name: '日志级别恢复默认' }).click()
+    await expect(row('日志级别').getByRole('combobox')).toHaveValue('info')
+    await expect(row('日志级别')).toContainText('默认')
+    await expect(row('日志级别').getByLabel('改过，还没保存')).toBeVisible()
+
+    // 接口：菜单里选、自己填、和自动识别互斥
+    await openGroup('网络接口')
+    const pick = async (label: string, item: string) => {
+      await row(label).getByRole('button', { name: `添加${label}` }).click()
+      await page.getByRole('menuitem').filter({ hasText: item }).click()
+    }
+    await pick('局域网接口', 'eth1')
+    await pick('局域网接口', '输入接口名')
+    await page.keyboard.type('wg 0')
+    await page.keyboard.press('Enter')
+    await expect(row('局域网接口').getByRole('alert')).toContainText('没有写进配置：')
+    await row('局域网接口').getByLabel('接口名', { exact: true }).fill('wg0')
+    await page.keyboard.press('Enter')
+    await expect(row('局域网接口').locator('.ui-chip')).toHaveText(['eth0', 'eth1', 'wg0'])
+    // 回车只是填完，不会顺带把「添加」菜单又打开
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await pick('广域网接口', 'eth0')
+    await pick('广域网接口', '自动识别')
+    await expect(row('广域网接口').locator('.ui-chip')).toHaveText(['自动识别'])
+
+    // 搜索键名、说明，跨分组列出
     const search = page.getByLabel('搜索设置')
-    await search.fill('tls_fragment_length')
-    await expect(page.locator('.set-result-group')).toContainText('连接与 TLS')
-    await expect(page.locator('.set-result-group .set-row')).toHaveCount(1)
-    await expect(page.locator('.set-result-group .set-key')).toContainText('tls_fragment_length')
-    await search.fill('字节')
-    await expect(page.locator('.set-result-group')).toContainText('每片多长')
-    await expect(page.locator('.set-result-group .set-key')).toContainText('tls_fragment_length')
+    await search.fill('TLS_fragment')
+    await expect(page.locator('.ui-setrow code')).toHaveText(['tls_fragment_length', 'tls_fragment_interval'])
     await search.fill('没有这个设置')
-    await expect(page.locator('.set-empty')).toHaveText('没有找到匹配的设置')
+    await expect(page.locator('.set-pane')).toHaveText('没有找到匹配的设置')
     await search.fill('')
 
-    // 恢复默认：写过的项去掉，变成默认值和「默认」标记
-    await page.locator('.set-i').filter({ hasText: '日志与端口' }).click()
-    const logRow = page.locator('.set-row').filter({ hasText: '日志级别' })
-    await expect(logRow.getByLabel('日志级别')).toHaveValue('debug')
-    await logRow.getByRole('button', { name: '恢复默认', exact: true }).click()
-    await expect(logRow.getByLabel('日志级别')).toHaveValue('info')
-    await expect(logRow).toContainText('默认')
-    await expect(logRow.locator('.ui-dot--ink')).toBeVisible()
-    const bpfRow = page.locator('.set-row').filter({ hasText: '连接表容量' })
-    await expect(bpfRow.getByLabel('连接表容量')).toHaveAttribute('placeholder', '262144')
-    await expect(logRow.getByLabel('日志级别')).toHaveValue('info')
-
-    // 格式不对：框变红、原因在下面，草稿不动；修好后可以写入
-    await page.locator('.set-i').filter({ hasText: '连接与 TLS' }).click()
-    const lengthRow = page.locator('.set-row').filter({ hasText: '每片多长' })
-    const lengthInput = lengthRow.getByLabel('每片多长')
-    await lengthInput.fill('100-50')
-    await lengthInput.press('Tab')
-    await expect(lengthRow.locator('.ui-field-error')).toContainText('没有写进配置：')
-    await expect(lengthInput).toHaveValue('100-50')
-    await expect(lengthInput).toHaveAttribute('aria-invalid', 'true')
-    const dirtyBefore = await globalSavebar.locator('.cf-save-count').textContent()
-    await lengthInput.fill('60-80')
-    await lengthInput.press('Tab')
-    await expect(lengthRow.locator('.ui-field-error')).toHaveCount(0)
-    await expect(globalSavebar).not.toHaveText(dirtyBefore ?? '')
-
-    // 接口：菜单添加、手动输入、与自动识别互斥
-    await page.locator('.set-i').filter({ hasText: '网络接口' }).click()
-    const lanRow = page.locator('.set-row').filter({ hasText: '局域网接口' })
-    await lanRow.getByRole('button', { name: '添加局域网接口', exact: true }).click()
-    await expect(page.getByRole('menuitem').filter({ hasText: 'eth1' })).toContainText('2001:db8::10/64')
-    await page.getByRole('menuitem').filter({ hasText: 'eth1' }).click()
-    await expect(lanRow).toContainText('eth1')
-    await lanRow.getByRole('button', { name: '添加局域网接口', exact: true }).click()
-    await page.getByRole('menuitem', { name: '输入接口名', exact: true }).click()
-    const customName = lanRow.getByLabel('接口名')
-    await customName.fill('eth2')
-    await customName.press('Enter')
-    await expect(lanRow).toContainText('eth2')
-    const wanRow = page.locator('.set-row').filter({ hasText: '广域网接口' })
-    await wanRow.getByRole('button', { name: '添加广域网接口', exact: true }).click()
-    await page.getByRole('menuitem').filter({ hasText: 'eth0' }).click()
-    await expect(wanRow).not.toContainText('自动识别')
-    await expect(wanRow).toContainText('eth0')
-    await wanRow.getByRole('button', { name: '添加广域网接口', exact: true }).click()
-    await page.getByRole('menuitem').filter({ hasText: '自动识别' }).click()
-    await expect(wanRow).toContainText('自动识别')
-    await expect(wanRow).not.toContainText('eth0')
-
-    // 面板不认识的键与读不懂的行并成一句
-    const unknownNote = page.locator('.set-unknown')
-    await expect(unknownNote).toContainText('还有 2 项在这里改不了：auto_config_firewall_rule、1 行读不懂的写法')
-    await unknownNote.getByRole('button', { name: '去原文改', exact: true }).click()
-    await expect(page).toHaveURL(/\/config$/)
-    const rawEditor = page.locator('.cf-input')
-    await expect(rawEditor).toBeFocused()
-    const jumpedText = await rawEditor.evaluate((element) => {
-      const field = element as HTMLTextAreaElement
-      const line = field.value.slice(0, field.selectionStart).split('\n').length
-      return field.value.split('\n')[line - 1]?.trim()
-    })
-    expect(jumpedText).toBe('auto_config_firewall_rule: true')
-
-    // 重复声明在设置页是「去原文改」，跳到第一次声明所在行
-    await page.goto('/global')
-    await page.locator('.set-i').filter({ hasText: '连接与 TLS' }).click()
-    const specialRow = page.locator('.set-row').filter({ hasText: '每片隔多久' })
-    await expect(specialRow.getByRole('button', { name: '去原文改', exact: true })).toBeVisible()
-    await specialRow.getByRole('button', { name: '去原文改', exact: true }).click()
-    await expect(page).toHaveURL(/\/config$/)
-    await expect(rawEditor).toBeFocused()
-    const specialLine = await rawEditor.evaluate((element) => {
-      const field = element as HTMLTextAreaElement
-      return field.value.slice(0, field.selectionStart).split('\n').length
-    })
-    expect(specialLine).toBe(firstIntervalLine)
-    await page.unroute('**/api/v1/dae/outline', outlineHandler)
-    await page.unroute('**/api/v1/config', configHandler)
+    // 面板改不了的写法都带到原文里对应的那一行
+    const expectLine = async (text: string) => {
+      await expect(page).toHaveURL(/\/config$/)
+      const editor = page.locator('.cf-input')
+      await expect(editor).toBeFocused()
+      expect(await editor.evaluate((element: HTMLTextAreaElement) => element.value.slice(element.selectionStart).split('\n')[0]!.trim())).toBe(text)
+      await page.goBack()
+    }
+    await expect(page.locator('.set-others')).toContainText('还有 2 项在这里改不了：future_key、第 ')
+    await page.locator('.set-others').getByRole('button', { name: '去原文改' }).click()
+    await expectLine('future_key: 1')
+    await openGroup('连接与 TLS')
+    await row('每片隔多久').getByRole('button', { name: '去原文改' }).click()
+    await expectLine('tls_fragment_interval: 10-20')
+    await page.unroute('**/api/v1/dae/outline')
+    await page.unroute('**/api/v1/config')
   })
 
   await test.step('设置页左右列保持同一底边', async () => {
@@ -2299,42 +2213,21 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         }],
       }),
     }))
-    const mobileGlobalOutline = (route: import('@playwright/test').Route) => route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        version: 'e2e-mobile-global', leaves: [], structure: [{
-          name: 'Global', mapping: 'global', structure: [
-            { mapping: 'lan_interface', type: 'string' }, { mapping: 'wan_interface', type: 'string' },
-            { mapping: 'auto_config_kernel_parameter', type: 'bool', defaultValue: 'false' },
-            { mapping: 'log_level', type: 'string', defaultValue: 'info' },
-            { mapping: 'check_interval', type: 'time.Duration', defaultValue: '30s' },
-            { mapping: 'dial_mode', type: 'string', defaultValue: 'domain' },
-          ],
-        }],
-      }),
-    })
-    await page.route('**/api/v1/dae/outline', mobileGlobalOutline)
+    // 手机上先列分组，系统返回键能从一组设置回到列表
     await page.goto('/global')
-    const mobileGroups = page.locator('.set-i')
+    const mobileGroups = page.locator('.set-group')
     await expect(mobileGroups).toHaveCount(5)
-    await expect(page.locator('.set-nav .set-groups small').first()).toContainText('局域网 eth0 · 广域网自动识别')
-    await expect(page.locator('.set-rows')).toHaveCount(0)
-    await expect(page.locator('.mobile-nav a[aria-current="page"]')).toContainText('配置')
-    await mobileGroups.filter({ hasText: '网络接口' }).click()
-    await expect(page).toHaveURL(/\/global\?group=interface$/)
-    await expect(page.locator('.set-rows .ui-setrow')).toHaveCount(3)
-    await expect(page.locator('.shell-section-tabs').getByRole('tab', { name: '全局设置', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('button', { name: '全部设置', exact: true })).toBeVisible()
-    overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    expect(overflow).toBeLessThanOrEqual(1)
+    await expect(mobileGroups.first()).toContainText('局域网 eth0 · 广域网自动识别')
+    await expect(page.locator('.ui-setrow')).toHaveCount(0)
+    await mobileGroups.filter({ hasText: '日志与端口' }).click()
+    await expect(page).toHaveURL(/\/global\?group=log$/)
+    await expect(page.locator('.ui-setrow').first()).toBeVisible()
     await page.goBack()
-    await expect(page).toHaveURL(/\/global$/)
     await expect(mobileGroups).toHaveCount(5)
-    await mobileGroups.filter({ hasText: '节点检查' }).click()
-    await expect(page).toHaveURL(/\/global\?group=check$/)
+    await mobileGroups.filter({ hasText: '网络接口' }).click()
     await page.getByRole('button', { name: '全部设置', exact: true }).click()
     await expect(page).toHaveURL(/\/global$/)
-    await page.unroute('**/api/v1/dae/outline', mobileGlobalOutline)
+    await expect(mobileGroups).toHaveCount(5)
 
     await page.goto('/config/fields')
     const schemaDescription = page.locator('.cf-field__desc').filter({ hasText: longDescription })

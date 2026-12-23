@@ -1,208 +1,81 @@
 import { describe, expect, it } from 'vitest'
-import {
-  formatDurationZh,
-  GLOBAL_FIELD_BY_KEY,
-  GLOBAL_FIELD_GROUPS,
-  GLOBAL_LEGACY_FIELDS,
-  globalFieldDefault,
-  joinInterfaceValues,
-  readGlobalCapabilities,
-  readGlobalState,
-  resolveInterfaceSelection,
-  setGlobalValue,
-  splitInterfaceValue,
-  type GlobalField,
-} from './global'
+import { GLOBAL_FIELDS, readGlobal, readGlobalDefaults, setGlobal, timeText } from './global'
 
-function check(key: string, value: string): string {
-  return GLOBAL_FIELD_BY_KEY.get(key)?.check?.(value) ?? ''
-}
+const problem = (key: string, value: string) => GLOBAL_FIELDS.get(key)!.check!(value)
+const valueOf = (text: string, key: string) => readGlobal(text).items.get(key)?.value
 
-describe('global 设置项和默认值', () => {
-  it('包含五组字段和旧键，文案来自确认表', () => {
-    expect(GLOBAL_FIELD_GROUPS.map((group) => group.label)).toEqual(['网络接口', '节点检查', '连接与 TLS', '日志与端口', '识别与学习'])
-    expect(GLOBAL_FIELD_BY_KEY.get('lan_interface')?.description).toBe('接管从这里进来的其他设备。')
-    expect(GLOBAL_FIELD_BY_KEY.get('check_dns_tcp')?.label).toBe('同时检查 TCP 的 DNS')
-    expect(GLOBAL_FIELD_BY_KEY.get('auto_sniff_punt')?.label).toBe('设备白名单补识别')
-    expect(GLOBAL_FIELD_BY_KEY.get('sni_learning_ttl')?.description).toBe('30 秒到 1 小时。')
-    expect(GLOBAL_FIELD_BY_KEY.get('enable_local_tcp_fast_redirect')).toBeUndefined()
-    expect(GLOBAL_LEGACY_FIELDS[0]).toMatchObject({ key: 'enable_local_tcp_fast_redirect', description: '已经不起作用，可以去掉' })
+describe('格式检查', () => {
+  it.each([
+    ['tproxy_port', ['0', '65535'], ['65536', '-1', '1.5', 'abc']],
+    ['so_mark_from_dae', ['0', '0x800', '4294967295'], ['4294967296', '-1']],
+    ['bpf_conn_state_map_size', ['1', '262144'], ['0', '4294967296']],
+    ['check_interval', ['30s', '1m30s', '1.5h'], ['0', '0s', '-5s', '30', 'soon', '2x']],
+    ['check_tolerance', ['0', '500ms'], ['-5ms', '.']],
+    ['sni_learning_ttl', ['30s', '1h'], ['29s', '1h1s', '0', 'abc']],
+    ['tls_fragment_length', ['50-100', '100-100'], ['100-50', '50-', '50 - 100', '50']],
+    ['tcp_check_url', ['http://198.51.100.1:8080/check,198.51.100.2,2001:db8::1', 'https://check.test'], ['198.51.100.1', 'ftp://check.test', 'http://check.test, 198.51.100.1', 'http://check.test,abc', 'http://check.test,', "http://check.test/'"]],
+    ['udp_check_dns', ['dns.test:53,198.51.100.1', '[2001:db8::1]:53,2001:db8::1'], ['dns.test', 'dns.test:99999', 'dns.test:53,abc', '2001:db8::1:53']],
+    ['bootstrap_resolver', ['198.51.100.1:53', '[2001:db8::1]:53'], ['dns.test:53', '198.51.100.1', '2001:db8::1:53', '198.51.100.256:53', '198.51.100.1:0']],
+    ['bandwidth_max_tx', ['0', '25000000', '200 mbps', '1g', '512kb', '800 bps'], ['1.5 gbps', '200 x', '1 bb', '-1', 'fast']],
+    ['utls_imitate', ['chrome_auto'], ['chrome auto', "'chrome'"]],
+  ])('%s', (key, good, bad) => {
+    expect(good.filter((value) => problem(key, value))).toEqual([])
+    expect(bad.filter((value) => !problem(key, value))).toEqual([])
   })
 
-  it('默认值以当前 dae outline 为准，读不到才用代码里的', () => {
-    const field = GLOBAL_FIELD_BY_KEY.get('bpf_conn_state_map_size') as GlobalField
-    expect(field.defaultValue).toBe('65536')
-    const caps = readGlobalCapabilities({
-      version: 'v-test', leaves: [], structure: [{
-        name: 'Global', mapping: 'global', structure: [
-          { mapping: 'bpf_conn_state_map_size', defaultValue: '262144' },
-          { mapping: 'check_dns_tcp', defaultValue: 'false' },
-        ],
-      }],
-    })
-    expect(globalFieldDefault(field, caps)).toBe('262144')
-    expect(globalFieldDefault(GLOBAL_FIELD_BY_KEY.get('check_dns_tcp')!, caps)).toBe('false')
-    expect(globalFieldDefault(field, null)).toBe('65536')
-    expect(readGlobalCapabilities({ version: 'old', leaves: [], structure: [{}] })).toBeNull()
-  })
-
-  it('时长转中文', () => {
-    expect(formatDurationZh('1m30s')).toBe('1 分 30 秒')
-    expect(formatDurationZh('60s')).toBe('60 秒')
-    expect(formatDurationZh('30ms')).toBe('30 毫秒')
-    expect(formatDurationZh('1h2m3s')).toBe('1 时 2 分 3 秒')
-    expect(formatDurationZh('0')).toBe('0 毫秒')
+  it('代码里的默认值都能通过自己的检查', () => {
+    expect([...GLOBAL_FIELDS.values()].filter((field) => field.defaultValue && field.check?.(field.defaultValue))).toEqual([])
   })
 })
 
-describe('global 格式检查', () => {
-  it.each([
-    ['tproxy_port', '0', '65535', '65536', '-1'],
-    ['pprof_port', '443', '0', 'abc', '70000'],
-    ['so_mark_from_dae', '0', '4294967295', '4294967296', '-1'],
-    ['bpf_conn_state_map_size', '1', '262144', '0', '-5'],
-  ])('端口/标记/容量 %s', (key, ok1, ok2, bad1, bad2) => {
-    expect(check(key, ok1)).toBe('')
-    expect(check(key, ok2)).toBe('')
-    expect(check(key, bad1)).not.toBe('')
-    expect(check(key, bad2)).not.toBe('')
+it('时长转中文，认不出的原样返回', () => {
+  expect(['60s', '1m30s', '500ms', '1h', '0', 'soon'].map(timeText)).toEqual(['60 秒', '1 分钟 30 秒', '500 毫秒', '1 小时', '0', 'soon'])
+})
+
+it('从 outline 读出认识的设置和默认值，结构不完整时返回 null', () => {
+  const outline = (structure: object[]) => ({ version: 'v', leaves: [], structure })
+  const defaults = readGlobalDefaults(outline([{ mapping: 'global', structure: [{ mapping: 'log_level', defaultValue: 'warn' }, { mapping: 'lan_interface' }] }]))
+  expect([...defaults!]).toEqual([['log_level', 'warn'], ['lan_interface', undefined]])
+  expect(readGlobalDefaults(outline([{}]))).toBeNull()
+})
+
+describe('读', () => {
+  it('开关认得 yes、1 这类写法，认不出的锁住', () => {
+    const text = 'global {\n  check_dns_tcp: yes\n  allow_insecure: 0\n  mptcp: maybe\n}\n'
+    expect(['check_dns_tcp', 'allow_insecure', 'mptcp', 'tls_fragment'].map((key) => valueOf(text, key))).toEqual(['true', 'false', null, undefined])
   })
 
-  it.each([
-    ['check_interval', '30s', '1m30s', '0', 'soon'],
-    ['check_tolerance', '0', '500ms', 'soon', '2x'],
-    ['sniffing_timeout', '30ms', '1s', '-', '10m1x'],
-    ['udphop_interval', '30s', '2m', 'abc', '30'],
-  ])('时长 %s', (key, ok1, ok2, bad1, bad2) => {
-    expect(check(key, ok1)).toBe('')
-    expect(check(key, ok2)).toBe('')
-    expect(check(key, bad1)).not.toBe('')
-    expect(check(key, bad2)).not.toBe('')
+  it('重复和跨行的写法锁住，并给出所在的行', () => {
+    const { items } = readGlobal('global {\n  log_level: info\n  log_level: warn\n  check_interval:\n    30s\n}\n')
+    expect(items.get('log_level')).toEqual({ value: null, line: 2 })
+    expect(items.get('check_interval')).toEqual({ value: null, line: 5 })
   })
 
-  it('sni_learning_ttl 必须在 30s 到 1h 之间', () => {
-    expect(check('sni_learning_ttl', '30s')).toBe('')
-    expect(check('sni_learning_ttl', '1h')).toBe('')
-    expect(check('sni_learning_ttl', '29s')).not.toBe('')
-    expect(check('sni_learning_ttl', '1h1s')).not.toBe('')
-    expect(check('sni_learning_ttl', 'abc')).not.toBe('')
-  })
-
-  it.each(['tls_fragment_length', 'tls_fragment_interval'])('TLS 分片范围 %s', (key) => {
-    expect(check(key, '50-100')).toBe('')
-    expect(check(key, '100-100')).toBe('')
-    expect(check(key, '100-50')).not.toBe('')
-    expect(check(key, '50-')).not.toBe('')
-    expect(check(key, '十-二十')).not.toBe('')
-  })
-
-  it('TCP 检查地址与 UDP 检查地址', () => {
-    expect(check('tcp_check_url', 'http://198.51.100.10:8080/check,198.51.100.11')).toBe('')
-    expect(check('tcp_check_url', 'https://check.test/')).toBe('')
-    expect(check('tcp_check_url', 'ftp://198.51.100.10/')).not.toBe('')
-    expect(check('tcp_check_url', '198.51.100.10')).not.toBe('')
-    expect(check('tcp_check_url', 'http://198.51.100.10/,not-an-ip')).not.toBe('')
-    expect(check('tcp_check_url', 'http://bad host/')).not.toBe('')
-    expect(check('udp_check_dns', 'resolver.test:53,198.51.100.11')).toBe('')
-    expect(check('udp_check_dns', '[2001:db8::53]:53,2001:db8::54')).toBe('')
-    expect(check('udp_check_dns', 'resolver.test')).not.toBe('')
-    expect(check('udp_check_dns', 'resolver.test:99999')).not.toBe('')
-    expect(check('udp_check_dns', 'resolver.test:53,bad')).not.toBe('')
-  })
-
-  it.each(['bootstrap_resolver', 'fallback_resolver'])('解析器 %s 需要 IP:端口', (key) => {
-    expect(check(key, '198.51.100.53:53')).toBe('')
-    expect(check(key, '[2001:db8::53]:53')).toBe('')
-    expect(check(key, 'resolver.test:53')).not.toBe('')
-    expect(check(key, '198.51.100.53')).not.toBe('')
-    expect(check(key, '2001:db8::53:53')).not.toBe('')
-    expect(check(key, '198.51.100.53:70000')).not.toBe('')
-  })
-
-  it.each(['bandwidth_max_tx', 'bandwidth_max_rx'])('带宽 %s', (key) => {
-    expect(check(key, '0')).toBe('')
-    expect(check(key, '200 mbps')).toBe('')
-    expect(check(key, '1 gbps')).toBe('')
-    expect(check(key, '512kb')).toBe('')
-    expect(check(key, '2tbps')).toBe('')
-    expect(check(key, 'fast')).not.toBe('')
-    expect(check(key, '200 x')).not.toBe('')
-    expect(check(key, '-1')).not.toBe('')
-    expect(check(key, '200 mbps extra')).not.toBe('')
-  })
-
-  it('选项、开关与旧键不参与文本检查', () => {
-    expect(check('log_level', 'anything')).toBe('')
-    expect(check('enable_local_tcp_fast_redirect', 'anything')).toBe('')
+  it('不认识的键和读不懂的行按行号列出来', () => {
+    const { others } = readGlobal('global {\n  what is this\n  # 注释\n  future_key: 1\n  log_level: info\n}\n')
+    expect(others).toEqual([{ name: '第 2 行', line: 2 }, { name: 'future_key', line: 4 }])
   })
 })
 
-describe('global 读写草稿', () => {
-  it('开关读取认得 yes/1/on，写回只写 true/false', () => {
-    const state = readGlobalState('global {\n  check_dns_tcp: yes\n  allow_insecure: 0\n  tls_fragment: off\n}\n')
-    expect(state.values.check_dns_tcp).toBe('true')
-    expect(state.values.allow_insecure).toBe('false')
-    expect(state.values.tls_fragment).toBe('false')
-    expect(setGlobalValue('global {\n}\n', 'check_dns_tcp', 'yes', { original: null, defaultValue: 'false' })).toBe('global {\n  check_dns_tcp: true\n}\n')
-    expect(setGlobalValue('global {\n}\n', 'allow_insecure', 'off', { original: null, defaultValue: 'true' })).toBe('global {\n  allow_insecure: false\n}\n')
+describe('写', () => {
+  it('加、改、去掉一项，缩进、注释和换行不变', () => {
+    const text = 'global {\r\n\ttproxy_port: 12345 # 注释\r\n}\r\n'
+    const added = setGlobal(text, 'log_level', 'debug')
+    expect(added).toBe('global {\r\n\ttproxy_port: 12345 # 注释\r\n\tlog_level: debug\r\n}\r\n')
+    expect(setGlobal(added, 'tproxy_port', '23456')).toContain('\ttproxy_port: 23456 # 注释\r\n')
+    expect(setGlobal(added, 'log_level', null)).toBe(text)
+    expect(setGlobal(text, 'log_level', null)).toBe(text)
   })
 
-  it('不认识的开关值标为歧义，不覆盖原文', () => {
-    const text = 'global {\n  check_dns_tcp: maybe\n}\n'
-    const state = readGlobalState(text)
-    expect(state.invalidKeys.has('check_dns_tcp')).toBe(true)
-    expect(setGlobalValue(text, 'check_dns_tcp', 'no', { original: null, defaultValue: 'true' })).toBe(text)
+  it('只有需要时才加引号', () => {
+    const line = (key: string, value: string) => setGlobal('global {\n}\n', key, value).split('\n')[1]?.trim()
+    expect(line('dial_mode', 'domain++')).toBe('dial_mode: domain++')
+    expect(line('lan_interface', 'eth0,eth1')).toBe("lan_interface: 'eth0,eth1'")
+    expect(line('bandwidth_max_tx', '200 mbps')).toBe("bandwidth_max_tx: '200 mbps'")
   })
 
-  it('setGlobalValue 新增、修改、删除', () => {
-    const empty = 'global {\n}\n'
-    const added = setGlobalValue(empty, 'log_level', 'debug', { original: null, defaultValue: 'info' })
-    expect(added).toBe('global {\n  log_level: debug\n}\n')
-    const changed = setGlobalValue(added, 'log_level', 'warn', { original: null, defaultValue: 'info' })
-    expect(changed).toBe('global {\n  log_level: warn\n}\n')
-    expect(setGlobalValue(changed, 'log_level', null, { original: null, defaultValue: 'info' })).toBe(empty)
-  })
-
-  it('改回默认且磁盘原来没写时去掉声明，磁盘原来写了则保留', () => {
-    const empty = 'global {\n}\n'
-    const added = setGlobalValue(empty, 'dial_mode', 'ip', { original: null, defaultValue: 'domain' })
-    expect(added).toContain('dial_mode: ip')
-    expect(setGlobalValue(added, 'dial_mode', 'domain', { original: null, defaultValue: 'domain' })).toBe(empty)
-    const explicit = 'global {\n  dial_mode: domain\n}\n'
-    expect(setGlobalValue(explicit, 'dial_mode', 'domain', { original: 'domain', defaultValue: 'domain' })).toBe(explicit)
-    expect(setGlobalValue(empty, 'allow_insecure', 'false', { original: null, defaultValue: 'false' })).toBe(empty)
-  })
-
-  it('重复声明和跨行写法不动原文', () => {
-    const duplicate = 'global {\n  log_level: info\n  log_level: debug\n}\n'
-    expect(setGlobalValue(duplicate, 'log_level', 'warn', { original: null, defaultValue: 'info' })).toBe(duplicate)
-    const multiline = 'global {\n  log_level:\n  info\n}\n'
-    expect(setGlobalValue(multiline, 'log_level', 'warn', { original: null, defaultValue: 'info' })).toBe(multiline)
-  })
-
-  it('改写保留注释和 CRLF', () => {
-    const text = 'global {\r\n  tproxy_port: 12345 # 保留注释\r\n}\r\n'
-    expect(setGlobalValue(text, 'tproxy_port', '23456', { original: '12345', defaultValue: '12345' })).toBe('global {\r\n  tproxy_port: 23456 # 保留注释\r\n}\r\n')
-  })
-
-  it('接口值拆分/拼接，WAN 与自动识别互斥', () => {
-    expect(splitInterfaceValue('eth0, eth1,eth0')).toEqual(['eth0', 'eth1'])
-    expect(joinInterfaceValues(['eth0', 'eth1,eth2', 'eth0'])).toBe('eth0,eth1,eth2')
-    expect(joinInterfaceValues([])).toBeNull()
-    expect(resolveInterfaceSelection('wan_interface', 'auto', 'eth0')).toBe('eth0')
-    expect(resolveInterfaceSelection('wan_interface', 'eth0,eth1', 'auto')).toBe('auto')
-    expect(resolveInterfaceSelection('wan_interface', 'eth0,eth1', 'eth2')).toBe('eth0,eth1,eth2')
-    expect(resolveInterfaceSelection('lan_interface', 'eth0', 'eth1')).toBe('eth0,eth1')
-    expect(resolveInterfaceSelection('lan_interface', null, 'eth0')).toBe('eth0')
-  })
-
-  it('读出不认识的键、读不懂的行和特殊行号', () => {
-    const text = 'global {\n  log_level: info\n  log_level: warn\n  auto_config_firewall_rule: true\n  garbage line\n}\n'
-    const state = readGlobalState(text)
-    expect(state.duplicateKeys.has('log_level')).toBe(true)
-    expect(state.entryLines.log_level).toBe(2)
-    expect(state.unknownKeys.map((item) => item.key)).toContain('auto_config_firewall_rule')
-    expect(state.unknownKeys.find((item) => item.key === 'auto_config_firewall_rule')?.line).toBe(4)
-    expect(state.unparsedLines).toBeGreaterThan(0)
+  it('重复和跨行的写法直接报错，不假装写成功', () => {
+    expect(() => setGlobal('global {\n  log_level: info\n  log_level: warn\n}\n', 'log_level', 'debug')).toThrow('log_level')
+    expect(() => setGlobal('global {\n  log_level:\n  info\n}\n', 'log_level', 'debug')).toThrow('log_level')
   })
 })
