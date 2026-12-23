@@ -165,7 +165,7 @@ onBeforeUnmount(() => {
       <PageAction v-if="!phone" :icon="FlaskConical" label="解析测试" @click="resolveOpen = true" />
     </Teleport>
     <PageNotice v-if="cacheError" :notice="{ tone: 'err', lines: [cacheError] }" />
-    <PageNotice v-else-if="failure && !apiState" :notice="{ tone: 'err', lines: [`读取失败，当前显示上次数据：${error}`], action: '重试' }" @action="log.poll()" />
+    <PageNotice v-else-if="failure && hasRecords && !apiState" :notice="{ tone: 'err', lines: [`读取失败，当前显示上次数据：${error}`], action: '重试' }" @action="log.poll()" />
     <UiCard flush class="cn-card" :class="{ 'cn-card--empty': Boolean(empty) }">
       <template v-if="hasRecords && !apiState">
         <div class="cn-bar">

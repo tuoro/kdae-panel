@@ -1,1 +1,0 @@
-import{B as e,N as t,Y as n}from"./index-GLJ9WM_V.js";import{t as r}from"./AuthForm-CbKzfVc9.js";var i=e({__name:`SetupView`,setup(e){return(e,i)=>(n(),t(r,{mode:`setup`}))}});export{i as default};

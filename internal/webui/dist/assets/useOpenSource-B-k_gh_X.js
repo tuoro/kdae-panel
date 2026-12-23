@@ -1,1 +1,0 @@
-import{h as e}from"./index-GLJ9WM_V.js";function t(){let t=e();return e=>t.push({path:`/config`,hash:`#L${e}`})}export{t};
