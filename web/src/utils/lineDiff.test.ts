@@ -29,6 +29,15 @@ describe('lineDiff', () => {
     expect(result?.lines.some((line) => line.kind === 'add' && line.text === 'top')).toBe(true)
     expect(result?.lines.some((line) => line.kind === 'add' && line.text === 'end')).toBe(true)
   })
+  it('插入段含空行、原文以换行结尾时仍只算一处', () => {
+    const before = 'global {\n  wan_interface: auto\n}\n'
+    const after = 'dns {\n  upstream {\n  }\n}\n'
+    const withBlock = `${before}${after}`
+    const result = lineDiff(before, withBlock)
+    expect(result?.changes).toBe(1)
+    expect(result?.lines.find((line) => line.kind === 'context')?.oldLine).toBe(1)
+    expect(result?.lines.find((line) => line.kind === 'add' && line.text === 'dns {')?.newLine).toBe(4)
+  })
   it('编辑距离超过 400 返回 null，调用方用「多处」兜底', () => {
     const before = Array.from({ length: 500 }, (_, index) => `old ${index}`).join('\n')
     const after = Array.from({ length: 500 }, (_, index) => `new ${index}`).join('\n')

@@ -26,9 +26,6 @@ const reloadConfig = useConfigReload()
     <p v-if="!loading && !document" class="ui-notice ui-notice--off">
       <Info :size="16" aria-hidden="true" /><span>入口配置尚不存在。在这里导入节点或添加订阅即可从零生成，保存时会自动创建配置文件。</span>
     </p>
-    <p v-if="dirty" class="ui-notice ui-notice--off">
-      <Info :size="16" aria-hidden="true" /><span>有未保存的配置修改，保存并重载后才会应用到 dae。</span>
-    </p>
     <p v-if="unparsedLines > 0" class="ui-notice ui-notice--off">
       <Info :size="16" aria-hidden="true" /><span>配置中有 {{ unparsedLines }} 行采用了跨行或多条目写法，未在下方列出。它们仍然生效，可使用对应卡片右上角的原文编辑处理。</span>
     </p>

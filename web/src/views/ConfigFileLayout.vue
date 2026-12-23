@@ -15,11 +15,7 @@ const tabs: UiTabItem[] = [
   { value: '/config/backups', label: '备份' },
   { value: '/config/fields', label: '字段说明' },
 ]
-const active = computed(() => ({
-  config: '/config',
-  'config-backups': '/config/backups',
-  'config-fields': '/config/fields',
-} as Record<string, string>)[String(route.name)] ?? '/config')
+const active = computed(() => route.path)
 const facts = computed<UiFact[]>(() => {
   const doc = document.value
   if (!doc) return [{ label: '位置', value: '/etc/dae/config.dae', hideMobile: true }]

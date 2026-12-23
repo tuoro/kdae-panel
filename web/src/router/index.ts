@@ -3,7 +3,10 @@ import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to, from, savedPosition) => {
+    if (to.path === from.path || to.hash) return savedPosition || false
+    return savedPosition || { top: 0 }
+  },
   routes: [
     ...(import.meta.env.DEV ? [{ path: '/ui', name: 'ui-kit', component: () => import('../views/UiKitView.vue'), meta: { public: true, title: '组件清单' } }] : []),
     {

@@ -169,6 +169,8 @@ describe('useConfigDraft', () => {
     expect(draft.dnsDraftAdded.value).toBe(true)
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(false)
+    expect(draft.changes.value).toBe('1 处')
+    expect(draft.diff.value?.changes).toBe(1)
     await draft.save(false)
     expect(draft.dnsDraftAdded.value).toBe(false)
     expect(draft.status.value).toEqual({ kind: 'saved', text: '已保存，还没重载' })
@@ -201,7 +203,7 @@ describe('useConfigDraft', () => {
     expect(draft.status.value.kind).toBe('idle')
     putJSONMock.mockRejectedValueOnce(new APIError(500, { error: { message: 'daemon reload failed' } }))
     expect(await draft.save(true)).toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', reason: 'daemon reload failed' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: 'daemon reload failed' })
   })
 
   it('校验通过、保存/延迟/仅保存三种 saved 文案和 dismissSaved', async () => {
@@ -234,6 +236,34 @@ describe('useConfigDraft', () => {
     expect(putJSONMock).not.toHaveBeenCalled()
   })
 
+  it('校验时网络失败用校验标题，不冒充保存失败', async () => {
+    mockLoad()
+    postJSONMock.mockRejectedValueOnce(new Error('network unreachable'))
+    const draft = useConfigDraft()
+    await draft.load()
+    draft.content.value = `${BASE_CONTENT}# 待校验\n`
+    expect(await draft.validate()).toBe(false)
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '校验失败', reason: 'network unreachable' })
+  })
+  it.each([
+    ['failed', new APIError(500, { error: { message: '网络中断' } }), { kind: 'failed', title: '没有保存成功', reason: '网络中断' }],
+    ['conflict', new APIError(409, { error: { message: '文件已变' } }), { kind: 'conflict' }],
+    ['rejected', new APIError(422, { error: { message: 'dae 配置校验失败: line 3:1 bad' } }), { kind: 'rejected', reason: 'bad', line: 3 }],
+  ] as const)('保存途中又改内容，%s 仍显示，不被内容变化吞掉', async (_name, error, expected) => {
+    mockLoad()
+    let rejectSave!: (reason: unknown) => void
+    putJSONMock.mockImplementation(() => new Promise<ConfigSaveResult>((_resolve, reject) => { rejectSave = reject }))
+    const draft = useConfigDraft()
+    await draft.load()
+    draft.content.value = `${BASE_CONTENT}# 保存前\n`
+    const pending = draft.save(true)
+    draft.content.value = `${BASE_CONTENT}# 途中继续写\n`
+    expect(draft.status.value.kind).toBe('saving')
+    rejectSave(error)
+    await pending
+    expect(draft.status.value).toEqual(expected)
+  })
+
   it('保存失败时 waitForSave 返回 false 且状态为 failed', async () => {
     mockLoad()
     let rejectSave!: (reason: unknown) => void
@@ -246,7 +276,7 @@ describe('useConfigDraft', () => {
     rejectSave(new APIError(500, { error: { code: 'configuration_apply_failed', message: '重载失败' } }))
     await expect(wait).resolves.toBe(false)
     await expect(pending).resolves.toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', reason: '重载失败' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: '重载失败' })
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(true)
   })

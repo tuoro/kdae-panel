@@ -16,7 +16,7 @@ const search = ref('')
 const section = ref('')
 const fields = computed(() => flattenOutline(outline.value))
 const options = computed<UiSelectOption[]>(() => [
-  { value: '', label: '全部' }, ...outlineSections(outline.value),
+  { value: '', label: '全部' }, ...outlineSections(fields.value),
 ])
 const rows = computed(() => {
   const query = search.value.trim().toLowerCase()
@@ -53,7 +53,7 @@ onMounted(() => { void load() })
         <div class="cf-fields__head"><span>字段</span><span>类型</span><span>默认值</span><span>说明</span></div>
         <div class="cf-fields__rows">
           <div v-for="row in rows" :key="`${row.section}:${row.path}`" class="cf-field">
-            <code class="cf-field__name">{{ row.path }}</code>
+            <code class="cf-field__name"><span v-if="!section && row.path !== row.section" class="cf-field__section">{{ row.section }}.</span>{{ row.path }}</code>
             <span class="cf-field__type">{{ row.type }}</span>
             <code class="cf-field__default">{{ row.defaultValue || '—' }}</code>
             <span class="cf-field__desc">{{ row.description || '—' }}</span>

@@ -2,17 +2,16 @@ import type { ConfigDiffLine } from '../types/api'
 
 const MAX_EDIT_DISTANCE = 400
 const CONTEXT_LINES = 3
-const MAX_DIFF_LINES = 4000
 
-interface Edit {
-  kind: 'equal' | 'remove' | 'add'
-  text: string
-  oldLine?: number
-  newLine?: number
-}
-
-function backtrack(trace: Int32Array[], oldLines: string[], newLines: string[], distance: number, offset: number): Edit[] {
-  const edits: Edit[] = []
+function backtrack(
+  trace: Int32Array[],
+  oldLines: string[],
+  newLines: string[],
+  distance: number,
+  offset: number,
+  lineOffset: number,
+): ConfigDiffLine[] {
+  const edits: ConfigDiffLine[] = []
   let x = oldLines.length
   let y = newLines.length
   for (let d = distance; d > 0; d -= 1) {
@@ -22,27 +21,27 @@ function backtrack(trace: Int32Array[], oldLines: string[], newLines: string[], 
     const previousX = previous[offset + previousK]
     const previousY = previousX - previousK
     while (x > previousX && y > previousY) {
-      edits.push({ kind: 'equal', text: oldLines[x - 1], oldLine: x, newLine: y })
+      edits.push({ kind: 'context', text: oldLines[x - 1], oldLine: lineOffset + x, newLine: lineOffset + y })
       x -= 1
       y -= 1
     }
     if (x === previousX) {
-      edits.push({ kind: 'add', text: newLines[y - 1], newLine: y })
+      edits.push({ kind: 'add', text: newLines[y - 1], newLine: lineOffset + y })
       y -= 1
     } else {
-      edits.push({ kind: 'remove', text: oldLines[x - 1], oldLine: x })
+      edits.push({ kind: 'remove', text: oldLines[x - 1], oldLine: lineOffset + x })
       x -= 1
     }
   }
   while (x > 0 && y > 0) {
-    edits.push({ kind: 'equal', text: oldLines[x - 1], oldLine: x, newLine: y })
+    edits.push({ kind: 'context', text: oldLines[x - 1], oldLine: lineOffset + x, newLine: lineOffset + y })
     x -= 1
     y -= 1
   }
   return edits.reverse()
 }
 
-function diffLines(oldLines: string[], newLines: string[]): Edit[] | null {
+function diffLines(oldLines: string[], newLines: string[], lineOffset: number): ConfigDiffLine[] | null {
   const n = oldLines.length
   const m = newLines.length
   if (n === 0 && m === 0) return []
@@ -62,72 +61,68 @@ function diffLines(oldLines: string[], newLines: string[]): Edit[] | null {
         y += 1
       }
       v[offset + k] = x
-      if (x >= n && y >= m) return backtrack(trace, oldLines, newLines, d, offset)
+      if (x >= n && y >= m) return backtrack(trace, oldLines, newLines, d, offset, lineOffset)
     }
   }
   return null
 }
 
-function toConfigDiffLines(edits: Edit[]): { lines: ConfigDiffLine[]; changes: number } {
-  const numbered: ConfigDiffLine[] = edits.map((edit) => {
-    if (edit.kind === 'equal') return { kind: 'context', oldLine: edit.oldLine, newLine: edit.newLine, text: edit.text }
-    if (edit.kind === 'remove') return { kind: 'remove', oldLine: edit.oldLine, text: edit.text }
-    return { kind: 'add', newLine: edit.newLine, text: edit.text }
-  })
+function collapse(lines: ConfigDiffLine[]): { lines: ConfigDiffLine[]; changes: number } {
+  // 与后端 preview.diff 一样：每组连续未变行只保留首尾各 3 行，其余折成 skip；同循环数改动组。
+  const collapsed: ConfigDiffLine[] = []
   let changes = 0
   let inChange = false
-  for (const line of numbered) {
-    if (line.kind === 'add' || line.kind === 'remove') {
+  for (let start = 0; start < lines.length;) {
+    if (lines[start].kind !== 'context') {
       if (!inChange) changes += 1
       inChange = true
-    } else {
-      inChange = false
-    }
-  }
-  // 与后端 preview.diff 一样：每组连续未变行只保留首尾各 3 行，其余折成 skip。
-  const collapsed: ConfigDiffLine[] = []
-  for (let start = 0; start < numbered.length;) {
-    if (numbered[start].kind !== 'context') {
-      collapsed.push(numbered[start])
+      collapsed.push(lines[start])
       start += 1
       continue
     }
+    inChange = false
     let end = start
-    while (end < numbered.length && numbered[end].kind === 'context') end += 1
+    while (end < lines.length && lines[end].kind === 'context') end += 1
     const count = end - start
     const keepHead = start === 0 ? 0 : CONTEXT_LINES
-    const keepTail = end === numbered.length ? 0 : CONTEXT_LINES
+    const keepTail = end === lines.length ? 0 : CONTEXT_LINES
     if (count <= keepHead + keepTail) {
-      collapsed.push(...numbered.slice(start, end))
+      collapsed.push(...lines.slice(start, end))
     } else {
-      collapsed.push(...numbered.slice(start, start + keepHead))
+      collapsed.push(...lines.slice(start, start + keepHead))
       collapsed.push({ kind: 'skip', text: '未变内容', skipCount: count - keepHead - keepTail })
-      collapsed.push(...numbered.slice(end - keepTail, end))
+      collapsed.push(...lines.slice(end - keepTail, end))
     }
     start = end
   }
-  if (collapsed.length <= MAX_DIFF_LINES) return { lines: collapsed, changes }
-  const head = MAX_DIFF_LINES / 2
-  const tail = MAX_DIFF_LINES - head
-  return {
-    changes,
-    lines: [
-      ...collapsed.slice(0, head),
-      { kind: 'skip', text: '差异过多，省略中间部分', skipCount: collapsed.length - MAX_DIFF_LINES },
-      ...collapsed.slice(collapsed.length - tail),
-    ],
-  }
+  return { lines: collapsed, changes }
 }
 
 /**
- * 草稿相对磁盘原文的逐行差异。按行 Myers；编辑距离超过上限就返回 null，
- * 让调用方显示「已修改多处」，不构造不受控的差异表。
+ * 草稿相对磁盘原文的逐行差异。先去掉相同的首尾，再按行 Myers；
+ * 编辑距离超过上限就返回 null，让调用方显示「已修改多处」。
  */
 export function lineDiff(before: string, after: string): { lines: ConfigDiffLine[]; changes: number } | null {
   if (before === after) return { lines: [], changes: 0 }
   const oldLines = before.split('\n')
   const newLines = after.split('\n')
-  const edits = diffLines(oldLines, newLines)
+  const n = oldLines.length
+  const m = newLines.length
+  let prefix = 0
+  while (prefix < n && prefix < m && oldLines[prefix] === newLines[prefix]) prefix += 1
+  let suffix = 0
+  while (suffix < n - prefix && suffix < m - prefix && oldLines[n - 1 - suffix] === newLines[m - 1 - suffix]) suffix += 1
+  const edits = diffLines(oldLines.slice(prefix, n - suffix), newLines.slice(prefix, m - suffix), prefix)
   if (!edits) return null
-  return toConfigDiffLines(edits)
+  const lines: ConfigDiffLine[] = []
+  for (let index = 0; index < prefix; index += 1) {
+    lines.push({ kind: 'context', oldLine: index + 1, newLine: index + 1, text: oldLines[index] })
+  }
+  lines.push(...edits)
+  for (let index = 0; index < suffix; index += 1) {
+    const oldIndex = n - suffix + index
+    const newIndex = m - suffix + index
+    lines.push({ kind: 'context', oldLine: oldIndex + 1, newLine: newIndex + 1, text: oldLines[oldIndex] })
+  }
+  return collapse(lines)
 }

@@ -11,11 +11,12 @@ import { findSection, readSection } from '../utils/daeconf'
 import { parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
 import { managedDefinitions } from '../utils/managedSubscriptions'
+import { lineDiff } from '../utils/lineDiff'
 
 export type DraftStatus =
   | { kind: 'idle' | 'validating' | 'saving' | 'valid' | 'conflict' }
   | { kind: 'rejected'; reason: string; line?: number }
-  | { kind: 'failed'; reason: string }
+  | { kind: 'failed'; title: string; reason: string }
   | { kind: 'saved'; text: string }
 
 export function useConfigDraft() {
@@ -32,6 +33,8 @@ export function useConfigDraft() {
 
   const originalContent = computed(() => document.value?.content ?? '')
   const dirty = computed(() => content.value !== originalContent.value)
+  const diff = computed(() => lineDiff(originalContent.value, content.value))
+  const changes = computed(() => diff.value ? `${diff.value.changes} 处` : '多处')
   const userDirty = computed(() => content.value !== openedContent.value)
   const dnsDraftAdded = computed(() => {
     const disk = document.value?.content
@@ -109,7 +112,7 @@ export function useConfigDraft() {
       } else if (error instanceof APIError && error.status === 422) {
         status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        status.value = { kind: 'failed', reason: error instanceof Error ? error.message : '校验配置失败' }
+        status.value = { kind: 'failed', title: '校验失败', reason: error instanceof Error ? error.message : '校验配置失败' }
       }
       return false
     }
@@ -145,14 +148,12 @@ export function useConfigDraft() {
       status.value = content.value === payload.content ? { kind: 'saved', text } : { kind: 'idle' }
       return true
     } catch (error) {
-      if (content.value !== payload.content) {
-        status.value = { kind: 'idle' }
-      } else if (error instanceof APIError && error.status === 409) {
+      if (error instanceof APIError && error.status === 409) {
         status.value = { kind: 'conflict' }
       } else if (error instanceof APIError && error.status === 422) {
         status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        status.value = { kind: 'failed', reason: error instanceof Error ? error.message : '保存配置失败' }
+        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? error.message : '保存配置失败' }
       }
       return false
     }
@@ -181,7 +182,7 @@ export function useConfigDraft() {
   return {
     loading, loadError, status, document, content, openedContent,
     managedSubscriptions, managedError,
-    dnsDraftAdded, dirty, userDirty, unparsedLines,
+    dnsDraftAdded, dirty, userDirty, unparsedLines, diff, changes,
     load, validate, save, discard, dismissSaved, waitForSave,
   }
 }

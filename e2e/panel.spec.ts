@@ -658,6 +658,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     if (UPDATE_SCREENSHOTS) {
       await page.route('**/api/v1/config', maskConfigPathForScreenshot)
     }
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/config')
     await expect(page.getByRole('heading', { name: '配置文件', level: 1, exact: true })).toBeVisible()
     await expect(page.getByRole('tablist', { name: '配置文件', exact: true })).toBeVisible()
@@ -670,11 +671,41 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(savebar).toContainText('已修改 1 处')
     await page.getByRole('tab', { name: '备份', exact: true }).click()
     await expect(page).toHaveURL(/\/config\/backups$/)
+    await expect(page.locator('.desktop-nav a.nav-active')).toContainText('配置文件')
     await page.getByRole('tab', { name: '原文', exact: true }).click()
     await expect(page).toHaveURL(/\/config$/)
     await expect(editor).toHaveValue(/# 切换草稿保留/)
     await editor.fill(originalRaw)
     await expect(savebar).toHaveCount(0)
+
+    // 末尾连按 25 次回车再打字：最后一行必须滚到保存栏顶边之上
+    await editor.evaluate((element) => {
+      const field = element as HTMLTextAreaElement
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    })
+    for (let index = 0; index < 25; index += 1) await page.keyboard.press('Enter')
+    await page.keyboard.type('# 末尾打字')
+    await expect(savebar).toContainText('已修改')
+    const bottomGeometry = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.cf-code__row')]
+      const last = rows.at(-1)?.getBoundingClientRect()
+      const bar = document.querySelector('.cf-save-dock .ui-savebar')?.getBoundingClientRect()
+      const field = document.querySelector<HTMLTextAreaElement>('.cf-input')
+      return { lastBottom: last?.bottom ?? 0, barTop: bar?.top ?? 0, ended: field?.value.endsWith('# 末尾打字') ?? false }
+    })
+    expect(bottomGeometry.ended).toBe(true)
+    expect(bottomGeometry.lastBottom).toBeLessThanOrEqual(bottomGeometry.barTop + 0.5)
+    expect(await page.locator('.cf-code').evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('none')
+    expect(await page.evaluate(() => {
+      const bar = document.querySelector('.cf-save-dock .ui-savebar')?.getBoundingClientRect()
+      if (!bar) return false
+      const hit = document.elementFromPoint(window.innerWidth / 2, bar.top - 8)
+      return !hit?.closest('.cf-save-dock')
+    })).toBe(true)
+    await editor.fill(originalRaw)
+    await expect(savebar).toHaveCount(0)
+    await page.setViewportSize({ width: 1600, height: 900 })
 
     await editor.fill(`${originalRaw}\n# 校验状态\n`)
     await page.route('**/api/v1/config/validate', async (route) => {
@@ -684,6 +715,17 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await savebar.getByRole('button', { name: '校验', exact: true }).click()
     await expect(savebar).toContainText('正在校验')
     await expect(savebar).toContainText('通过了 dae 的校验', { timeout: 5000 })
+    await page.unroute('**/api/v1/config/validate')
+
+    await page.route('**/api/v1/config/validate', (route) => route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'validate_failed', message: 'E2E 校验网络失败' } }),
+    }))
+    await savebar.getByRole('button', { name: '校验', exact: true }).click()
+    await expect(savebar).toContainText('校验失败')
+    await expect(savebar).toContainText('E2E 校验网络失败')
+    await expect(savebar).not.toContainText('没有保存成功')
     await page.unroute('**/api/v1/config/validate')
 
     // 造出 21 行以上的错误草稿，验证 422 行号、去看看和同一行连点两次
@@ -698,9 +740,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(savebar).toContainText('没有通过 dae 的校验')
     await expect(savebar).toContainText("第 21 行：token recognition error at: '='")
     await expect(savebar.getByRole('button', { name: '保存并重载', exact: true })).toBeDisabled()
+    // 校验没通过时立即标红，不需要先去点「去看看」
+    await expect(page.locator('.cf-code__row[data-line="21"]')).toHaveClass(/is-error/)
     const goButton = savebar.getByRole('button', { name: '去看看', exact: true })
     const checkJump = async () => {
-      await expect(page).toHaveURL(/\/config#L21$/)
+      await expect(page).toHaveURL(/\/config$/)
       await expect.poll(async () => page.evaluate(() => {
         const field = document.querySelector<HTMLTextAreaElement>('.cf-input')
         if (!field || document.activeElement !== field) return -1
@@ -767,15 +811,22 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
           { name: 'LogLevel', mapping: 'log_level', type: 'string', defaultValue: 'info', desc: 'english log desc' },
           { name: 'Extra', mapping: 'extra', required: true, isArray: true },
         ] },
-        { name: 'Dns', mapping: 'dns', structure: [{ name: 'Upstream', mapping: 'upstream', type: 'string' }] },
+        { name: 'Dns', mapping: 'dns', structure: [{ name: 'Upstream', mapping: 'upstream', type: 'config.KeyableString' }] },
+        { name: 'Subscription', mapping: 'subscription', type: 'config.KeyableString', desc: 'Subscriptions defined here will be resolved as nodes.' },
+        { name: 'Node', mapping: 'node', type: 'config.KeyableString', desc: 'Nodes defined here will be merged.' },
       ],
     }
     let outlineCalls = 0
     await page.route('**/api/v1/dae/outline', (route) => { outlineCalls += 1; return route.fulfill({ contentType: 'application/json', body: JSON.stringify(outline) }) })
     await page.getByRole('tab', { name: '原文', exact: true }).click()
     await page.getByRole('tab', { name: '字段说明', exact: true }).click()
-    await expect(page.locator('.cf-field')).toHaveCount(3)
+    await expect(page.locator('.cf-field')).toHaveCount(5)
     await expect(page.locator('.cf-field', { hasText: 'extra' })).toContainText('必填 · 可重复')
+    await expect(page.locator('.cf-field', { hasText: 'log_level' })).toContainText('global.')
+    await expect(page.locator('.cf-field', { hasText: 'upstream' })).toContainText('dns.')
+    await expect(page.locator('.cf-field', { hasText: 'subscription' })).toContainText('subscription')
+    await expect(page.locator('.cf-field__name').filter({ hasText: /^node$/ })).toBeVisible()
+    await expect(page.locator('.desktop-nav a.nav-active')).toContainText('配置文件')
     await page.getByLabel('搜索字段').fill('日志级别')
     await expect(page.locator('.cf-field')).toHaveCount(1)
     await expect(page.locator('.cf-field')).toContainText('log_level')
@@ -866,6 +917,11 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '备份现在的配置', exact: true }).click()
     const editorSheet = page.getByRole('dialog', { name: '备份现在的配置' })
     await expect(editorSheet).toBeVisible()
+    // 只有磁盘外自动补的默认 DNS，不算用户改动：备份框不提示会丢掉修改
+    await expect(editorSheet).not.toContainText('不含还没保存')
+    await expect(editorSheet.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0)
+    await expect(editorSheet.getByLabel('备注')).toHaveJSProperty('tagName', 'TEXTAREA')
+    await expect(editorSheet.getByLabel('备注')).toHaveAttribute('maxlength', '500')
     await editorSheet.getByRole('button', { name: '保存', exact: true }).click()
     await expect(editorSheet).toContainText('请填写名称')
     await editorSheet.getByLabel('名称').fill('E2E 已命名配置')
@@ -899,9 +955,10 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.locator('.bk-row', { hasText: 'e2e-import' })).toBeVisible()
 
     await page.locator('.bk-row', { hasText: 'E2E 批量配置' }).getByRole('button', { name: '对比', exact: true }).click()
-    const versionSheet = page.getByRole('dialog', { name: '对比存档' })
+    const versionSheet = page.getByRole('dialog', { name: '对比备份' })
     await expect(versionSheet).toContainText('配置相同，只是分流规则或 DNS 的方案不同，恢复会一起换回来。')
-    await versionSheet.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await expect(versionSheet.getByRole('button', { name: '关闭', exact: true })).toHaveCount(1)
+    await versionSheet.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(versionSheet).toHaveCount(0)
 
     // 草稿有修改时恢复必须先确认；取消后草稿和面板都保留
@@ -911,11 +968,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await editor.fill(`${originalRaw}\n# 待恢复草稿\n`)
     await page.getByRole('tab', { name: '备份', exact: true }).click()
     await expect(page.locator('.cf-save-dock')).toContainText('已修改')
+    // 有真正未保存的修改时，备份对话框才提示
+    await page.getByRole('button', { name: '备份现在的配置', exact: true }).click()
+    const dirtyEditorSheet = page.getByRole('dialog', { name: '备份现在的配置' })
+    await expect(dirtyEditorSheet).toContainText('不含还没保存的 1 处修改')
+    await dirtyEditorSheet.getByRole('button', { name: '取消', exact: true }).click()
     const changedRow = page.locator('.bk-row', { hasText: 'E2E 改动配置' })
     await changedRow.getByRole('button', { name: '对比', exact: true }).click()
-    const compareSheet = page.getByRole('dialog', { name: '对比存档' })
+    const compareSheet = page.getByRole('dialog', { name: '对比备份' })
     await expect(compareSheet).toContainText('当前配置删除')
-    await expect(compareSheet).toContainText('这份存档新增')
+    await expect(compareSheet).toContainText('这份备份新增')
     await compareSheet.getByRole('button', { name: '恢复并重载', exact: true }).click()
     const restoreConfirm = page.getByRole('alertdialog')
     await expect(restoreConfirm).toContainText('恢复后，还没保存的')
@@ -927,10 +989,10 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(editor).toHaveValue(/# 待恢复草稿/)
     await page.getByRole('tab', { name: '备份', exact: true }).click()
     await page.locator('.bk-row', { hasText: 'E2E 改动配置' }).getByRole('button', { name: '对比', exact: true }).click()
-    await page.getByRole('dialog', { name: '对比存档' }).getByRole('button', { name: '恢复并重载', exact: true }).click()
+    await page.getByRole('dialog', { name: '对比备份' }).getByRole('button', { name: '恢复并重载', exact: true }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '恢复并重载', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: '对比存档' })).toHaveCount(0)
-    await expect(page.locator('.cf-list-notice')).toContainText('配置已恢复并完成无损重载')
+    await expect(page.getByRole('dialog', { name: '对比备份' })).toHaveCount(0)
+    await expect(page.locator('.cf-list-notice')).toContainText('已恢复并重载')
     await page.getByRole('tab', { name: '原文', exact: true }).click()
     await expect(editor).toHaveValue(originalRaw)
     await page.getByRole('tab', { name: '备份', exact: true }).click()
@@ -939,14 +1001,15 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '更多备份操作', exact: true }).click()
     await page.getByRole('menuitem', { name: '选择多份删除', exact: true }).click()
     await expect(page.locator('.bk-all')).toContainText('全选')
+    await expect(page.locator('.bk-all')).not.toContainText('已选')
     await page.locator('.bk-all input[type=checkbox]').check()
     const selectedCount = await page.locator('.bk-row .bk-check:checked').count()
     expect(selectedCount).toBeGreaterThan(1)
     await page.getByRole('button', { name: `删除 ${selectedCount} 份`, exact: true }).click()
     const deleteDialog = page.getByRole('alertdialog')
-    await expect(deleteDialog).toContainText(`将删除已选择的 ${selectedCount} 份配置存档`)
+    await expect(deleteDialog).toContainText(`将删除已选择的 ${selectedCount} 份备份`)
     await deleteDialog.getByRole('button', { name: `删除 ${selectedCount} 份`, exact: true }).click()
-    await expect(page.getByText('还没有配置存档')).toBeVisible()
+    await expect(page.getByText('还没有备份')).toBeVisible()
     await page.unroute('**/api/v1/config/backups**')
   })
 
@@ -1993,14 +2056,17 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.route('**/api/v1/config/backups', (route) => route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify([{
-        id: 'mobile-e2e', name: '手机端存档', note: '验证长备注在窄屏内正常换行',
+        id: 'mobile-e2e', name: '手机端备份', note: '验证长备注在窄屏内正常换行',
         createdAt: '2026-07-30T00:00:00Z', hash: '0123456789abcdef', size: 4096, sourcePath: '/etc/dae/config.dae', dnsVersions: 0, routingVersions: 0,
       }]),
     }))
     await page.goto('/config/backups')
-    const mobileBackups = page.locator('.bk-row', { hasText: '手机端存档' })
+    const mobileBackups = page.locator('.bk-row', { hasText: '手机端备份' })
     await expect(mobileBackups).toBeVisible()
     await expect(mobileBackups).toContainText('验证长备注在窄屏内正常换行')
+    const mobileBackupAdd = page.getByRole('button', { name: '备份现在的配置', exact: true })
+    expect(await mobileBackupAdd.evaluate((element) => getComputedStyle(element).borderTopWidth)).not.toBe('0px')
+    await expect(page.locator('.shell-section-tabs').getByRole('tab', { name: '配置文件', exact: true })).toHaveAttribute('aria-selected', 'true')
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await page.getByRole('button', { name: '更多备份操作', exact: true }).click()
@@ -2048,13 +2114,13 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       contentType: 'application/json',
       body: JSON.stringify({
         version: 'mobile-e2e',
-        leaves: ['string', 'map[string]string'],
+        leaves: ['string', 'bool', 'config.KeyableString'],
         structure: [{
           name: 'Routing', mapping: 'routing', desc: '路由设置',
           structure: [{
             name: 'DomainResolver',
             mapping: 'routing_domain_resolver_with_a_very_long_mapping_name',
-            type: 'map[string]string',
+            type: 'config.KeyableString',
             desc: longDescription,
             defaultValue: 'https://resolver.example.com/dns-query?client=mobile-with-a-very-long-identifier',
           }],
@@ -2064,6 +2130,15 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.goto('/config/fields')
     const schemaDescription = page.locator('.cf-field__desc').filter({ hasText: longDescription })
     await expect(schemaDescription).toHaveText(longDescription)
+    await expect(page.locator('.shell-section-tabs')).toBeVisible()
+    await expect(page.locator('.shell-section-tabs').getByRole('tab', { name: '配置文件', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('.mobile-nav a[aria-current="page"]')).toContainText('配置')
+    const searchBox = await page.locator('.cf-search').boundingBox()
+    const sectionBox = await page.locator('.cf-section').boundingBox()
+    expect(searchBox && sectionBox).toBeTruthy()
+    expect(Math.abs(searchBox!.y - sectionBox!.y)).toBeLessThanOrEqual(1)
+    expect(sectionBox!.width).toBeGreaterThan(110)
+    expect(sectionBox!.width).toBeLessThan(130)
     expect(await schemaDescription.evaluate((element) => {
       const style = getComputedStyle(element)
       return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight)
@@ -2076,10 +2151,35 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.goto('/config')
     const mobileEditor = page.locator('.cf-input')
     const mobileOriginal = await mobileEditor.inputValue()
+    const mobileSavebar = page.locator('.cf-save-dock .ui-savebar')
     await mobileEditor.fill(`${mobileOriginal}\n# 手机保存栏\n`)
-    await expect(page.locator('.cf-save-dock .ui-savebar')).toBeVisible()
+    await expect(mobileSavebar).toBeVisible()
+    const normalBar = await mobileSavebar.evaluate((element) => {
+      const parts = [...element.children].map((child) => child.getBoundingClientRect())
+      return { tops: parts.map((box) => box.top), height: element.getBoundingClientRect().height }
+    })
+    expect(normalBar.tops).toHaveLength(2)
+    expect(Math.abs(normalBar.tops[0] - normalBar.tops[1])).toBeLessThanOrEqual(1)
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+
+    await mobileEditor.evaluate((element) => {
+      const field = element as HTMLTextAreaElement
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    })
+    for (let index = 0; index < 25; index += 1) await page.keyboard.press('Enter')
+    await page.keyboard.type('# 手机末尾')
+    await expect(mobileSavebar).toContainText('已修改')
+    const mobileGeometry = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.cf-code__row')]
+      const last = rows.at(-1)?.getBoundingClientRect()
+      const bar = document.querySelector('.cf-save-dock .ui-savebar')?.getBoundingClientRect()
+      const field = document.querySelector<HTMLTextAreaElement>('.cf-input')
+      return { lastBottom: last?.bottom ?? 0, barTop: bar?.top ?? 0, ended: field?.value.endsWith('# 手机末尾') ?? false }
+    })
+    expect(mobileGeometry.ended).toBe(true)
+    expect(mobileGeometry.lastBottom).toBeLessThanOrEqual(mobileGeometry.barTop + 0.5)
     await mobileEditor.fill(mobileOriginal)
     await expect(page.locator('.cf-save-dock .ui-savebar')).toHaveCount(0)
 

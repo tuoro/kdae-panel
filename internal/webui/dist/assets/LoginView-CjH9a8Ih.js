@@ -1,0 +1,1 @@
+import{Qr as e,Rr as t,jr as n}from"./index-BLHPTWhU.js";import{t as r}from"./AuthForm-Jac3_L56.js";var i=t({__name:`LoginView`,setup(t){return(t,i)=>(e(),n(r,{mode:`login`}))}});export{i as default};

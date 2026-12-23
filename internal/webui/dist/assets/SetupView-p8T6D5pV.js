@@ -1,1 +1,0 @@
-import{Qr as e,Rr as t,jr as n}from"./index-KGNUAMsQ.js";import{t as r}from"./AuthForm-Dxs3lddI.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(e(),n(r,{mode:`setup`}))}});export{i as default};

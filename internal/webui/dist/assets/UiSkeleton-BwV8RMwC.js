@@ -1,1 +1,0 @@
-import{Nr as e,Qr as t,Rr as n,Tr as r,ei as i}from"./index-KGNUAMsQ.js";var a=[`aria-label`],o=n({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(n){return(o,s)=>(t(),e(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":n.label},[(t(!0),e(r,null,i(n.lines,n=>(t(),e(`i`,{key:n,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};
