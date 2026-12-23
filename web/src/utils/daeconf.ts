@@ -267,38 +267,39 @@ export function parseEntries(text: string, section: Section): Entry[] {
 /** 按节名读取内容；节不存在时返回空集而不是 null，调用方无需分支。 */
 export function readSection(text: string, name: string): SectionContents {
   const section = findSection(text, name)
-  return section ? parseSection(text, section) : { entries: [], unparsedLines: 0 }
+  return section ? parseSection(text, section) : { entries: [], unparsed: [] }
 }
 
 export interface SectionContents {
   entries: Entry[]
-  /** 无法安全归类为条目、因而未出现在上面列表中的非空行数。 */
-  unparsedLines: number
+  /** 无法安全归类为条目、因而未出现在上面列表中的非空行，记行首位置。 */
+  unparsed: number[]
 }
 
-/** 解析节内容,同时报告有多少非空行没能被安全解析,便于界面如实说明。 */
+/** 解析节内容,同时报告哪些非空行没能被安全解析,便于界面如实说明。 */
 export function parseSection(text: string, section: Section): SectionContents {
   const masked = maskWithSpans(text)
   const entries: Entry[] = []
-  let unparsedLines = 0
+  const unparsed: number[] = []
   let danglingTag: string | null = null
+  let danglingStart = 0
   for (const line of linesOf(masked, section)) {
     const content = masked.text.slice(line.start, line.end)
     if (content.trim() === '') continue
     if (!line.editable) {
       // 跨行字符串或块注释穿过的行:归到未解析计数,而不是当作不存在
-      if (danglingTag === null) unparsedLines += 1
+      if (danglingTag === null) unparsed.push(line.start)
       danglingTag = null
       continue
     }
     const push = (tag: string | null, raw: string, editable: boolean) => {
       const value = unquote(raw)
-      if (value === '') unparsedLines += 1
+      if (value === '') unparsed.push(line.start)
       else entries.push({ tag, value, editable, lineStart: line.start, lineEnd: line.end })
     }
     if (danglingTag !== null) {
       const rawValue = singleToken(masked.text, line.start, line.end)
-      if (rawValue === null) unparsedLines += 1
+      if (rawValue === null) unparsed.push(line.start)
       else push(danglingTag, rawValue, false)
       danglingTag = null
       continue
@@ -306,25 +307,26 @@ export function parseSection(text: string, section: Section): SectionContents {
     const colon = topLevelColon(content)
     if (colon < 0) {
       const rawValue = singleToken(masked.text, line.start, line.end)
-      if (rawValue === null) unparsedLines += 1
+      if (rawValue === null) unparsed.push(line.start)
       else push(null, rawValue, true)
       continue
     }
     const rawTag = singleToken(masked.text, line.start, line.start + colon)
     if (rawTag === null) {
-      unparsedLines += 1
+      unparsed.push(line.start)
       continue
     }
     if (content.slice(colon + 1).trim() === '') {
       danglingTag = unquote(rawTag)
+      danglingStart = line.start
       continue
     }
     const rawValue = singleToken(masked.text, line.start + colon + 1, line.end)
-    if (rawValue === null) unparsedLines += 1
+    if (rawValue === null) unparsed.push(line.start)
     else push(unquote(rawTag), rawValue, true)
   }
-  if (danglingTag !== null) unparsedLines += 1
-  return { entries, unparsedLines }
+  if (danglingTag !== null) unparsed.push(danglingStart)
+  return { entries, unparsed }
 }
 
 /** 引号外的第一个冒号,即 `ID ':' 值` 的分隔符。 */

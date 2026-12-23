@@ -1,6 +1,6 @@
 import { getJSON, putJSON } from '../api/client'
 import type { ConfigDocument, ConfigSaveResult } from '../types/api'
-import { applyGlobalChanges, readGlobalState } from './global'
+import { readGlobal, setGlobal } from './global'
 
 export const DAE_LOG_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'] as const
 export type DaeLogLevel = typeof DAE_LOG_LEVELS[number]
@@ -26,15 +26,13 @@ export function logLevelBelow(current: string | undefined, required: string | un
 
 /** 读取配置中的实际级别；未声明时采用 dae 的默认值 info。 */
 export function readDaeLogLevel(content: string): DaeLogLevel | null {
-  const state = readGlobalState(content)
-  if (state.duplicateKeys.has('log_level') || state.invalidKeys.has('log_level')) return null
-  const value = state.values.log_level
-  if (value === null) return 'info'
-  return typeof value === 'string' && levelSet.has(value) ? value as DaeLogLevel : null
+  const item = readGlobal(content).items.get('log_level')
+  if (!item) return 'info'
+  return item.value !== null && levelSet.has(item.value) ? item.value as DaeLogLevel : null
 }
 
 export function replaceDaeLogLevel(content: string, level: DaeLogLevel): string {
-  return applyGlobalChanges(content, [{ key: 'log_level', value: level }])
+  return setGlobal(content, 'log_level', level)
 }
 
 export async function loadDaeLogLevel(): Promise<DaeLogLevel | null> {

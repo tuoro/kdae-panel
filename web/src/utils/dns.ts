@@ -349,10 +349,10 @@ function blankSections(text: string, sections: Section[]): string {
   return output.join('')
 }
 
-function directEntries(body: string, sections: Section[]): { entries: Entry[]; unparsedLines: number } {
+function directEntries(body: string, sections: Section[]): { entries: Entry[]; unparsed: number[] } {
   const wrapper = `dns {\n${blankSections(body, sections)}\n}`
   const section = findSection(wrapper, 'dns')
-  return section ? parseSection(wrapper, section) : { entries: [], unparsedLines: 0 }
+  return section ? parseSection(wrapper, section) : { entries: [], unparsed: [] }
 }
 
 function occurrence(sections: Section[], name: string): Section | null {
@@ -365,7 +365,7 @@ function childEntries(body: string, section: Section | null, label: string, issu
     issues.push(`${label} 中包含嵌套块`)
   }
   const parsed = parseSection(body, section)
-  if (parsed.unparsedLines > 0) issues.push(`${label} 中有 ${parsed.unparsedLines} 行无法结构化解析`)
+  if (parsed.unparsed.length > 0) issues.push(`${label} 中有 ${parsed.unparsed.length} 行无法结构化解析`)
   if (parsed.entries.some((entry) => !entry.editable)) issues.push(`${label} 中包含跨行条目`)
   return parsed.entries
 }
@@ -485,7 +485,7 @@ export function readDNSState(text: string): DNSState {
   }
 
   const scalar = directEntries(body, sections)
-  if (scalar.unparsedLines > 0) issues.push(`DNS 基础设置中有 ${scalar.unparsedLines} 行无法结构化解析`)
+  if (scalar.unparsed.length > 0) issues.push(`DNS 基础设置中有 ${scalar.unparsed.length} 行无法结构化解析`)
   const scalarEntries = uniqueEntries(scalar.entries, 'DNS 字段', issues)
   for (const entry of scalarEntries.values()) {
     if (entry.tag) configured.add(entry.tag)

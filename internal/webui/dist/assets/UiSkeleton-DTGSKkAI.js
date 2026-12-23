@@ -1,0 +1,1 @@
+import{Ar as e,Fr as t,Sr as n,Yr as r,Zr as i}from"./index-DmmYB699.js";var a=[`aria-label`],o=t({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(t){return(o,s)=>(r(),e(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":t.label},[(r(!0),e(n,null,i(t.lines,t=>(r(),e(`i`,{key:t,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};

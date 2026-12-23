@@ -1,0 +1,1 @@
+import{Fr as e,Or as t,Yr as n}from"./index-DmmYB699.js";import{t as r}from"./AuthForm-DHMvI8FK.js";var i=e({__name:`SetupView`,setup(e){return(e,i)=>(n(),t(r,{mode:`setup`}))}});export{i as default};

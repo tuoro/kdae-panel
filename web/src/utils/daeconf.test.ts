@@ -358,12 +358,12 @@ describe('parseSection 的未解析行计数', () => {
     ].join('\n')
     const parsed = parseSection(text, findSection(text, 'node')!)
     expect(parsed.entries.map((entry) => entry.tag)).toEqual(['a'])
-    expect(parsed.unparsedLines).toBe(4)
+    expect(parsed.unparsed.length).toBe(4)
   })
 
   it('规整配置没有未解析行', () => {
-    expect(parseSection(SAMPLE, findSection(SAMPLE, 'node')!).unparsedLines).toBe(0)
-    expect(parseSection(SAMPLE, findSection(SAMPLE, 'subscription')!).unparsedLines).toBe(0)
+    expect(parseSection(SAMPLE, findSection(SAMPLE, 'node')!).unparsed).toEqual([])
+    expect(parseSection(SAMPLE, findSection(SAMPLE, 'subscription')!).unparsed).toEqual([])
   })
 })
 

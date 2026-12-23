@@ -14,6 +14,7 @@ import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
 import UiNumber from '../components/ui/UiNumber.vue'
 import UiChip from '../components/ui/UiChip.vue'
+import UiSwitch from '../components/ui/UiSwitch.vue'
 import UiSheet from '../components/ui/UiSheet.vue'
 import UiSaveBar from '../components/ui/UiSaveBar.vue'
 import { useConfirm } from '../composables/useConfirm'
@@ -50,11 +51,12 @@ const demoDiagnostics: DiagnosticItem[] = [
   { id: 'service', category: '服务', title: 'dae 服务', level: 'ok', summary: '服务运行正常', details: ['状态：active/running'] },
 ]
 const menuItems: UiMenuItem[] = [
-  { value: 'restart', label: '重启' },
+  { value: 'restart', label: '重启', description: '重新加载当前配置' },
   { value: 'suspend', label: '暂停' },
   { value: 'stop', label: '停止', danger: true },
 ]
 const menuPicked = ref('')
+const switches = ref([false, true])
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
 function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
@@ -220,6 +222,22 @@ async function openConfirm() {
       <UiSheet :open="sheetOpen" label="示例底部面板" @close="sheetOpen = false">
         <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
       </UiSheet>
+    </section>
+    <section class="ui-kit__section">
+      <h2>开关与设置行</h2>
+      <div class="ui-setrows">
+        <div v-for="on in [true, false]" :key="String(on)" class="ui-setrow ui-setrow--switch">
+          <div class="ui-setrow__label"><span>开关<i v-if="!on" class="ui-dot ui-dot--ink" aria-hidden="true" /></span><small>{{ on ? '没改过的写「默认」。' : '改过的名字后面有墨点。' }}</small></div>
+          <div class="ui-setrow__control"><UiSwitch v-model="switches[Number(on)]!" label="开关" /><small v-if="on">默认</small></div>
+        </div>
+        <div class="ui-setrow">
+          <div class="ui-setrow__label"><span>短框</span><small>写错时框变红，原因在框下面。</small></div>
+          <div class="ui-setrow__control">
+            <label class="ui-input ui-setrow__short"><input type="text" value="abc" aria-label="短框" aria-invalid="true"></label>
+            <p class="ui-field-error">没有写进配置：要写成 30s、500ms、1m30s 这样的时间</p>
+          </div>
+        </div>
+      </div>
     </section>
     <section class="ui-kit__section">
       <h2>保存栏</h2>

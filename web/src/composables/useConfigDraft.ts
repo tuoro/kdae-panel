@@ -41,9 +41,9 @@ export function useConfigDraft() {
     return disk !== undefined && !findSection(disk, 'dns') && Boolean(findSection(content.value, 'dns'))
   })
   const unparsedLines = computed(
-    () => readSection(content.value, 'global').unparsedLines
-      + readSection(content.value, 'node').unparsedLines
-      + readSection(content.value, 'subscription').unparsedLines,
+    () => readSection(content.value, 'global').unparsed.length
+      + readSection(content.value, 'node').unparsed.length
+      + readSection(content.value, 'subscription').unparsed.length,
   )
 
   watch(content, () => {
