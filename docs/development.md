@@ -42,8 +42,6 @@ make vuln             # govulncheck
 
 改动前端依赖后，先 `rm -rf web/node_modules web/*.tsbuildinfo` 再 `npm ci --prefix web` 复验。`vue-tsc -b` 是增量构建，`npm install` 又不会删除已移除的包，两者叠加可能让本地类型检查用旧状态通过，到 CI 才失败。
 
-`@types/katex` 在源码里搜不到引用，但 naive-ui 的类型定义依赖它，不能删。
-
 ## 端到端测试
 
 e2e 用真实浏览器访问真实面板，`systemctl`、`dae`、`journalctl` 由桩程序代替。
@@ -61,10 +59,10 @@ npm test
 
 **e2e 不会自动重新构建面板。** 改了前端之后，要先重新构建 `web` 并重新执行上面第一条 `go build`，否则测试跑的仍是旧界面。
 
-README 的截图由 e2e 生成：
+README 的截图对着一个有数据的面板拍，画面会公开，里面只能是演示数据：
 
 ```bash
-UPDATE_README_SCREENSHOTS=true npm test
+PANEL_USER=… PANEL_PASSWORD=… node screenshots.mjs http://127.0.0.1:2023
 ```
 
 ## 发布
