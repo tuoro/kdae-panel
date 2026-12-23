@@ -133,6 +133,10 @@ async function submit(): Promise<void> {
         </p>
       </template>
 
+      <p v-else-if="auth.expired" class="ui-notice" role="alert">
+        <TriangleAlert :size="16" aria-hidden="true" /><span>登录已过期，请重新登录。</span>
+      </p>
+
       <form v-if="!isSetup || setupReady" class="auth-form" novalidate @submit.prevent="submit">
         <div v-for="field in fields" :key="field.key" class="auth-field">
           <label :for="`auth-${field.key}`">{{ field.label }}</label>

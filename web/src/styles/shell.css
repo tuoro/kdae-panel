@@ -7,8 +7,7 @@
   --main-w: calc(1280px + var(--s-6) * 2);
   --frame-inset: max(0px, (100vw - var(--side-w) - var(--main-w)) / 2);
 }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.app-shell { min-height: 100dvh; color: var(--l-ink); background: var(--l-canvas); font-family: var(--f-body); font-size: var(--t-3); line-height: var(--lh-base); }
+.app-shell { min-height: 100dvh; }
 .skip-link { position: fixed; top: var(--s-2); left: var(--s-4); z-index: 100; padding: var(--s-2) var(--s-4); color: var(--l-canvas); background: var(--l-ink); border-radius: var(--r-2); transform: translateY(-180%); }
 .skip-link:focus { transform: none; }
 .app-header { position: sticky; top: 0; z-index: 40; min-height: var(--app-header-height); display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 0 var(--s-3); background: var(--l-surface); border-bottom: 1px solid var(--l-hair); }
@@ -53,6 +52,7 @@
 .account-popover > button::before { position: absolute; top: calc(var(--s-2) * -1); right: calc(var(--s-2) * -1); left: calc(var(--s-2) * -1); height: calc(var(--s-1) / 4); background: var(--l-hair); content: ''; }
 .account-popover > button:hover:not(:disabled) { background: var(--l-sunk); }
 .account-popover > button:disabled { cursor: not-allowed; opacity: .42; }
+.account-popover > .ui-field-error { margin-top: var(--s-1); padding-inline: var(--s-2); }
 .workspace { min-height: 100dvh; min-width: 0; display: flex; flex-direction: column; }
 .workspace__main { width: 100%; max-width: var(--main-w); flex: 1 1 auto; min-width: 0; margin: 0 auto; padding: var(--s-4) var(--s-4) calc(var(--mobile-nav-height) + var(--s-6)); }
 .workspace__main:focus { outline: none; }
@@ -88,7 +88,6 @@
   .account-popover { width: 210px; }
   .workspace__main { padding: var(--s-6) var(--s-6) var(--s-7); scroll-margin-top: 0; }
   .mobile-nav, .shell-section-tabs { display: none; }
-  .page-toolbar { flex-wrap: wrap; }
 }
 @media (max-width: 640px) {
   .account-popover > button { min-height: var(--h-touch); }

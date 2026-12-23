@@ -99,7 +99,7 @@ onMounted(() => { void load() })
 
 <template>
   <div class="cf-shell">
-    <div v-if="loadError" class="page-stack cf-load-failed">
+    <div v-if="loadError" class="cf-page cf-load-failed">
       <UiPageHeader title="配置" />
       <UiCard flush>
         <UiEmpty :icon="TriangleAlert" title="读取配置失败" :desc="loadError">

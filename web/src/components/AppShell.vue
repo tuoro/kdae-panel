@@ -5,13 +5,14 @@ import {
   ArrowRightLeft, Bell, Cpu, FileText, GitBranch, Globe,
   LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
 import { useAuthStore } from '../stores/auth'
 import { panelUpdateKey, usePanelUpdate } from '../composables/usePanelUpdate'
 import { panelReleaseUrl } from '../utils/panelUpdate'
+import { setTheme, theme, THEMES, type Theme } from '../utils/theme'
 import BrandMark from './BrandMark.vue'
+import UiMenu, { type UiMenuItem } from './ui/UiMenu.vue'
 import UiTabs, { type UiTabItem } from './ui/UiTabs.vue'
 
 type NavItem = { to: string; label: string; icon: Component }
@@ -21,7 +22,6 @@ type SectionGroup = NavGroup & { icon: Component }
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const message = useMessage()
 
 const mainItems: NavItem[] = [
   { to: '/', label: '概览', icon: LayoutGrid },
@@ -73,7 +73,11 @@ function isMobileCurrent(item: (typeof mobileNav)[number]): boolean {
   return item.section ? activeSection.value?.label === item.section : item.to === currentTo.value
 }
 
+const themeItems = computed<UiMenuItem[]>(() => THEMES.map((item) => ({ ...item, checked: item.value === theme.value })))
+const themeIcon = computed(() => THEMES.find((item) => item.value === theme.value)!.icon)
+
 const signingOut = ref(false)
+const signOutError = ref('')
 const panelUpdate = usePanelUpdate()
 provide(panelUpdateKey, panelUpdate)
 const { payload: updatePayload, view: updateView } = panelUpdate
@@ -83,13 +87,13 @@ function closePopovers(): void {
 }
 
 async function logout(): Promise<void> {
-  closePopovers()
   signingOut.value = true
+  signOutError.value = ''
   try {
     await auth.logout()
     await router.replace({ name: 'login' })
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '退出登录失败')
+    signOutError.value = `退出失败：${(error as Error).message}`
   } finally {
     signingOut.value = false
   }
@@ -97,12 +101,9 @@ async function logout(): Promise<void> {
 
 async function handleExpired(): Promise<void> {
   if (!auth.authenticated) return
-  auth.clearSession()
+  auth.clearSession(true)
   closePopovers()
   await router.replace({ name: 'login' })
-  await nextTick()
-  message.destroyAll()
-  message.warning('登录会话已过期，请重新登录')
 }
 
 watch(() => currentNavItem.value?.label, (label) => {
@@ -153,6 +154,9 @@ onBeforeUnmount(() => {
               </div>
             </section>
           </div>
+          <UiMenu :items="themeItems" label="外观" trigger-class="header-button" @select="setTheme($event as Theme)">
+            <component :is="themeIcon" :size="18" aria-hidden="true" />
+          </UiMenu>
           <div class="account-center">
             <button
               class="header-button account-button" type="button" :aria-label="`账户：${username}`" :title="`账户：${username}`"
@@ -166,6 +170,7 @@ onBeforeUnmount(() => {
               <button type="button" :disabled="signingOut" @click="logout">
                 <LogOut :size="16" aria-hidden="true" />{{ signingOut ? '正在退出' : '退出登录' }}
               </button>
+              <p v-if="signOutError" class="ui-field-error" role="alert">{{ signOutError }}</p>
             </section>
           </div>
         </div>

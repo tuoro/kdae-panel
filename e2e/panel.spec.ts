@@ -13,73 +13,6 @@ const NODE_LINKS = [
   'ss://YWVzLTI1Ni1nY206ZGVtbw@sg1.example.com:8388#SG-01',
   'vless://00000000-0000-4000-8000-000000000001@us1.example.com:443?security=reality#US-01',
 ].join('\n')
-const UPDATE_SCREENSHOTS = process.env.UPDATE_README_SCREENSHOTS === 'true'
-
-async function capture(page: import('@playwright/test').Page, name: string, width: number, height: number) {
-  if (!UPDATE_SCREENSHOTS) return
-  await page.setViewportSize({ width, height })
-  await page.evaluate(() => {
-    window.scrollTo(0, 0)
-    document.scrollingElement?.scrollTo(0, 0)
-  })
-  await expect(page.locator('.n-message:visible')).toHaveCount(0, { timeout: 6_000 })
-  await page.screenshot({
-    path: join(here, '..', 'docs', 'screenshots', name),
-    animations: 'disabled',
-  })
-}
-
-async function maskConfigPathForScreenshot(route: import('@playwright/test').Route) {
-  if (route.request().method() !== 'GET') return route.continue()
-  const response = await route.fetch()
-  const body = await response.json()
-  await route.fulfill({
-    response,
-    json: { ...body, path: '/etc/dae/config.dae' },
-  })
-}
-
-async function mockInstalledGeoForScreenshot(route: import('@playwright/test').Route) {
-  if (route.request().method() !== 'GET') return route.continue()
-  const response = await route.fetch()
-  const body = await response.json()
-  const files = body.status.files.map((file: { name: string }) => ({
-    ...file,
-    present: true,
-    path: `/etc/dae/${file.name}`,
-    targetPath: `/etc/dae/${file.name}`,
-    size: file.name === 'geoip.dat' ? 24_371_200 : 47_923_712,
-    modTime: '2026-08-01T08:00:00Z',
-    shadowed: [],
-  }))
-  await route.fulfill({
-    response,
-    json: {
-      ...body,
-      status: {
-        ...body.status,
-        files,
-        targetDir: '/etc/dae',
-        managed: {
-          source: 'loyalsoldier',
-          repositories: ['Loyalsoldier/geoip', 'Loyalsoldier/v2ray-rules-dat'],
-          tag: '20260801',
-          updatedAt: '2026-08-01T08:00:00Z',
-        },
-        problem: undefined,
-        warnings: [],
-        serviceState: 'active',
-      },
-    },
-  })
-}
-
-async function clickVisibleOption(page: import('@playwright/test').Page, text: string) {
-  const option = page.locator('.n-base-select-option:visible', { hasText: text })
-  await option.waitFor({ state: 'visible' })
-  // Naive UI 的选项会随下拉动画移动，DOM 点击可避免 Playwright 在稳定性等待期间错过它。
-  await option.evaluate((element) => (element as HTMLElement).click())
-}
 
 async function expectCardsAligned(locator: import('@playwright/test').Locator) {
   await expect.poll(async () => {
@@ -97,26 +30,17 @@ async function expectCardsAligned(locator: import('@playwright/test').Locator) {
   }).toBeLessThanOrEqual(1)
 }
 
-async function expectColumnsAligned(locator: import('@playwright/test').Locator) {
-  await expect.poll(async () => {
-    const bottoms = await locator.evaluateAll((columns) => columns.map((column) => column.getBoundingClientRect().bottom))
-    if (bottoms.length < 2) return Number.POSITIVE_INFINITY
-    return Math.max(...bottoms) - Math.min(...bottoms)
-  }).toBeLessThanOrEqual(1)
-}
-
 // 一条链路走完初始化 → 概览 → 编排保存 → 退出重登：
 // 这是唯一同时压到路由守卫、CSRF、配置事务与 dae 校验桩的测试，
 // 步骤之间共享账号与磁盘状态，因此收在一个用例里按序执行。
 test('首次初始化到编排保存的完整链路', async ({ page }) => {
-  test.setTimeout(UPDATE_SCREENSHOTS ? 150_000 : 120_000)
+  test.setTimeout(120_000)
   await test.step('通过一次性链接初始化管理员', async () => {
     await page.goto('/setup#bootstrap=e2e-bootstrap')
     await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg')
     expect((await page.request.get('/favicon.svg')).status()).toBe(200)
     await expect(page.getByRole('heading', { name: '创建管理员', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '完成初始化' })).toBeVisible()
-    await capture(page, 'setup.png', 1600, 900)
     const password = page.getByPlaceholder('至少 12 个字符')
     await password.focus()
     await page.getByRole('button', { name: '显示密码', exact: true }).click()
@@ -456,16 +380,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(saved).toContain("alidns: 'udp://1.1.1.1:53'")
     expect(saved).toContain('node(name_keyword:hk) -> alidns')
 
-    await capture(page, 'orchestration.png', 1600, 1120)
-    const capabilityPattern = '**/api/v1/dae/capabilities'
-    const maskCapabilityPath = async (route: import('@playwright/test').Route) => {
-      const response = await route.fetch()
-      const body = await response.json()
-      await route.fulfill({ response, json: { ...body, binary: '/usr/bin/dae' } })
-    }
-    if (UPDATE_SCREENSHOTS) {
-      await page.route(capabilityPattern, maskCapabilityPath)
-    }
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
     const header = page.locator('.ui-ph')
@@ -494,7 +408,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(header).toContainText('运行中')
     await expect(page.getByRole('button', { name: '重载完成' })).toBeVisible()
     await page.getByRole('button', { name: '无损重载' }).waitFor()
-    await capture(page, 'dashboard.png', 1600, 900)
     await page.setViewportSize({ width: 390, height: 844 })
     const actions = page.locator('.ui-ph__actions')
     await expect(actions.getByRole('button', { name: '无损重载' })).toHaveClass(/ui-btn--secondary/)
@@ -508,15 +421,9 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(horizontalOverflow).toBeLessThanOrEqual(1)
     await page.setViewportSize({ width: 1600, height: 900 })
-    if (UPDATE_SCREENSHOTS) {
-      await page.unroute(capabilityPattern, maskCapabilityPath)
-    }
   })
 
   await test.step('配置文件页：保存栏状态、差异、错误行、页签保留、重定向与字段说明', async () => {
-    if (UPDATE_SCREENSHOTS) {
-      await page.route('**/api/v1/config', maskConfigPathForScreenshot)
-    }
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/config')
     await expect(page.getByRole('heading', { name: '配置文件', level: 1, exact: true })).toBeVisible()
@@ -695,7 +602,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '重新探测', exact: true }).click()
     await expect.poll(() => outlineCalls).toBeGreaterThan(1)
     await page.unroute('**/api/v1/dae/outline')
-    await capture(page, 'schema.png', 1600, 1120)
 
     await page.route('**/api/v1/config', (route) => {
       if (route.request().method() !== 'GET') return route.continue()
@@ -709,7 +615,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page).toHaveURL(/\/config\/backups$/)
     await page.goto('/schema')
     await expect(page).toHaveURL(/\/config\/fields$/)
-    if (UPDATE_SCREENSHOTS) await page.unroute('**/api/v1/config', maskConfigPathForScreenshot)
   })
 
   await test.step('配置备份：命名导入导出、对比恢复、丢弃草稿确认和批量删除', async () => {
@@ -1531,7 +1436,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(order).toEqual(['v2.0.0', 'v1.8.0', 'v1.7.2', 'v1.9.0'])
     const row = page.locator('.cf-row.sr').filter({ hasText: 'v1.9.0' })
     await expect(row.getByText('已下载')).toBeVisible()
-    await capture(page, 'versions.png', 1600, 1120)
     for (const width of [320, 390, 641, 900, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
@@ -2054,7 +1958,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(logRows).toHaveCount(2)
     await levelGroup.getByRole('button', { name: '全部', exact: true }).click()
     await expect(logRows).toHaveCount(8)
-    await capture(page, 'logs.png', 1600, 900)
     await page.unroute('**/api/v1/logs?*')
   })
 
@@ -2088,7 +1991,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(page.getByText('路径：/etc/dae/config.dae')).toBeVisible()
     await page.getByText('当前配置', { exact: true }).click()
     await expect(page.getByText('路径：/etc/dae/config.dae')).toBeHidden()
-    await capture(page, 'diagnostics.png', 1600, 1120)
   })
 
   await test.step('移动端导航、核心列表与编辑器使用独立布局', async () => {
@@ -2438,12 +2340,35 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1120 })
   })
 
+  await test.step('外观默认跟随系统，选过的留在这台设备上', async () => {
+    const look = () => page.evaluate(() => ({
+      chosen: document.documentElement.dataset.theme,
+      scheme: getComputedStyle(document.body).colorScheme,
+      bar: [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].filter((meta) => matchMedia(meta.media).matches).map((meta) => meta.dataset.theme),
+    }))
+    const choose = async (label: string) => {
+      await page.getByRole('button', { name: '外观', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: label, exact: true }).click()
+    }
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      expect(await look()).toEqual({ scheme, bar: [scheme] })
+    }
+    await choose('深色')
+    await page.reload()
+    await page.getByRole('button', { name: '外观', exact: true }).click()
+    await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('深色')
+    await page.keyboard.press('Escape')
+    expect(await look()).toEqual({ chosen: 'dark', scheme: 'dark', bar: ['dark'] })
+    await choose('跟随系统')
+    expect(await look()).toEqual({ scheme: 'light', bar: ['light'] })
+  })
+
   await test.step('退出后凭密码重新登录并回到站内 redirect', async () => {
     await page.getByRole('button', { name: /^账户：/ }).click()
     await page.getByRole('button', { name: '退出登录' }).click()
     await expect(page.getByRole('heading', { name: '登录面板', exact: true })).toBeVisible()
     await page.goto('/login?redirect=/connections')
-    await capture(page, 'login.png', 1600, 900)
     await page.getByLabel('用户名', { exact: true }).fill('admin')
     await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: '登录', exact: true }).click()
@@ -2454,7 +2379,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   await test.step('会话过期返回登录页并提示', async () => {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired')))
     await expect(page.getByRole('heading', { name: '登录面板', exact: true })).toBeVisible()
-    await expect(page.getByText('登录会话已过期，请重新登录', { exact: true })).toBeVisible()
+    await expect(page.getByText('登录已过期，请重新登录。', { exact: true })).toBeVisible()
   })
 
   await test.step('会话过期时配置草稿仍可取消离开并保留', async () => {

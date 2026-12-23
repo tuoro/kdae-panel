@@ -249,9 +249,7 @@ const {
   enabling: apiEnabling,
   confirmEnable,
   enable: enableNativeAPI,
-} = useNativeAPI(toRef(data, 'connections'), async () => {}, {
-  onError: (message) => { actionError.value = message },
-})
+} = useNativeAPI(toRef(data, 'connections'), async () => {}, (message) => { actionError.value = message })
 
 function offAction(): void {
   if (offKind.value === 'native') {
@@ -466,7 +464,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-stack ov-page">
+  <div class="ov-page">
     <UiPageHeader title="概览">
       <template #meta>
         <UiFacts v-if="data.service" class="ov-facts" :facts="facts" />

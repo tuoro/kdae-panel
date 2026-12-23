@@ -308,7 +308,7 @@ onMounted(() => { void loadBackups() })
         <UiMenu :items="headerMenuItems" label="更多备份操作" @select="onHeaderMenu" />
       </template>
     </Teleport>
-    <input ref="importInput" class="visually-hidden" type="file" accept=".kdae,.dae" @change="importBackup">
+    <input ref="importInput" hidden type="file" accept=".kdae,.dae" @change="importBackup">
 
     <p v-if="listError" class="ui-notice ui-notice--err cf-list-notice" role="alert">
       <TriangleAlert :size="16" aria-hidden="true" /><span>{{ listError }}</span>

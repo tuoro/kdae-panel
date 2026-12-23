@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { Search, ScrollText, TriangleAlert } from '@lucide/vue'
-import { useMessage } from 'naive-ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useLogStream } from '../composables/useLogStream'
 import type { DaeLogLevel } from '../utils/loglevel'
 import { DAE_LOG_LEVEL_OPTIONS, loadDaeLogLevel, updateDaeLogLevel } from '../utils/loglevel'
 import type { LogLevelFilter, LogRow, LogTone } from '../utils/logs'
+import type { Notice } from '../utils/notice'
+import PageNotice from '../components/PageNotice.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiFacts, { type UiFact } from '../components/ui/UiFacts.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -16,7 +17,6 @@ import UiEmpty from '../components/ui/UiEmpty.vue'
 import UiNewItemsBanner from '../components/ui/UiNewItemsBanner.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 
-const message = useMessage()
 const confirm = useConfirm()
 const stream = ref<HTMLElement | null>(null)
 const search = ref('')
@@ -28,6 +28,7 @@ const level = ref<LogLevelFilter>(initialLevel)
 const outputLevel = ref<DaeLogLevel | null>(null)
 const outputLevelLoaded = ref(false)
 const outputLevelSaving = ref(false)
+const outputNotice = ref<Notice>()
 const {
   rows, waiting, loaded, error: errorMessage, start, stop, poll, applyWaiting,
 } = useLogStream(() => !stream.value || stream.value.scrollTop <= 2)
@@ -88,7 +89,7 @@ async function loadOutputLevel(): Promise<void> {
   } catch (error) {
     outputLevel.value = null
     outputLevelLoaded.value = false
-    message.error(error instanceof Error ? error.message : '读取 dae 输出级别失败')
+    outputNotice.value = { tone: 'err', lines: [`读取输出级别失败：${(error as Error).message}`] }
   }
 }
 async function requestOutputLevel(value: string): Promise<void> {
@@ -100,15 +101,14 @@ async function requestOutputLevel(value: string): Promise<void> {
   })
   if (!ok) return
   outputLevelSaving.value = true
+  outputNotice.value = undefined
   try {
     const result = await updateDaeLogLevel(next)
     outputLevel.value = next
-    message.success(result.deferred
-      ? '输出级别已保存，dae 下次启动时生效'
-      : result.changed ? '输出级别已保存并重载 dae' : '输出级别没有变化')
+    if (result.changed) outputNotice.value = { tone: 'off', lines: [result.deferred ? `输出级别已改为 ${next}，dae 下次启动时生效。` : `输出级别已改为 ${next}，dae 已重载。`] }
     await poll()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '更新 dae 输出级别失败')
+    outputNotice.value = { tone: 'err', lines: [`输出级别没有改成：${(error as Error).message}`] }
     await loadOutputLevel()
   } finally {
     outputLevelSaving.value = false
@@ -139,6 +139,7 @@ onMounted(() => {
       </template>
     </UiPageHeader>
 
+    <PageNotice v-if="outputNotice" :notice="outputNotice" />
     <UiCard flush class="log-console">
       <div class="log-toolbar">
         <label class="ui-input log-search">

@@ -1,0 +1,9 @@
+/* 全站的起点：字体、盒模型和浏览器默认值的重置。 */
+:root { color-scheme: light; color: var(--l-ink); background: var(--l-canvas); font-family: var(--f-body); font-kerning: none; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-text-size-adjust: 100%; }
+* { box-sizing: border-box; }
+html, body, #app { min-height: 100%; margin: 0; }
+body { font-size: var(--t-3); line-height: var(--lh-base); }
+button, input, textarea { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+code { font-family: var(--f-mono); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

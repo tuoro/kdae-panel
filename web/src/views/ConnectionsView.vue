@@ -25,8 +25,8 @@ const { conditions, data, rows, selected, error, atTop, now, hasNew, load, loadM
 const phone = useMobileViewport(640)
 const confirm = useConfirm()
 const actionError = ref('')
-const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable, enable } = useNativeAPI(
-  data, () => load(true), { onError: (message) => { actionError.value = message } },
+const { prompt: apiPrompt, actionLabel: apiActionLabel, enabling: apiEnabling, confirmEnable } = useNativeAPI(
+  data, () => load(true), (message) => { actionError.value = message },
 )
 
 const stateItems: UiTabItem[] = [
@@ -75,7 +75,7 @@ const retry: Action = { label: '重试', run: () => { error.value = ''; return l
 const apiAction = computed<Action>(() => ({
   label: apiActionLabel.value,
   busy: apiEnabling.value,
-  run: () => confirmEnable(() => { actionError.value = ''; return enable() }),
+  run: () => confirmEnable(),
 }))
 const apiRestartText = '配置里已经开启 API，重启 dae 后生效。'
 
