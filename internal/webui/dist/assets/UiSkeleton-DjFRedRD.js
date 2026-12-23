@@ -1,1 +1,0 @@
-import{D as e,J as t,N as n,R as r,X as i}from"./index-DCdVR4Jj.js";var a=[`aria-label`],o=r({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(r){return(o,s)=>(t(),n(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":r.label},[(t(!0),n(e,null,i(r.lines,e=>(t(),n(`i`,{key:e,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};

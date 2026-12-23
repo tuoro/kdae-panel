@@ -39,9 +39,9 @@ it('立即更新用正在用的来源，没更新过用默认的，被删了就�
   expect(geoCurrentSource(status({ managed: gone }))).toBeUndefined()
 })
 
-it('文件在哪里：换地方、缺少、有没用到的副本都说出来', () => {
+it('文件在哪里：缺少的写会放在哪里，没用到的副本也说出来', () => {
   expect(geoFilePlaces(file())).toEqual(['/etc/dae/geoip.dat'])
-  expect(geoFilePlaces(file({ targetPath: '/a/geoip.dat', shadowed: ['/b/geoip.dat'] }))).toEqual(['/etc/dae/geoip.dat', '更新后写到 /a/geoip.dat', '另有一份没有用到：/b/geoip.dat'])
+  expect(geoFilePlaces(file({ shadowed: ['/b/geoip.dat'] }))).toEqual(['/etc/dae/geoip.dat', '另有一份没有用到：/b/geoip.dat'])
   expect(geoFilePlaces(file({ present: false, path: undefined }))).toEqual(['更新后写到 /etc/dae/geoip.dat'])
 })
 
@@ -89,10 +89,14 @@ describe('页头下面的提示', () => {
     expect(notice?.lines[0]).toContain('/etc/dae/geosite.dat.kdae-panel-previous')
     expect(notice?.action).toBeUndefined()
   })
-  it('问题用红色，只有提醒用提醒色', () => {
-    expect(geoNotice(status({ problem: '不可写', warnings: ['提醒'] }), false)).toEqual({ tone: 'err', lines: ['不可写', '提醒'] })
-    expect(geoNotice(status({ warnings: ['提醒'] }), false)).toEqual({ tone: undefined, lines: ['提醒'] })
-    expect(geoNotice(status(), false)).toBeUndefined()
+  it('更新不了用红色写原因，缺文件用提醒色', () => {
+    const files = [file(), file({ name: 'geosite.dat', present: false })]
+    expect(geoNotice(status({ problem: '不可写', files }), false)).toEqual({ tone: 'err', lines: ['不可写'] })
+    expect(geoNotice(status({ files }), false)?.lines[0]).toContain('没有找到 geosite.dat，')
+    expect(geoNotice(status({ files }), false)?.tone).toBeUndefined()
+  })
+  it('文件都在就没有提示，后端的提醒在文件那一行已经写了', () => {
+    expect(geoNotice(status({ files: [file({ shadowed: ['/b/geoip.dat'] })], warnings: ['geoip.dat 同时存在于多个目录'] }), false)).toBeUndefined()
   })
   it('任务进行中，中途的残留和问题不是故障', () => {
     expect(geoNotice(status({ residuals: [temporary], problem: '坏了', warnings: ['提醒'] }), true)).toBeUndefined()

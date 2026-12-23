@@ -15,13 +15,13 @@ const KNOWN: [RegExp, (...parts: string[]) => string][] = [
   [/subscription resolved to 0 nodes/, () => '下载到的内容里没有节点'],
 ]
 
-/** 认不出的保留原话，只去掉后面的命令用法。 */
+/** 认不出的保留原话。 */
 export function explain(reason: string): string {
   for (const [pattern, text] of KNOWN) {
     const match = pattern.exec(reason)
     if (match) return text(...match.slice(1))
   }
-  return reason.split(/\s*\bUsage:/)[0]
+  return reason
 }
 
 export interface ParsedValidationError {

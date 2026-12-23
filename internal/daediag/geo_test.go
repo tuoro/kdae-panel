@@ -16,7 +16,7 @@ func TestExplainGeoFailureNamesMissingClassification(t *testing.T) {
 		Message:   "country code twitter not found in /etc/dae/geoip.dat",
 	}}, started)
 	message := err.Error()
-	for _, want := range []string{"geoip:twitter", "Geo 数据", "dae validate"} {
+	for _, want := range []string{"geoip:twitter", "Geo 数据", "执行 systemd restart 失败"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("提示 %q 应包含 %q", message, want)
 		}

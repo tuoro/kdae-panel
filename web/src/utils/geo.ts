@@ -23,15 +23,11 @@ export function geoFacts(status: GeoStatus, schedule?: ScheduleStatus): UiFact[]
   ]
 }
 
-/** 数据文件那一行最后一列：在哪里，以及更新后会不会换地方。 */
-export function geoFilePlaces(file: GeoFile): string[] {
-  const moves = file.targetPath !== file.path
-  return [
-    ...(file.present && file.path ? [file.path] : []),
-    ...(moves ? [`更新后写到 ${file.targetPath}`] : []),
-    ...(file.shadowed ?? []).map((path) => `另有一份没有用到：${path}`),
-  ]
-}
+/** 数据文件在哪里；缺少的写更新后放在哪里，别的目录里的同名文件 dae 不会读。 */
+export const geoFilePlaces = (file: GeoFile): string[] => [
+  file.present ? file.targetPath! : `更新后写到 ${file.targetPath}`,
+  ...(file.shadowed ?? []).map((path) => `另有一份没有用到：${path}`),
+]
 
 export interface GeoSourceRow {
   source: GeoSourceInfo
@@ -57,7 +53,7 @@ export type GeoNotice = Notice & { residual?: { path?: string } }
 
 /** 页头下面只说最要紧的一条。 */
 export function geoNotice(status: GeoStatus, busy: boolean): GeoNotice | undefined {
-  const { managed, residuals = [], problem, warnings } = status
+  const { managed, residuals = [], problem } = status
   const lost = residuals.find((item) => item.restorable)
   if (lost) {
     return { tone: 'err', lines: [`${lost.targetPath} 不见了，还留着更新前的那一份。`], action: '恢复', residual: { path: lost.path } }
@@ -71,8 +67,9 @@ export function geoNotice(status: GeoStatus, busy: boolean): GeoNotice | undefin
     return { lines: [`上次更新中断，留下了 ${unused.length} 个用不到的文件（${size}），正在使用的数据不受影响。`], action: '清理', residual: {} }
   }
   if (residuals.length) return { tone: 'err', lines: [`${residuals[0].path} 不是普通文件，面板不敢动它。请到主机上处理后再更新。`] }
-  const lines = [problem, ...warnings ?? []].filter((line) => line !== undefined)
-  return lines.length ? { tone: problem ? 'err' : undefined, lines } : undefined
+  if (problem) return { tone: 'err', lines: [problem] }
+  const missing = status.files.filter((file) => !file.present).map((file) => file.name).join('、')
+  return missing ? { lines: [`没有找到 ${missing}，规则用到它时 dae 会启动失败。点「立即更新」就会装上。`] } : undefined
 }
 
 export function geoSwitchConfirm(status: GeoStatus, source: GeoSource): ConfirmRequest {
