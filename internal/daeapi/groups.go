@@ -1,11 +1,13 @@
 package daeapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -45,9 +47,17 @@ type Node struct {
 	UDP          *NodeHealth `json:"udp"`
 }
 
+type Subscription struct {
+	Tag       string `json:"tag"`
+	Nodes     int    `json:"nodes"`
+	UpdatedAt string `json:"updatedAt"`
+	Error     string `json:"error"`
+}
+
 type GroupsResponse struct {
-	Groups []Group `json:"groups"`
-	Nodes  []Node  `json:"nodes"`
+	Groups        []Group        `json:"groups"`
+	Nodes         []Node         `json:"nodes"`
+	Subscriptions []Subscription `json:"subscriptions"`
 }
 
 type ProbeResult struct {
@@ -216,7 +226,46 @@ func (c *Client) Groups(ctx context.Context, settings daeconfig.APISettings) (Gr
 		}
 		groups = append(groups, group)
 	}
-	return GroupsResponse{Groups: groups, Nodes: nodes}, nil
+	return GroupsResponse{Groups: groups, Nodes: nodes, Subscriptions: c.subscriptions(ctx, settings)}, nil
+}
+
+// subscriptions 读不到就是空的，不耽误看节点。/providers 里的 url_redacted 在 kdae 上是带密钥的完整地址，不能往外传。
+func (c *Client) subscriptions(ctx context.Context, settings daeconfig.APISettings) []Subscription {
+	var page struct {
+		Providers []struct {
+			Name      string `json:"name"`
+			Kind      string `json:"kind"`
+			NodeCount int    `json:"node_count"`
+			UpdatedAt string `json:"updated_at"`
+			LastError struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"last_error"`
+		} `json:"providers"`
+	}
+	subscriptions := make([]Subscription, 0)
+	if err := c.get(ctx, settings, "/api/v1/providers", nil, &page); err != nil {
+		return subscriptions
+	}
+	for _, provider := range page.Providers {
+		if provider.Kind != "inline" {
+			subscriptions = append(subscriptions, Subscription{
+				Tag: provider.Name, Nodes: provider.NodeCount, UpdatedAt: provider.UpdatedAt,
+				Error: hideURLs(cmp.Or(provider.LastError.Message, provider.LastError.Code)),
+			})
+		}
+	}
+	return subscriptions
+}
+
+var (
+	fetchPrefix = regexp.MustCompile(`^Get "[^"]*": `)
+	fullURL     = regexp.MustCompile(`[A-Za-z][\w+.-]*://(?:[^\s/"'?#@]*@)?(\[[^\]]*\]|[^\s/"'?#:]*)[^\s"']*`)
+)
+
+// hideURLs 只留主机名：服务商常把密钥写在路径、参数或者用户名里。
+func hideURLs(message string) string {
+	return fullURL.ReplaceAllString(fetchPrefix.ReplaceAllString(message, ""), "$1")
 }
 
 func (c *Client) SetSelection(ctx context.Context, settings daeconfig.APISettings, groupID, memberID string) error {

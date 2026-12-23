@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, provide, ref, watch } from 'vue'
-import { RouterView, onBeforeRouteLeave, useRouter } from 'vue-router'
+import { RouterView, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { Check, TriangleAlert, X } from '@lucide/vue'
 import UiSaveBar from './ui/UiSaveBar.vue'
 import UiSheet from './ui/UiSheet.vue'
@@ -14,6 +14,7 @@ import { useConfigReload } from '../composables/useConfigReload'
 import { useConfirm } from '../composables/useConfirm'
 import { useMobileViewport } from '../composables/useMobileViewport'
 
+const route = useRoute()
 const router = useRouter()
 const confirm = useConfirm()
 const phone = useMobileViewport(640)
@@ -27,7 +28,9 @@ const reloadConfig = useConfigReload(draft)
 
 const diffOpen = ref(false)
 
-const savebarOpen = computed(() => !loadError.value && !loading.value && (dirty.value || status.value.kind !== 'idle'))
+// 只补了默认 dns、用户什么都没改的时候，看节点不用提醒
+const quiet = computed(() => dnsDraftAdded.value && !userDirty.value && route.path.startsWith('/nodes'))
+const savebarOpen = computed(() => !loadError.value && !loading.value && ((dirty.value && !quiet.value) || status.value.kind !== 'idle'))
 const busy = computed(() => status.value.kind === 'validating' || status.value.kind === 'saving')
 const disabled = computed(() => busy.value || status.value.kind === 'saved')
 const errorLine = computed(() => status.value.kind === 'rejected' ? status.value.line : undefined)
@@ -152,7 +155,7 @@ onMounted(() => { void load() })
           <button class="ui-icon-btn" type="button" aria-label="关闭" @click="diffOpen = false"><X :size="16" aria-hidden="true" /></button>
         </header>
         <div class="cf-dialog__body">
-          <p v-if="diff === null" class="cf-empty-copy">改动太多，没法逐行对比</p>
+          <p v-if="diff === null" class="cf-empty-copy">改动太多，无法逐行对比</p>
           <ConfigDiff v-else :lines="diff.lines" from="磁盘原文" to="当前草稿" />
         </div>
       </div>

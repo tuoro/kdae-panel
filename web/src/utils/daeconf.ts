@@ -28,6 +28,9 @@ export interface Entry {
   lineEnd: number
 }
 
+/** 名称和内容都一样才是同一个。 */
+export const entryKey = ({ tag, value }: Pick<Entry, 'tag' | 'value'>) => `${tag} ${value}`
+
 export interface GroupProperty {
   key: string
   value: string
@@ -47,6 +50,8 @@ export interface Group {
   section: Section
   policy: GroupProperty | null
   filters: GroupProperty[]
+  /** 另外还有几项设置，例如 check_interval。 */
+  others: number
 }
 
 export interface RoutingRule {
@@ -239,10 +244,10 @@ export function unquote(value: string): string {
 
 /**
  * dae 剥引号时不反转义,因此同时含单引号和双引号的值无法无损表示;
- * 换行也会破坏按行编辑。写回前必须先用本函数确认。
+ * 结尾的反斜杠会让后面的引号不算结束。换行也会破坏按行编辑。写回前必须先用本函数确认。
  */
 export function isQuotable(value: string): boolean {
-  return !(value.includes("'") && value.includes('"')) && !/[\r\n]/.test(value)
+  return !(value.includes("'") && value.includes('"')) && !/[\r\n]|\\$/.test(value)
 }
 
 /** 选用值中不存在的引号类型。调用前应先经 isQuotable 判定。 */
@@ -396,6 +401,7 @@ function isIdentifierPart(char: string | undefined): boolean {
 function groupPropertyStarts(masked: string, lineStart: number, lineEnd: number): GroupPropertyStart[] {
   const starts: GroupPropertyStart[] = []
   let depth = 0
+  let brackets = 0
   for (let index = lineStart; index < lineEnd;) {
     const char = masked[index]
     if (char === "'" || char === '"') {
@@ -412,7 +418,17 @@ function groupPropertyStarts(masked: string, lineStart: number, lineEnd: number)
       index += 1
       continue
     }
-    if (depth === 0 && isIdentifierStart(char)) {
+    if (char === '[') {
+      brackets += 1
+      index += 1
+      continue
+    }
+    if (char === ']') {
+      brackets = Math.max(0, brackets - 1)
+      index += 1
+      continue
+    }
+    if (depth === 0 && brackets === 0 && isIdentifierStart(char)) {
       const wordStart = index
       let wordEnd = index + 1
       while (wordEnd < lineEnd && isIdentifierPart(masked[wordEnd])) wordEnd += 1
@@ -488,13 +504,14 @@ export function parseGroups(text: string): Group[] {
   const groupSection = scanMasked(masked.text, 0, text.length).find((section) => section.name === 'group')
   if (!groupSection) return []
   return scanMasked(masked.text, groupSection.bodyStart, groupSection.bodyEnd).map((section) => {
-    const group: Group = { name: section.name, section, policy: null, filters: [] }
+    const group: Group = { name: section.name, section, policy: null, filters: [], others: 0 }
     // 换行只是空白,续行可能出现在下一行行首(如 `&& !name(...)`)。
     // 任何不自成一条声明的非空行都只能是上一条声明的续行,据此把它降级为只读。
     let previous: GroupProperty | null = null
     for (const line of linesOf(masked, section)) {
       const content = masked.text.slice(line.start, line.end)
       const properties = parseGroupProperties(masked, line)
+      group.others += groupPropertyStarts(masked.text, line.start, line.end).length - properties.length
       if (properties.length === 0) {
         if (content.trim() !== '' && !/^\s*[A-Za-z_][\w.-]*\s*:/.test(content)) {
           if (previous) previous.editable = false
@@ -588,7 +605,7 @@ export function splice(text: string, start: number, end: number, replacement: st
 }
 
 /** 文件既有的换行风格,插入新行时沿用它。 */
-function lineEnding(text: string): string {
+export function lineEnding(text: string): string {
   return text.includes('\r\n') && !/[^\r]\n/.test(text) ? '\r\n' : '\n'
 }
 
@@ -624,14 +641,19 @@ export function isValidTag(tag: string): boolean {
 }
 
 /** 分组和 DNS 上游的名字。 */
-export const BAD_NAME = '只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+const BAD_NAME = '只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
 
-/** 新分组不能叫这个名字的原因，能用就是空的。must_ 开头的写进规则，会被当成「不接管 DNS」。 */
-export function checkGroupName(name: string, groups: readonly string[]): string {
-  if (!isValidTag(name)) return `分组名${BAD_NAME}`
-  if (/^(?:direct$|block$|must_)/.test(name)) return `「${name}」在 dae 里另有意思，换个名字`
-  return groups.includes(name) ? `已经有「${name}」这个分组` : ''
+/** 不能叫这个名称的原因，能用就是空的。 */
+export function checkName(name: string, others: readonly string[], noun: string): string {
+  if (!isValidTag(name)) return `名称${BAD_NAME}`
+  return others.includes(name) ? `已经有「${name}」这个${noun}` : ''
 }
+
+export const RESERVED_NAME = '是 dae 的保留字，请换一个名称'
+
+/** must_ 开头的写进规则，会被当成「不接管 DNS」。 */
+export const checkGroupName = (name: string, groups: readonly string[]) =>
+  /^(?:direct$|block$|must_)/.test(name) ? `「${name}」${RESERVED_NAME}` : checkName(name, groups, '分组')
 
 /** 和内置去向同名或者重名的分组：dae 校验会放过，启动时才失败。 */
 export function findGroupClash(text: string): { line: number; reason: string } | null {
@@ -652,20 +674,24 @@ function insertAfter(text: string, at: number, line: string): string {
   return splice(text, end, end, lineEnding(text) + line)
 }
 
-/** 向节内追加若干行，缩进和已有的内容一致；节不存在时在文末创建，缺的上级块一起补上。 */
+/** 向节内追加若干行；节不存在时在文末创建，缺的上级块一起补上。 */
 export function appendToSection(text: string, path: string, lines: string[]): string {
-  const newline = lineEnding(text)
   const section = findSection(text, path)
-  if (!section) {
-    const block = (name: string) => [`${name} {`, ...lines.map((line) => INDENT + line), '}']
-    const dot = path.lastIndexOf('.')
-    if (dot > 0) return appendToSection(text, path.slice(0, dot), block(path.slice(dot + 1)))
-    const gap = text === '' || /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
-    return text + gap + block(path).join(newline) + newline
-  }
-  const outer = INDENT.repeat(path.split('.').length - 1)
+  if (section) return appendTo(text, section, lines)
+  const newline = lineEnding(text)
+  const block = (name: string) => [`${name} {`, ...lines.map((line) => INDENT + line), '}']
+  const dot = path.lastIndexOf('.')
+  if (dot > 0) return appendToSection(text, path.slice(0, dot), block(path.slice(dot + 1)))
+  const gap = text === '' || /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
+  return text + gap + block(path).join(newline) + newline
+}
+
+/** 写在块的最后，缩进和已有的内容一致。 */
+function appendTo(text: string, section: Section, lines: string[]): string {
+  const newline = lineEnding(text)
+  const outer = /^[ \t]*/.exec(text.slice(text.lastIndexOf('\n', section.nameStart) + 1))![0]
   const body = text.slice(section.bodyStart, section.bodyEnd)
-  const indent = /^[ \t]+(?=\S)/m.exec(body.slice(body.indexOf('\n') + 1))?.[0] ?? outer + INDENT
+  const indent = /\n([ \t]+)(?=\S)/.exec(body)?.[1] ?? outer + INDENT
   const block = lines.map((line) => indent + line + newline).join('')
   // `}` 自己占一行就插在那一行前面，不然先换行
   const own = /\n[ \t]*$/.exec(body)
@@ -747,11 +773,6 @@ export function setFallback(text: string, outbound: string, path = 'routing'): s
   return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, path, [`fallback: ${outbound}`])
 }
 
-/** 在 group 节内新建子分组;group 节不存在时先创建。 */
-export function addGroup(text: string, name: string, policy: string): string {
-  return appendToSection(text, 'group', [name + ' {', INDENT + 'policy: ' + policy, '}'])
-}
-
 /**
  * 删除整个块。只有当它独占若干整行时才连同缩进与行尾一起删,
  * 否则严格删除 `name { … }` 本身,避免连带同一行上的相邻内容。
@@ -769,20 +790,12 @@ export function removeSection(text: string, section: Section): string {
   return splice(text, lineStart, lineEnd < text.length ? lineEnd + 1 : lineEnd, '')
 }
 
-/** 在子分组内已有声明之后插入一行,保持界面顺序与文件顺序一致。 */
-function addDeclaration(text: string, group: Group, declaration: string): string {
-  const lastDeclaration = [group.policy, ...group.filters]
-    .filter((property): property is GroupProperty => property !== null)
-    .reduce((furthest, property) => Math.max(furthest, property.lineEnd), -1)
-  return insertAfter(text, lastDeclaration < 0 ? group.section.bodyStart : lastDeclaration, INDENT + INDENT + declaration)
-}
-
 export function setGroupPolicy(text: string, group: Group, policy: string): string {
   if (group.policy) {
     if (!group.policy.editable) return text
     return splice(text, group.policy.valueStart, group.policy.valueEnd, policy)
   }
-  return addDeclaration(text, group, 'policy: ' + policy)
+  return appendTo(text, group.section, ['policy: ' + policy])
 }
 
 /** 替换第 index 条 filter;value 为空则删除该行,index 超出范围则追加一条。 */
@@ -793,7 +806,8 @@ export function setGroupFilter(text: string, group: Group, index: number, value:
     if (value === '') {
       const before = text.slice(existing.lineStart, existing.declarationStart)
       const after = text.slice(existing.declarationEnd, existing.lineEnd)
-      if (before.trim() === '' && after.trim() === '') {
+      // 这一行的行尾注释说的就是它，跟着一起去掉
+      if (before.trim() === '' && /^\s*(#|$)/.test(after)) {
         return removeLine(text, existing.lineStart, existing.lineEnd)
       }
       return splice(text, existing.declarationStart, existing.declarationEnd, '')
@@ -801,5 +815,5 @@ export function setGroupFilter(text: string, group: Group, index: number, value:
     return splice(text, existing.valueStart, existing.valueEnd, value)
   }
   if (value === '') return text
-  return addDeclaration(text, group, 'filter: ' + value)
+  return appendTo(text, group.section, ['filter: ' + value])
 }

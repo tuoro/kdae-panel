@@ -7,12 +7,13 @@ import {
   isRandomGroup,
   latencyText,
   mergeHealthNodes,
-  nodePageEmptyState,
+  nodesNotice,
   reconcileOrder,
   sortNodeIds,
   unavailableCount,
   visibleNodeIds,
 } from './nodeGroups'
+import type { NativeAPIPrompt } from '../composables/useNativeAPI'
 
 function node(id: string, name: string, tcp: DaeNode['tcp'] = null): DaeNode {
   return { id, name, protocol: 'shadowsocks', subscription: 'sub', tcp, udp: null }
@@ -99,7 +100,8 @@ describe('分组摘要与顺序', () => {
     expect(groupKindLabel(group({ policy: 'min_moving_avg', kind: 'pin' }))).toBe('自动选择')
     expect(groupKindLabel(group({ policy: 'random', kind: 'pin' }))).toBe('随机')
     expect(groupKindLabel(group({ kind: 'pin', pinned: true }))).toBe('已固定')
-    expect(groupKindLabel(group({ kind: 'none' }))).toBe('固定节点')
+    expect(groupKindLabel(group({ policy: 'fixed(0)', kind: 'none' }))).toBe('固定节点')
+    expect(groupKindLabel({ policy: 'select', pinned: false })).toBe('手动选择')
   })
 
   it('随机未固定只保留随机说明和数量，不显示未选择节点', () => {
@@ -120,54 +122,33 @@ describe('分组摘要与顺序', () => {
   })
 })
 
-describe('节点页空状态与 nativeApi 真实组合', () => {
-  function connections(overrides: Partial<ConnectionsResponse> = {}): ConnectionsResponse {
-    return {
-      serviceRunning: true,
-      source: 'log',
-      nativeApi: { supported: true, enabled: false, reachable: false },
-      ...overrides,
-    } as ConnectionsResponse
-  }
+describe('读不到节点接口时的那句话', () => {
+  const connections = (enabled: boolean, supported: boolean, serviceRunning = true) =>
+    ({ serviceRunning, source: 'log', nativeApi: { supported, enabled, reachable: false } }) as ConnectionsResponse
+  const notice = (code: string, ...rest: [ConnectionsResponse | null | undefined, NativeAPIPrompt?]) => nodesNotice({ code, message: '原因' }, rest[0], rest[1] ?? 'none')
 
-  it('配置已开启但未重启且 supported=false 时提示重启，不误报不支持', () => {
-    const state = nodePageEmptyState(
-      { code: 'dae_api_disabled', message: '' },
-      connections({ nativeApi: { supported: false, enabled: true, reachable: false } }),
-      'restart',
-      false,
-    )
-    expect(state).toMatchObject({ title: 'dae API 还没有生效', action: true })
-    expect(state?.title).not.toContain('不支持')
+  it('没问题就没有', () => expect(nodesNotice(null, undefined, 'none')).toBeNull())
+
+  it('这个版本没有接口：不给按钮', () => {
+    const text = '当前 dae 不支持节点接口，无法查看延迟、切换和测速，但仍可编辑。'
+    expect(notice('dae_api_unsupported', undefined)).toEqual({ text })
+    expect(notice('dae_api_disabled', connections(false, false))).toEqual({ text })
   })
 
-  it('未开启且不支持才说不支持，可开启时给按钮', () => {
-    expect(nodePageEmptyState(
-      { code: 'dae_api_disabled', message: '' },
-      connections({ nativeApi: { supported: false, enabled: false, reachable: false } }),
-      'none',
-      false,
-    )?.title).toBe('当前 dae 不支持节点分组')
-    expect(nodePageEmptyState(
-      { code: 'dae_api_disabled', message: '' },
-      connections(),
-      'offer',
-      false,
-    )).toMatchObject({ title: 'dae API 没有开启', action: true })
+  it('没开启、开了没重启：给开启或重启的按钮，不说不支持', () => {
+    expect(notice('dae_api_disabled', connections(false, true), 'offer')).toMatchObject({ text: expect.stringContaining('没有开启'), action: 'enable' })
+    expect(notice('dae_api_unreachable', connections(true, false), 'restart')).toMatchObject({ text: expect.stringContaining('重启 dae'), action: 'enable' })
   })
 
-  it('dae 没运行时提示连不上；直接返回 old-kernel 不支持', () => {
-    expect(nodePageEmptyState(
-      { code: 'dae_api_unreachable', message: '' },
-      connections({ serviceRunning: false }),
-      'none',
-      false,
-    )?.title).toBe('连不上 dae API')
-    expect(nodePageEmptyState(
-      { code: 'dae_api_unsupported', message: '' },
-      null,
-      'none',
-      false,
-    )?.title).toBe('当前 dae 不支持节点分组')
+  it('dae 没有运行：每 10 秒会自己再读，不给按钮', () => {
+    expect(notice('dae_api_unreachable', connections(true, false, false), 'none')).toEqual({ text: expect.stringMatching(/^dae 没有运行，/) })
+  })
+
+  it('还没问到 dae 的状态先说正在检查；问不到或者别的错写原因，给重试', () => {
+    expect(notice('dae_api_disabled', undefined)?.text).toContain('正在检查')
+    const failed = { text: '读取节点失败：原因', action: 'retry' }
+    expect(notice('dae_api_unreachable', null)).toEqual(failed)
+    expect(notice('dae_api_unreachable', connections(true, false))).toEqual(failed)
+    expect(notice('dae_api_unauthorized', undefined)).toEqual(failed)
   })
 })

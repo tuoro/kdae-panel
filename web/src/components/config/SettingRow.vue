@@ -24,7 +24,7 @@ const emit = defineEmits<{ update: [value: string | null]; source: [line: number
 const value = computed(() => props.item?.value ?? props.fallback ?? '')
 const locked = computed(() => props.item?.value === null)
 const choices = computed(() => (props.field.options ?? []).map((option) => ({ value: option.value, label: option.label ?? option.value })))
-const description = computed(() => (locked.value ? '配置里写了不止一次，或者写法特殊，这里改不了。' : props.problem)
+const description = computed(() => (locked.value ? '配置里写了不止一次，或者写法特殊，无法在这里编辑。' : props.problem)
   || props.field.options?.find((option) => option.value === value.value)?.description
   || props.field.description)
 
@@ -80,12 +80,12 @@ function cancelTyping(event: Event): void {
 <template>
   <div class="ui-setrow" :class="{ 'ui-setrow--switch': field.kind === 'switch' }">
     <div class="ui-setrow__label">
-      <span>{{ field.label }}<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" /></span>
+      <span>{{ field.label }}<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" /></span>
       <small>{{ description }}</small>
       <code v-if="showKey">{{ field.key }}</code>
     </div>
     <div class="ui-setrow__control">
-      <button v-if="locked" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="emit('source', item!.line)">去原文改</button>
+      <button v-if="locked" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="emit('source', item!.line)">编辑原文</button>
       <button v-else-if="problem" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="emit('update', null)">去掉</button>
       <div v-else-if="field.kind === 'interface'" ref="chips" class="set-chips">
         <UiChip v-for="name in names" :key="name" :label="nameLabel(name)" remove-label="去掉" @remove="emit('update', names.filter((item) => item !== name).join(',') || null)" />
@@ -115,7 +115,7 @@ function cancelTyping(event: Event): void {
         </button>
         <small v-else-if="fallback !== undefined">默认</small>
       </template>
-      <p v-if="rejected" class="ui-field-error" role="alert">没有写进配置：{{ rejected.reason }}</p>
+      <p v-if="rejected" class="ui-field-error" role="alert">没有生效：{{ rejected.reason }}</p>
     </div>
   </div>
 </template>

@@ -31,4 +31,13 @@ describe('parseDaeValidationError', () => {
     expect(explain('dae 重载失败: Error: reload failed: reload serve failed before becoming ready\nUsage:\n  dae reload [pid]')).toContain('没有准备好')
     expect(explain('dae 重载失败: Error: other\nUsage:\n  dae reload [pid]')).toBe('dae 重载失败: Error: other')
   })
+  it('订阅下载错误换成中文', () => {
+    expect(explain('bootstrap resolver returned no usable address for "feed.example.net"')).toBe('查不到 feed.example.net 的地址')
+    expect(explain('Get "http://feed.example.net:8099/flaky?token=secret": bootstrap resolver returned no usable address for "feed.example.net"')).toBe('查不到 feed.example.net 的地址')
+    expect(explain('bootstrap resolver returned no usable address for feed.example.net.')).toBe('查不到 feed.example.net 的地址')
+    expect(explain('bootstrap resolver returned no usable address for "sub.feed.example.net"')).toBe('查不到 sub.feed.example.net 的地址')
+    expect(explain('subscription answered HTTP 403')).toBe('服务商返回 403')
+    expect(explain('subscription answered HTTP 504')).toBe('服务商返回 504')
+    expect(explain('subscription resolved to 0 nodes')).toBe('下载到的内容里没有节点')
+  })
 })

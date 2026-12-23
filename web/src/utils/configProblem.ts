@@ -1,6 +1,8 @@
 import { checkRegex } from './conditions'
-import { findGroupClash, lineAt, parseRoutingRules, readSection } from './daeconf'
-import { checkUpstreamURL, DNS_FIELDS, requestRules, UPSTREAM } from './dns'
+import { findGroupClash, lineAt, parseGroups, parseRoutingRules, readSection } from './daeconf'
+import { checkUpstreamURL, DNS_FIELDS, requestRules } from './dns'
+import { findGroupProblems, groupMembers, readGroup } from './group'
+import { ENTRY_PATHS } from './references'
 import { ROUTING_KINDS } from './routing'
 import { parseConditions, parseOutbound } from './rules'
 import { readSettings } from './settings'
@@ -14,6 +16,16 @@ export function findProblem(text: string): ConfigProblem | null {
 
   const clash = findGroupClash(text)
   if (clash) found.push(clash)
+  const nodes = readSection(text, 'node')
+  const subscriptions = readSection(text, 'subscription')
+  const countable = ![...nodes.unparsed, ...subscriptions.unparsed, ...subscriptions.entries].length && nodes.entries.every(({ tag }) => tag)
+  for (const group of parseGroups(text)) {
+    for (const { at, reason } of findGroupProblems(group)) add(at, `分组「${group.name}」${reason}`)
+    // 从第几个节点开始用，超出了 dae 就启动不了；订阅里有几个节点这里不知道，只看手动节点
+    const nth = Number(/^select\((\d+)\)$/.exec(group.policy?.value ?? '')?.[1] ?? 0) + 1
+    const members = nth > 1 && countable ? groupMembers(readGroup(group)?.filters ?? [], nodes.entries.map(({ tag }) => ({ name: tag!, subscription: '' }))) : null
+    if (members?.length && members.length < nth) add(group.policy!.valueStart, `分组「${group.name}」要从第 ${nth} 个节点开始用，但它只有 ${members.length} 个节点`)
+  }
 
   for (const { match, start } of parseRoutingRules(text)) {
     for (const value of parseConditions(match, ROUTING_KINDS)?.flatMap(({ values }) => values) ?? []) {
@@ -22,7 +34,7 @@ export function findProblem(text: string): ConfigProblem | null {
     }
   }
 
-  const { entries: upstreams, unparsed } = readSection(text, UPSTREAM)
+  const { entries: upstreams, unparsed } = readSection(text, ENTRY_PATHS.upstream)
   for (const { tag, value, lineStart } of upstreams) {
     const reason = tag ? checkUpstreamURL(value) : '前面要写名称'
     if (reason) add(lineStart, `DNS 上游「${tag ?? value}」${reason}`)

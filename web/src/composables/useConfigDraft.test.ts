@@ -217,7 +217,7 @@ describe('useConfigDraft', () => {
     expect(draft.status.value.kind).toBe('idle')
     putJSONMock.mockRejectedValueOnce(new APIError(500, { error: { message: 'daemon reload failed' } }))
     expect(await draft.save(true)).toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: 'daemon reload failed' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '保存失败', reason: 'daemon reload failed' })
   })
 
   it('校验通过、保存/延迟/仅保存三种 saved 文案和 dismissSaved', async () => {
@@ -260,7 +260,7 @@ describe('useConfigDraft', () => {
     expect(draft.status.value).toEqual({ kind: 'failed', title: '校验失败', reason: 'network unreachable' })
   })
   it.each([
-    ['failed', new APIError(500, { error: { message: '网络中断' } }), { kind: 'failed', title: '没有保存成功', reason: '网络中断' }],
+    ['failed', new APIError(500, { error: { message: '网络中断' } }), { kind: 'failed', title: '保存失败', reason: '网络中断' }],
     ['conflict', new APIError(409, { error: { message: '文件已变' } }), { kind: 'conflict' }],
     ['rejected', new APIError(422, { error: { message: 'dae 配置校验失败: line 3:1 bad' } }), { kind: 'rejected', reason: 'bad', line: 3 }],
   ] as const)('保存途中又改内容，%s 仍显示，不被内容变化吞掉', async (_name, error, expected) => {
@@ -290,8 +290,108 @@ describe('useConfigDraft', () => {
     rejectSave(new APIError(500, { error: { code: 'configuration_apply_failed', message: '重载失败' } }))
     await expect(wait).resolves.toBe(false)
     await expect(pending).resolves.toBe(false)
-    expect(draft.status.value).toEqual({ kind: 'failed', title: '没有保存成功', reason: '重载失败' })
+    expect(draft.status.value).toEqual({ kind: 'failed', title: '保存失败', reason: '重载失败' })
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(true)
+  })
+})
+
+describe('useConfigDraft 托管订阅只增不减', () => {
+  it('loadManaged 按 localUrl 合并：更新同一条、保留旧条目、新增新条目', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    const refreshed = [
+      { ...managed[0], updatedAt: '2026-08-01T03:00:00Z', lastError: '403 Forbidden' },
+      { tag: 'gamma', url: 'https://feed.example.net/gamma', userAgent: 'UA-C', localUrl: 'file://managed.d/gamma' },
+    ]
+    getJSONMock.mockResolvedValueOnce({ subscriptions: refreshed })
+    await draft.loadManaged()
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta', 'gamma'])
+    expect(draft.managedSubscriptions.value?.find((item) => item.tag === 'alpha')).toMatchObject({
+      updatedAt: '2026-08-01T03:00:00Z', lastError: '403 Forbidden',
+    })
+    expect(draft.managedError.value).toBe('')
+  })
+
+  it('重读失败只设置 managedError，保留已有列表', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    getJSONMock.mockRejectedValueOnce(new Error('托管订阅服务不可用'))
+    await draft.loadManaged()
+    expect(draft.managedError.value).toBe('托管订阅服务不可用')
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
+  })
+
+  it('addManaged 按 localUrl 替换或新增', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    draft.addManaged({ ...managed[0], updatedAt: '2026-08-01T03:00:00Z' })
+    expect(draft.managedSubscriptions.value?.[0].updatedAt).toBe('2026-08-01T03:00:00Z')
+    draft.addManaged({ tag: 'gamma', url: 'https://feed.example.net/gamma', userAgent: 'UA-C', localUrl: 'file://managed.d/gamma' })
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta', 'gamma'])
+  })
+
+  it('重新 load 不清空已拿到的托管订阅', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    let resolveManaged!: (value: { subscriptions: ManagedSubscription[] }) => void
+    const pending = new Promise<{ subscriptions: ManagedSubscription[] }>((resolve) => { resolveManaged = resolve })
+    getJSONMock.mockImplementation((path: string) => {
+      if (path === '/api/v1/config') return Promise.resolve(doc())
+      if (path === '/api/v1/subscriptions/managed') return pending
+      return Promise.reject(new Error(`unexpected GET ${path}`))
+    })
+    await draft.load()
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
+    resolveManaged({ subscriptions: [] })
+    await draft.loadManaged()
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
+  })
+
+  it('保存成功后重新读一次托管订阅，拿到新的 updatedAt/lastError', async () => {
+    mockLoad()
+    putJSONMock.mockResolvedValue(saved())
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    const before = getJSONMock.mock.calls.filter(([path]) => path === '/api/v1/subscriptions/managed').length
+    const refreshed = [{ ...managed[0], updatedAt: '2026-08-01T03:00:00Z', lastError: 'timeout' }, managed[1]]
+    getJSONMock.mockResolvedValueOnce({ subscriptions: refreshed })
+    draft.content.value = `${BASE_CONTENT}\n# 保存\n`
+    await draft.save(false)
+    await vi.waitFor(() => expect(draft.managedSubscriptions.value?.[0].updatedAt).toBe('2026-08-01T03:00:00Z'))
+    expect(draft.managedSubscriptions.value?.[0].lastError).toBe('timeout')
+    expect(getJSONMock.mock.calls.filter(([path]) => path === '/api/v1/subscriptions/managed').length).toBe(before + 1)
+  })
+
+  it('保存失败不重读托管订阅', async () => {
+    mockLoad()
+    putJSONMock.mockRejectedValue(new Error('保存失败'))
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    const before = getJSONMock.mock.calls.filter(([path]) => path === '/api/v1/subscriptions/managed').length
+    draft.content.value = `${BASE_CONTENT}\n# 失败\n`
+    await draft.save(false)
+    expect(getJSONMock.mock.calls.filter(([path]) => path === '/api/v1/subscriptions/managed').length).toBe(before)
+  })
+
+  it('放弃修改后托管订阅列表还在', async () => {
+    mockLoad()
+    const draft = useConfigDraft()
+    await draft.load()
+    await waitForManaged(draft)
+    draft.content.value = `${BASE_CONTENT}\n# 放弃\n`
+    draft.discard()
+    expect(draft.content.value).toBe(BASE_CONTENT)
+    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
   })
 })

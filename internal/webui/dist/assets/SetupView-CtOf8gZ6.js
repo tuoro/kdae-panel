@@ -1,1 +1,0 @@
-import{Gr as e,jr as t,wr as n}from"./index-BNOilUlq.js";import{t as r}from"./AuthForm-1Ft3JYpn.js";var i=t({__name:`SetupView`,setup(t){return(t,i)=>(e(),n(r,{mode:`setup`}))}});export{i as default};

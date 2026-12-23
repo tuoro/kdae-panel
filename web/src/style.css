@@ -1,4 +1,4 @@
-/* 旧页面过渡期别名：值全部来自 styles/tokens.css；重名的 --accent、--accent-soft 直接使用新令牌。 */
+
 :root {
   --bg-page: var(--l-canvas);
   --bg-raised: var(--l-surface);
@@ -60,7 +60,6 @@ body,
   margin: 0;
 }
 
-/* NGlobalStyle 挂载后会接管 body 背景；这里的规则负责挂载前的首屏底色 */
 body {
   background: var(--bg-page);
 }
@@ -197,7 +196,6 @@ textarea {
   min-height: 220px;
 }
 
-/* 同一网格行里的卡片应共享底边；高度由该行内容最多的卡片决定。 */
 .equal-height-grid > * {
   min-width: 0;
   display: flex;
@@ -222,8 +220,6 @@ textarea {
   line-height: 1.65;
 }
 
-/* 键值列表原来每行一条下边框。十来行就是十来条横线，和明细列表是同一个
-   毛病——分组靠间距，线只留给真正的边界。 */
 .details-list {
   margin: 0 0 var(--space-4);
   display: grid;
@@ -279,10 +275,6 @@ pre{
   flex-wrap: wrap;
 }
 
-/* 视图切换标签：连接页的分布维度、dae 版本的来源。
-   不用分段按钮组——它的外框会带出一根分隔线，naive-ui 把它染成 primaryColor，
-   在深色底上放大后是一道发光竖条；去掉外框，这个问题就不存在了。
-   选中态沿用青底深字：实心色块不像发丝线那样会被缩放糊开。 */
 .tab-switch {
   display: flex;
   flex-wrap: nowrap;
@@ -305,8 +297,7 @@ pre{
 }
 
 @media (hover: hover) {
-
-  .tab-switch-item:hover {
+.tab-switch-item:hover {
     color: var(--text-bright);
     background: var(--border-soft);
   }
@@ -323,8 +314,7 @@ pre{
 }
 
 @media (hover: hover) {
-
-  .tab-switch-item.active:hover {
+.tab-switch-item.active:hover {
     background: var(--accent-hover);
   }
 }
@@ -430,8 +420,6 @@ pre{
   gap: 10px;
 }
 
-/* 可折叠的配置节：全局设置与 DNS 设一次就不动，默认收成一行摘要，
-   把第一屏让给节点、订阅、分组和路由。 */
 .fold-card {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -464,8 +452,7 @@ pre{
 }
 
 @media (hover: hover) {
-
-  .fold-card-toggle:hover {
+.fold-card-toggle:hover {
     background: var(--border-soft);
   }
 }
@@ -513,10 +500,6 @@ pre{
   padding: 0 var(--space-5) var(--space-5);
 }
 
-.orchestrate-page .panel-card {
-  min-height: auto;
-}
-
 .card-alert {
   margin-bottom: var(--space-4);
 }
@@ -527,8 +510,6 @@ pre{
   gap: 4px;
 }
 
-/* 当前状态与推荐动作：这一页原来没有主操作，用户得自己在三十多行里认出
-   哪个是最新的。左侧色条与故障诊断的摘要条同一套写法。 */
 .version-headline {
   min-height: 72px;
   padding: var(--space-4) var(--space-5);
@@ -575,7 +556,6 @@ pre{
   color: var(--text-bright);
 }
 
-/* 说明并进版本列：官方发布那一列几乎整列是 "—" */
 .version-cell {
   min-width: 0;
   display: grid;
@@ -615,7 +595,6 @@ pre{
   line-height: 1.8;
 }
 
-/* geo 文件路径可能很长，允许换行而不是撑破卡片 */
 .geo-path {
   color: var(--text-muted);
   font-size: var(--text-meta);
@@ -743,76 +722,9 @@ pre{
   gap: 7px;
 }
 
-.orchestration-stats {
-  margin-bottom: 16px;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.orchestration-stats > div {
-  display: flex;
-  flex-direction: column;
-}
-
-.orchestration-stats strong {
-  font-size: var(--text-title);
-  font-weight: 720;
-}
-
-.orchestration-stats span {
-  color: var(--text-muted);
-  font-size: var(--text-meta);
-}
-
 .orchestrate-empty {
   padding: 26px 18px;
   text-align: center;
-}
-
-.orchestrate-add {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.orchestrate-add.inset {
-  padding: 0 0 14px;
-}
-
-.orchestrate-tag-input {
-  max-width: 130px;
-}
-
-.subscription-ua-select {
-  width: 160px;
-}
-
-.subscription-source {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.subscription-source .mono {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.orchestrate-add-hint {
-  margin-top: 10px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: var(--text-meta);
-  line-height: 1.5;
-}
-
-.schedule-summary {
-  display: block;
-  margin-top: 8px;
-  font-size: var(--text-meta);
 }
 
 .schedule-alert {
@@ -831,82 +743,6 @@ pre{
   margin: 18px 0 0;
 }
 
-.group-policy-select {
-  max-width: 240px;
-}
-
-.group-item {
-  padding: 12px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-/* 标识符靠等宽字体区分即可，不需要再染上品牌色——它不是可点的东西 */
-.group-head code {
-  color: var(--text-bright);
-  font-size: var(--text-heading);
-  font-weight: 700;
-}
-
-.group-row {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.group-row.filters {
-  align-items: start;
-}
-
-.group-row.filters .n-text {
-  line-height: 24px;
-}
-
-.group-row > .group-fixed-node-select {
-  width: min(280px, 32vw);
-}
-
-.group-fixed-node-select {
-  min-width: 0;
-}
-
-.group-fixed-node-unavailable {
-  color: var(--warn);
-  font-size: var(--text-meta);
-  white-space: nowrap;
-}
-
-.filter-tag {
-  max-width: 100%;
-}
-
-.filter-value {
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.filter-tag.locked {
-  opacity: 0.62;
-}
-
-.filter-tag.locked .filter-value {
-  cursor: help;
-}
-
-.column-hint {
-  border-bottom: 1px dotted var(--border-strong);
-  cursor: help;
-}
-
 .orchestrate-modal {
   width: min(560px, 92vw);
 }
@@ -916,202 +752,13 @@ pre{
   margin-top: 14px;
 }
 
-.node-import-groups {
-  display: grid;
-  gap: 6px;
-  margin-top: 18px;
-}
-
-.node-import-groups .n-select {
-  margin-top: 0;
-}
-
-.group-filter-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.orchestrate-source-modal {
-  width: min(820px, 94vw);
-}
-
-.section-source-input {
-  margin-top: 14px;
-}
-
-.section-source-input textarea {
-  line-height: 1.6;
-  tab-size: 2;
-}
-
-.orchestrate-group-modal {
-  width: min(860px, 94vw);
-}
-
-.group-editor-policy {
-  margin: 16px 0 20px;
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) minmax(220px, 0.9fr);
-  align-items: center;
-  gap: 12px;
-}
-
-.group-fixed-node-control {
-  min-width: 0;
-  display: grid;
-  gap: 5px;
-}
-
-.group-fixed-node-control .group-fixed-node-select {
-  width: 100%;
-}
-
-.group-fixed-node-hint {
-  font-size: var(--text-meta);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.group-filter-editor {
-  gap: 10px;
-}
-
-.group-filter-editor-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.group-resource-hint {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--text-meta);
-}
-
-.group-filter-actions {
-  flex: 0 0 auto;
-}
-
-.group-resource-option {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.35;
-}
-
-.group-resource-option-meta {
-  max-width: 360px;
-  color: var(--text-muted);
-  font-size: var(--text-meta);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.group-filter-editor-row {
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr) 82px 34px;
-  align-items: center;
-  gap: 10px;
-}
-
-.group-filter-editor-row > *,
-.group-subscription-node-picker > *,
-.group-filter-editor-row .n-base-selection,
-.group-filter-editor-row .n-base-selection-tags {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.group-filter-editor-row .n-base-selection-tags {
-  overflow: hidden;
-}
-
-.group-subscription-node-picker {
-  min-width: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.group-subscription-node-status {
-  min-width: 0;
-  font-size: var(--text-meta);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.mobile-node-picker-toolbar {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  display: grid;
-  gap: 10px;
-  padding-bottom: 12px;
-  background: var(--bg-raised);
-}
-
-.mobile-node-picker-list {
-  display: grid;
-  gap: 8px;
-}
-
-.mobile-node-picker-option {
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-deep);
-}
-
-.mobile-node-picker-option.disabled {
-  opacity: 0.55;
-}
-
-.mobile-node-picker-copy {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
-
-.mobile-node-picker-copy strong,
-.mobile-node-picker-copy small {
-  overflow-wrap: anywhere;
-}
-
-.mobile-node-picker-copy small {
-  color: var(--text-muted);
-}
-
-.mobile-node-picker-empty {
-  padding: 48px 0;
-}
-
-.filter-exclude,
-.filter-exclude-placeholder {
-  min-width: 72px;
-}
-
-.filter-exclude {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-muted);
-  font-size: var(--text-meta);
-}
-
 .error-detail {
   margin: 0;
   white-space: pre-wrap;
 }
 
 @media (max-width: 860px) {
-
-  .settings-update-actions {
+.settings-update-actions {
     align-items: stretch;
     flex-direction: column;
     gap: 12px;
@@ -1144,11 +791,7 @@ pre{
     gap: 10px;
   }
 
-  /* 展开后卡片头放不下标题加动作：DNS 的动作区要 362px，而这里只有 316px。
-     挤在一行的后果不是"紧凑"而是坏掉——标题会压到版本下拉框上，收起用的
-     箭头被挤没，「编辑」整个溢出到视口外，又被 overflow-x: clip 裁掉，
-     于是既看不见也点不着。拆成两行：标题一行，动作一行。
-     收起态不受影响，那时本来就不渲染动作。 */
+
   .fold-card.open .fold-card-head {
     align-items: stretch;
     flex-direction: column;
@@ -1158,14 +801,13 @@ pre{
 
   .fold-card.open .fold-card-actions {
     flex-wrap: wrap;
-    /* 与标题左对齐：toggle 的左内边距同样是 --space-5 */
+
     padding: 0 var(--space-5);
   }
 }
 
 @media (max-width: 860px) {
-
-  html,
+html,
   body,
   #app {
     overflow-x: clip;
@@ -1223,16 +865,6 @@ pre{
     min-height: auto;
   }
 
-  .page-stack > .n-card > .n-card-header,
-  .orchestrate-page .n-card > .n-card-header {
-    padding: 14px;
-  }
-
-  .page-stack > .n-card > .n-card-content,
-  .orchestrate-page .n-card > .n-card-content {
-    padding: 14px;
-  }
-
   .n-card-header {
     align-items: flex-start;
     gap: 10px;
@@ -1254,38 +886,6 @@ pre{
     padding: 13px 14px;
   }
 
-  .orchestrate-add .n-input-group {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-  }
-
-  .orchestrate-add .n-input-group > .orchestrate-tag-input,
-  .orchestrate-add .n-input-group > .n-input:not(.orchestrate-tag-input) {
-    width: auto;
-    max-width: none;
-  }
-
-  .orchestrate-add .n-input-group > .orchestrate-tag-input {
-    grid-column: 1 / -1;
-  }
-
-  .orchestrate-add .n-input-group > .n-input:not(.orchestrate-tag-input) {
-    grid-column: 1 / -1;
-  }
-
-  .subscription-ua-select {
-    width: auto;
-  }
-
-  .orchestrate-add .n-input-group > * {
-    border-radius: var(--radius) !important;
-  }
-
-  .orchestrate-add-hint {
-    align-items: flex-start;
-  }
-
   .filter-bar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 112px;
@@ -1295,37 +895,6 @@ pre{
 
   .filter-bar > .n-text {
     grid-column: 1 / -1;
-  }
-
-  .orchestrate-page{
-    padding-bottom: calc(66px + env(safe-area-inset-bottom));
-  }
-
-  .orchestrate-page .n-card-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .orchestrate-page .n-card-header-main,
-  .orchestrate-page .n-card-header__main,
-  .orchestrate-page .n-card-header-extra,
-  .orchestrate-page .n-card-header__extra {
-    width: 100%;
-  }
-
-  .n-card.n-modal.orchestrate-group-modal,
-  .n-card.n-modal.orchestrate-source-modal,
-  .n-card.n-modal.geo-source-modal,
-  .n-card.n-modal.geo-source-editor-modal {
-    width: 100vw;
-    height: 100dvh;
-    max-width: none;
-    max-height: 100dvh;
-    margin: 0;
-    border-radius: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
   }
 
   .orchestrate-modal{
@@ -1345,38 +914,6 @@ pre{
 
   .page-toolbar > .n-space {
     width: 100%;
-  }
-
-  .group-editor-policy,
-  .group-filter-editor-row {
-    grid-template-columns: 1fr;
-  }
-
-  .group-editor-policy {
-    align-items: stretch;
-  }
-
-  .group-row {
-    grid-template-columns: 34px minmax(0, 1fr);
-  }
-
-  .group-row > .group-fixed-node-select,
-  .group-row > .group-fixed-node-unavailable {
-    width: 100%;
-    grid-column: 2;
-  }
-
-  .group-filter-editor-head {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .group-filter-actions {
-    width: 100%;
-  }
-
-  .filter-exclude-placeholder {
-    display: none;
   }
 
   .geo-source-picker {

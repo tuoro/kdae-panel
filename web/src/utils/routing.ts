@@ -3,10 +3,10 @@ import { formatRule, type ConditionKind, type RuleSet, type Target } from './rul
 
 function checkPort(value: string): string {
   const [, low, high = low] = /^(\d+)(?:-(\d+))?$/.exec(value) ?? []
-  return low && Number(low) <= Number(high) && Number(high) <= 65535 ? '' : '要写成 443 或 8000-9000 这样，最大 65535，前面的不能比后面的大'
+  return low && Number(low) <= Number(high) && Number(high) <= 65535 ? '' : '格式应为 443 或 8000-9000，最大 65535，前面的不能比后面的大'
 }
 
-export const checkMAC = (value: string) => /^[\da-f]{2}(?::[\da-f]{2}){5}$/i.test(value) ? '' : '要写成 02:42:ac:11:00:02 这样'
+export const checkMAC = (value: string) => /^[\da-f]{2}(?::[\da-f]{2}){5}$/i.test(value) ? '' : '格式应为 02:42:ac:11:00:02'
 const checkDSCP = (value: string) => /^(?:0x[\da-f]+|\d+)$/i.test(value) && Number(value) <= 63 ? '' : '要填 0 到 63 的整数'
 
 export const ROUTING_KINDS: readonly ConditionKind[] = [

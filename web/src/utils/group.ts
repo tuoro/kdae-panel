@@ -1,359 +1,193 @@
-import type { SubscriptionNodeSource } from '../types/api'
-import { isQuotable, isValidTag, parseGroups, quote, readSection, setGroupFilter, unquote } from './daeconf'
-import { parseNodeLink } from './nodelink'
+import { appendToSection, lineEnding, maskComments, parseGroups, setGroupFilter, setGroupPolicy, splice, unquote, type Group } from './daeconf'
+import { renameReferences } from './references'
+import { describeConditions, formatConditions, parseConditions, readArguments, type Condition, type ConditionKind, type Target } from './rules'
 
-export type GroupFilterKind = 'nodes' | 'subscriptionNodes' | 'subscriptions' | 'nameKeyword' | 'nameRegex' | 'raw'
-
-export interface GroupFilterDraft {
-  kind: GroupFilterKind
-  value: string
-  values: string[]
-  source: string
-  exclude: boolean
+/** 节点条件的正则是 .NET 那一套，比分流规则的多。浏览器没有的写法看不出对错，也算不出成员，是 null；写错了会抛错。 */
+function compile(pattern: string): RegExp | null {
+  const [, ignoreCase, rest] = /^(\(\?i\))?(.*)$/s.exec(pattern)!
+  return /\(\?(?:[>#'(]|[imnsx-]+[:)])|\\[aeGpPAzZ]/.test(rest) ? null : new RegExp(rest, ignoreCase && 'i')
 }
 
-export function createGroupFilter(kind: GroupFilterKind): GroupFilterDraft {
-  return { kind, value: '', values: [], source: '', exclude: false }
+function checkRegex(pattern: string): string {
+  try {
+    compile(pattern)
+    return ''
+  } catch {
+    return '正则写法不对'
+  }
 }
 
-/**
- * 解析 name()/subtag() 中不带命名参数的简单值列表。
- * regex: 等高级写法故意返回 null，交给高级表达式原样处理。
- */
-function parseArguments(body: string): string[] | null {
-  const values: string[] = []
-  let start = 0
-  let quoteChar = ''
+export const GROUP_KINDS: readonly ConditionKind[] = [
+  { name: 'subtag', label: '订阅', whole: true, pick: true },
+  { name: 'name', label: '节点', whole: true, pick: true },
+  { name: 'keyword', fn: 'name', label: '名称关键词', placeholder: '每行一个，区分大小写', whole: true, implied: 'keyword' },
+  { name: 'regex', fn: 'name', label: '名称正则', placeholder: '每行一条，例如 ^(香港|日本)', whole: true, implied: 'regex', check: checkRegex },
+]
 
-  const push = (end: number): boolean => {
-    const raw = body.slice(start, end).trim()
-    if (raw === '') return false
-    const first = raw[0]
-    if (first === "'" || first === '"') {
-      if (raw.length < 2 || raw[raw.length - 1] !== first) return false
-      values.push(unquote(raw))
-      return true
-    }
-    // 裸参数只接受 dae 标识符的安全子集；空格、冒号和括号意味着更复杂的表达式。
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(raw)) return false
-    values.push(raw)
-    return true
-  }
+/** 一行 filter，里面的条件要都符合。 */
+export interface GroupFilter {
+  conditions: Condition[]
+  /** 毫秒，空的就是不修正。 */
+  latency: string
+  /** 原来是第几行，新加的没有。 */
+  from?: number
+}
+/** 几行 filter 符合一行就算，一行都没有就是全部节点。 */
+export interface GroupForm { name: string; policy: string; filters: GroupFilter[] }
 
-  for (let index = 0; index < body.length; index += 1) {
-    const char = body[index]
-    if (quoteChar !== '') {
-      if (char === '\\' && body[index + 1] === quoteChar) index += 1
-      else if (char === quoteChar) quoteChar = ''
-      continue
-    }
-    if (char === "'" || char === '"') quoteChar = char
-    else if (char === ',') {
-      if (!push(index)) return null
-      start = index + 1
-    } else if (char === ':' || char === '(' || char === ')') {
-      return null
-    }
-  }
-  if (quoteChar !== '' || !push(body.length)) return null
-  return [...new Set(values)]
+const FILTER = /^(.*\))\s*(?:\[(.*)\])?$/
+/** Go 的时长写法。 */
+const DURATION = /^[-+]?(?:0|(?:(?:\d+\.?\d*|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/
+
+function parseFilter(text: string): GroupFilter | null {
+  const [, match = '', note] = FILTER.exec(text) ?? []
+  const conditions = parseConditions(match, GROUP_KINDS)
+  const [, amount, unit] = /^\s*add_latency\s*:\s*(-?\d+(?:\.\d+)?)(ms|s)\s*$/.exec(note ?? '') ?? []
+  if (!conditions || (note !== undefined && !amount)) return null
+  return { conditions, latency: amount ? String(Number(amount) * (unit === 's' ? 1000 : 1)) : '' }
 }
 
-export function parseGroupFilter(value: string): GroupFilterDraft {
-  const trimmed = value.trim()
-  const exclude = trimmed.startsWith('!')
-  const expression = exclude ? trimmed.slice(1).trim() : trimmed
+const formatFilter = ({ conditions, latency }: GroupFilter) => formatConditions(conditions, GROUP_KINDS) + (latency && ` [add_latency: ${latency}ms]`)
 
-  const subscriptionNodes = /^subtag\((.*?)\)\s*&&\s*name\((.*)\)$/.exec(expression)
-  if (subscriptionNodes && !exclude) {
-    const sources = parseArguments(subscriptionNodes[1])
-    const values = parseArguments(subscriptionNodes[2])
-    if (sources?.length === 1 && isValidTag(sources[0]) && values) {
-      return { kind: 'subscriptionNodes', value: '', values, source: sources[0], exclude: false }
-    }
+const POLICY = /^(?:(?:min|min_avg10|min_moving_avg|random)(?:\(.*\))?|select(?:\(\d+\))?|fixed\(-?\d+\))$/
+
+function checkFilter(text: string): string {
+  const [, match = '', note = ''] = FILTER.exec(text) ?? []
+  for (const { fn, key, value } of readArguments(match) ?? []) {
+    const keys = { name: ['', 'keyword', 'regex'], subtag: ['', 'regex'] }[fn]
+    if (!keys) return `没有「${fn}」这种条件，只能用 name 和 subtag`
+    if (!keys.includes(key)) return `「${fn}」里不能用 ${key}:`
+    const reason = key === 'regex' && checkRegex(value)
+    if (reason) return `「${value}」${reason}`
   }
-
-  const subscription = /^subtag\((.*)\)$/.exec(expression)
-  if (subscription) {
-    const values = parseArguments(subscription[1])
-    if (values && values.every(isValidTag)) {
-      return { kind: 'subscriptions', value: '', values, source: '', exclude }
-    }
+  for (const item of note.split(',')) {
+    const [, key, value] = /^\s*(\w+)\s*:\s*(\S+)\s*$/.exec(item) ?? []
+    if (key && key !== 'add_latency') return `方括号里只能写 add_latency，不能写 ${key}`
+    if (key && !DURATION.test(unquote(value))) return 'add_latency 要带单位，例如 200ms'
   }
-
-  const nameMatcher = /^name\((keyword|regex)\s*:\s*(['"])(.*)\2\)$/.exec(expression)
-  if (nameMatcher) {
-    return {
-      kind: nameMatcher[1] === 'keyword' ? 'nameKeyword' : 'nameRegex',
-      value: nameMatcher[3],
-      values: [],
-      source: '',
-      exclude,
-    }
-  }
-
-  const nodes = /^name\((.*)\)$/.exec(expression)
-  if (nodes) {
-    const values = parseArguments(nodes[1])
-    if (values) return { kind: 'nodes', value: '', values, source: '', exclude }
-  }
-
-  return { kind: 'raw', value: trimmed, values: [], source: '', exclude: false }
+  return ''
 }
 
-function uniqueValues(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+/** 校验会放过、重载才失败的写法，在哪里、哪里不对；读不懂的放行，交给 dae。 */
+export function findGroupProblems({ policy, filters }: Group): { at: number; reason: string }[] {
+  const bad = policy?.editable && !POLICY.test(unquote(policy.value)) ? [{ at: policy.valueStart, reason: `不认识策略「${policy.value}」` }] : []
+  return [...bad, ...filters.flatMap(({ value, valueStart, editable }) => {
+    const reason = editable && checkFilter(value)
+    return reason ? { at: valueStart, reason } : []
+  })]
 }
 
-export function serializeGroupFilter(filter: GroupFilterDraft): string | null {
-  if (filter.kind === 'raw') return filter.value.trim() || null
-
-  let expression: string
-  if (filter.kind === 'nodes') {
-    const values = uniqueValues(filter.values)
-    if (values.length === 0 || values.some((value) => !isQuotable(value))) return null
-    expression = `name(${values.map((value) => isValidTag(value) ? value : quote(value)).join(', ')})`
-  } else if (filter.kind === 'subscriptionNodes') {
-    const values = uniqueValues(filter.values)
-    if (!isValidTag(filter.source) || filter.exclude || values.length === 0
-      || values.some((value) => !isQuotable(value))) return null
-    expression = `subtag(${filter.source}) && name(${values.map((value) => isValidTag(value) ? value : quote(value)).join(', ')})`
-  } else if (filter.kind === 'subscriptions') {
-    const values = uniqueValues(filter.values)
-    if (values.length === 0 || values.some((value) => !isValidTag(value))) return null
-    expression = `subtag(${values.join(', ')})`
-  } else {
-    const value = filter.value.trim()
-    if (value === '' || !isQuotable(value)) return null
-    expression = `name(${filter.kind === 'nameKeyword' ? 'keyword' : 'regex'}: ${quote(value)})`
-  }
-  return filter.exclude ? `!${expression}` : expression
+/** 表单不能完整表达就是 null。 */
+export function readGroup({ name, policy, filters }: Group): GroupForm | null {
+  const forms = filters.map(({ value, editable }, from) => {
+    const form = editable ? parseFilter(value) : null
+    return form && { ...form, from }
+  })
+  if (!policy?.editable || !forms.every((form) => form !== null)) return null
+  return { name, policy: unquote(policy.value).replace('select(0)', 'select'), filters: forms }
 }
 
-export function describeGroupFilter(value: string): string {
-  const parsed = parseGroupFilter(value)
-  if (parsed.kind === 'nodes') return `${parsed.exclude ? '排除节点' : '节点'}：${parsed.values.join('、')}`
-  if (parsed.kind === 'subscriptionNodes') return `订阅 ${parsed.source}：${parsed.values.join('、')}`
-  if (parsed.kind === 'subscriptions') return `${parsed.exclude ? '排除订阅' : '订阅'}：${parsed.values.join('、')}`
-  return value
+const startOf = (text: string, { nameStart }: Group['section']) => {
+  const line = text.lastIndexOf('\n', nameStart) + 1
+  return text.slice(line, nameStart).trim() ? nameStart : line
 }
 
-/** 将新导入的显式节点标签加入指定分组；无过滤分组本来就包含全部节点。 */
-export function includeNodesInGroups(text: string, groupNames: string[], nodeTags: string[]): string {
-  const selected = new Set(groupNames)
-  const tags = uniqueValues(nodeTags).filter(isValidTag)
-  if (selected.size === 0 || tags.length === 0) return text
+/** 一个分组的整段原文，连同行首的缩进；换行一律是 \n，存的时候再换回去。 */
+export const groupSource = (text: string, { section }: Group) => text.slice(startOf(text, section), section.bodyEnd + 1).replaceAll('\r\n', '\n')
 
-  let next = text
-  for (const groupName of selected) {
-    const group = parseGroups(next).find((candidate) => candidate.name === groupName)
-    if (!group || group.filters.length === 0 || group.filters.some((filter) => !filter.editable)) continue
+const OPEN = 'group {\n'
+const CLOSE = '\n}'
 
-    const filterIndex = group.filters.findIndex((filter) => {
-      const parsed = parseGroupFilter(filter.value)
-      return filter.editable && parsed.kind === 'nodes' && !parsed.exclude
-    })
-    if (filterIndex >= 0) {
-      const parsed = parseGroupFilter(group.filters[filterIndex].value)
-      parsed.values = uniqueValues([...parsed.values, ...tags])
-      next = setGroupFilter(next, group, filterIndex, serializeGroupFilter(parsed)!)
-      continue
-    }
-    next = setGroupFilter(next, group, group.filters.length, `name(${tags.join(', ')})`)
-  }
-  return next
+/** 原文正好是一个分组才返回它，前后只能再有注释。 */
+export function singleGroup(source: string): Group | null {
+  const text = OPEN + source + CLOSE
+  const [group] = parseGroups(text)
+  if (!group) return null
+  const masked = maskComments(text)
+  const around = masked.slice(OPEN.length, group.section.nameStart) + masked.slice(group.section.bodyEnd + 1, -CLOSE.length)
+  return around.trim() ? null : group
 }
 
-/**
- * 只在候选数量可由当前配置精确得出时返回数字；整份订阅、关键词和高级表达式均返回 null。
- * fixed(n) 的 n 是从 0 开始的索引。
- */
-export function knownFixedCandidateCount(
-  filters: GroupFilterDraft[],
-  unfilteredNodeCount: number,
-  hasSubscriptions: boolean,
-): number | null {
-  if (filters.length === 0) return hasSubscriptions ? null : unfilteredNodeCount
-  if (filters.some((filter) => !['nodes', 'subscriptionNodes'].includes(filter.kind) || filter.exclude)) return null
-  const candidates = new Set<string>()
-  for (const filter of filters) {
-    for (const value of filter.values.map((item) => item.trim()).filter(Boolean)) {
-      candidates.add(filter.kind === 'nodes' ? `node:${value}` : `subscription:${filter.source}:${value}`)
-    }
+/** 把表单写回原文，只改有变化的那几处，注释和其他设置一个字不动。原文是空的就是新分组。 */
+export function writeGroup(source: string, form: GroupForm): string {
+  const before = source && readGroup(singleGroup(source)!)
+  if (!before) return [`${form.name} {`, `  policy: ${form.policy}`, ...form.filters.map((filter) => `  filter: ${formatFilter(filter)}`), '}'].join('\n')
+
+  let text = OPEN + source + CLOSE
+  const group = () => parseGroups(text)[0]
+  if (form.policy !== before.policy) text = setGroupPolicy(text, group(), form.policy)
+  for (const filter of before.filters.toReversed()) {
+    const kept = form.filters.find(({ from }) => from === filter.from)
+    const line = kept ? formatFilter(kept) : ''
+    if (line !== formatFilter(filter)) text = setGroupFilter(text, group(), filter.from!, line)
   }
-  return candidates.size
+  for (const filter of form.filters) {
+    if (filter.from === undefined) text = setGroupFilter(text, group(), group().filters.length, formatFilter(filter))
+  }
+  const { nameStart } = group().section
+  return splice(text, nameStart, nameStart + before.name.length, form.name).slice(OPEN.length, -CLOSE.length)
 }
 
-export interface FixedCandidate {
-  name: string
-  protocol: string
-  host: string
-  port: number | null
+/** 换掉一个分组的原文，改了名就连用到它的规则一起改。不给原来的就是新加。 */
+export function saveGroup(text: string, source: string, old?: Group): string {
+  if (!old) return appendToSection(text, 'group', source.split('\n'))
+  const next = splice(text, startOf(text, old.section), old.section.bodyEnd + 1, source.replaceAll('\n', lineEnding(text)))
+  const { name } = singleGroup(source)!
+  return name === old.name ? next : renameReferences(next, 'group', old.name, name)
 }
 
-export type FixedCandidateResult =
-  | { resolvable: true; nodes: FixedCandidate[] }
-  | { resolvable: false; reason: string }
-
-function fixedUnresolvable(reason: string): FixedCandidateResult {
-  return { resolvable: false, reason }
+/** 列表里的中文写法。 */
+export function describeGroup({ filters }: Group): string {
+  return filters.map(({ value, editable }) => {
+    const filter = editable ? parseFilter(value) : null
+    if (filter) return describeConditions(filter.conditions, GROUP_KINDS).map((condition) => `${condition.label} ${condition.value}`).join('，')
+    return editable ? value : `${value} …`
+  }).join('，或者 ') || '全部节点'
 }
 
-function singleSubscriptionTag(filters: GroupFilterDraft[]): string | null {
-  if (filters.length === 0 || filters.some((filter) => filter.exclude)) return null
-  const tags: string[] = []
-  for (const filter of filters) {
-    if (filter.kind === 'subscriptionNodes' && filter.source) {
-      tags.push(filter.source)
-      continue
-    }
-    if (filter.kind === 'subscriptions' && filter.values.length === 1 && filter.values[0]) {
-      tags.push(filter.values[0])
-      continue
-    }
-    return null
-  }
-  return new Set(tags).size === 1 ? tags[0] : null
+const POLICIES: readonly Target[] = [
+  { value: 'min_moving_avg', label: '自动：移动平均延迟最低' },
+  { value: 'min_avg10', label: '自动：最近 10 次平均延迟最低' },
+  { value: 'min', label: '自动：最近一次延迟最低' },
+  { value: 'select', label: '手动选择', hint: '使用手动切换到的节点，重载后恢复为第一个。' },
+  { value: 'random', label: '随机', hint: '每条连接随机用一个节点。' },
+  { value: 'fixed(0)', label: '固定节点', hint: '始终使用第一个节点，不可用时也不切换。建议成员只留一个节点。' },
+]
+
+/** 序号不给新选：订阅里的节点一变，select(n) 可能让 dae 启动不了，fixed(n) 会悄悄换成别的节点。已经写了的原样留在选项里。 */
+export function policyOptions(current: string): readonly Target[] {
+  if (POLICIES.some(({ value }) => value === current)) return POLICIES
+  const [, kind, index] = /^(select|fixed)\((\d+)\)$/.exec(current) ?? []
+  const nth = Number(index) + 1
+  if (kind === 'select') return [...POLICIES, { value: current, label: `手动选择，从第 ${nth} 个开始`, hint: `节点不到 ${nth} 个时，dae 无法启动。` }]
+  return [...POLICIES, { value: current, label: kind ? `固定用第 ${nth} 个节点` : current }]
 }
 
-function resolveSubscriptionCandidates(
-  tag: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  if (!sourcesLoaded) return fixedUnresolvable('订阅节点缓存尚未读取，暂时无法安全选择节点')
-  const source = sources.find((candidate) => candidate.tag === tag)
-  if (!source) return fixedUnresolvable(`订阅 ${tag} 没有可用缓存，无法确认节点顺序`)
-  if (source.problem) return fixedUnresolvable(`订阅 ${tag} 的缓存不可用：${source.problem}`)
-  if (source.skipped) {
-    return fixedUnresolvable(`订阅 ${tag} 还有 ${source.skipped} 个未命名节点，无法确认固定索引`)
-  }
-  if (source.nodes.some((node) => node.matches > 1)) {
-    return fixedUnresolvable(`订阅 ${tag} 存在同名节点，无法确认固定索引`)
-  }
+export interface NodeItem { name: string; subscription: string }
 
-  const wanted = filters.every((filter) => filter.kind === 'subscriptionNodes')
-    ? new Set(filters.flatMap((filter) => filter.values.map((value) => value.trim()).filter(Boolean)))
-    : null
-  const known = new Set(source.nodes.map((node) => node.name))
-  if (wanted) {
-    const missing = [...wanted].filter((name) => !known.has(name))
-    if (missing.length > 0) return fixedUnresolvable(`${missing.join('、')} 不在订阅 ${tag} 的缓存中`)
-  }
-  const nodes = source.nodes
-    .filter((node) => !wanted || wanted.has(node.name))
-    .map((node) => ({
-      name: node.name,
-      protocol: node.protocol || '',
-      host: node.host || '',
-      port: null,
-    }))
-  return nodes.length > 0 ? { resolvable: true, nodes } : fixedUnresolvable('当前过滤条件没有可选节点')
-}
-
-function resolveLocalCandidates(
-  content: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  const nodeSection = readSection(content, 'node')
-  const subscriptionSection = readSection(content, 'subscription')
-  if (nodeSection.unparsed.length > 0 || subscriptionSection.unparsed.length > 0) {
-    return fixedUnresolvable('配置中有跨行或无法解析的节点声明，无法确认固定索引')
-  }
-
-  const entries = nodeSection.entries
-  if (entries.some((entry) => !entry.tag?.trim())) {
-    return fixedUnresolvable('本地节点存在未命名条目，无法确认固定索引')
-  }
-  const filtersAreExplicitNodes = filters.length > 0
-    && filters.every((filter) => filter.kind === 'nodes' && !filter.exclude)
-  if (filters.length > 0 && !filtersAreExplicitNodes) {
-    return fixedUnresolvable('当前过滤条件不是明确的本地节点列表')
-  }
-
-  const wanted = filtersAreExplicitNodes
-    ? new Set(filters.flatMap((filter) => filter.values.map((value) => value.trim()).filter(Boolean)))
-    : null
-  const available = new Set(entries.map((entry) => entry.tag!.trim()))
-  if (wanted) {
-    const missing = [...wanted].filter((name) => !available.has(name))
-    if (missing.length > 0) return fixedUnresolvable(`${missing.join('、')} 不是显式的本地节点标签`)
-  }
-
-  const selected = entries.filter((entry) => !wanted || wanted.has(entry.tag!.trim()))
-  const parsed = selected.map((entry) => ({ entry, info: parseNodeLink(entry.value) }))
-  if (parsed.some((candidate) => candidate.info === null)) {
-    return fixedUnresolvable('候选中有无法解析的节点链接，无法安全选择节点')
-  }
-  const names = parsed.map((candidate) => candidate.entry.tag!.trim())
-  if (new Set(names).size !== names.length) {
-    return fixedUnresolvable('本地节点存在重复标签，无法确认固定索引')
-  }
-
-  if (subscriptionSection.entries.length > 0) {
-    if (!sourcesLoaded) return fixedUnresolvable('配置包含订阅，正在读取缓存以确认节点顺序')
-    const subscriptionTags = subscriptionSection.entries.map((entry) => entry.tag?.trim() || '')
-    if (subscriptionTags.some((tag) => tag === '')) {
-      return fixedUnresolvable('存在未命名订阅，无法确认节点顺序')
-    }
-    if (new Set(subscriptionTags).size !== subscriptionTags.length) {
-      return fixedUnresolvable('配置中存在重复订阅标签，dae 合并节点的顺序无法安全确认')
-    }
-    const cacheSources = subscriptionTags.map((tag) => sources.find((source) => source.tag === tag))
-    if (cacheSources.some((source) => !source || source.problem || source.skipped || source.nodes.some((node) => node.matches > 1))) {
-      return fixedUnresolvable('订阅缓存不完整或存在重名节点，无法确认本地节点顺序')
-    }
-    const subscriptionNames = new Set(cacheSources.flatMap((source) => source?.nodes.map((node) => node.name) || []))
-    const collisions = names.filter((name) => subscriptionNames.has(name))
-    if (collisions.length > 0) {
-      return fixedUnresolvable(`${collisions.join('、')} 与订阅节点重名，无法确认固定索引`)
-    }
-  }
-
-  const nodes = parsed.map(({ entry, info }) => ({
-    name: entry.tag!.trim(),
-    protocol: info!.protocol,
-    host: info!.host,
-    port: info!.port,
+/** 按条件算出成员；有正则算不出来就是 null。 */
+export function groupMembers<T extends NodeItem>(filters: readonly GroupFilter[], nodes: readonly T[]): T[] | null {
+  let unknown = false
+  const tests = filters.map(({ conditions }) => conditions.map(({ name, not, values }) => {
+    const patterns = name === 'regex' ? values.map((value) => checkRegex(value) ? null : compile(value)) : []
+    unknown ||= patterns.includes(null)
+    return (node: T) => not !== (
+      name === 'subtag' ? values.includes(node.subscription)
+        : name === 'name' ? values.includes(node.name)
+          : name === 'keyword' ? values.some((value) => node.name.includes(value))
+            : patterns.some((pattern) => pattern?.test(node.name)))
   }))
-  return nodes.length > 0 ? { resolvable: true, nodes } : fixedUnresolvable('当前过滤条件没有可选节点')
+  if (unknown) return null
+  return tests.length ? nodes.filter((node) => tests.some((all) => all.every((test) => test(node)))) : [...nodes]
 }
 
-/**
- * 解析 fixed 策略的候选顺序。无法证明名称与 dae 内部索引一一对应时不返回节点列表，
- * 调用方应禁用名称选择，而不是猜一个 fixed(n)。
- */
-export function resolveFixedCandidates(
-  content: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  const subscriptionSection = readSection(content, 'subscription')
-  if (subscriptionSection.unparsed.length > 0) {
-    return fixedUnresolvable('配置中有跨行或无法解析的订阅声明，无法确认固定索引')
-  }
-
-  const subscriptionTag = singleSubscriptionTag(filters)
-  if (subscriptionTag !== null) {
-    const matchingSubscriptions = subscriptionSection.entries
-      .filter((entry) => entry.tag?.trim() === subscriptionTag)
-    if (matchingSubscriptions.length !== 1) {
-      return fixedUnresolvable(matchingSubscriptions.length === 0
-        ? `配置中没有名为 ${subscriptionTag} 的订阅`
-        : `订阅标签 ${subscriptionTag} 重复，dae 合并节点的顺序无法安全确认`)
-    }
-    return resolveSubscriptionCandidates(subscriptionTag, filters, sources, sourcesLoaded)
-  }
-  if (filters.length === 0 && subscriptionSection.entries.length > 0) {
-    // dae 遍历 tagToNodeList 这个 Go map 构造全局节点池，跨来源顺序没有稳定承诺。
-    return fixedUnresolvable('该分组包含本地节点和订阅节点，dae 不保证不同来源之间的固定顺序；请先明确选择成员')
-  }
-  if (filters.length === 0 || filters.every((filter) => filter.kind === 'nodes' && !filter.exclude)) {
-    return resolveLocalCandidates(content, filters, sources, sourcesLoaded)
-  }
-  return fixedUnresolvable('当前过滤条件无法安全展开为节点列表')
+/** 新导入的节点加进分组：有只点名节点的一行就加在后面，没有就多一行。没有条件的分组本来就包含它们。 */
+export function addToGroup(text: string, group: Group, nodes: string[]): string {
+  const form = readGroup(group)
+  if (!form?.filters.length) return text
+  const plain = form.filters.findIndex(({ conditions: [first, ...rest], latency }) => first.name === 'name' && !first.not && !rest.length && !latency)
+  const names = plain < 0 ? [] : form.filters[plain].conditions[0].values
+  const filter: GroupFilter = { ...form.filters[plain], conditions: [{ name: 'name', not: false, values: [...new Set([...names, ...nodes])] }], latency: '' }
+  const filters = plain < 0 ? [...form.filters, filter] : form.filters.with(plain, filter)
+  return saveGroup(text, writeGroup(groupSource(text, group), { ...form, filters }), group)
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addGroup,
   addRoutingRule,
   appendToSection,
   checkGroupName,
@@ -410,9 +409,16 @@ describe('悬挂的 tag: 声明', () => {
   })
 })
 
+it('分组里另外的设置只数个数，条件里的前缀、注释不算', () => {
+  const [plain, extra] = parseGroups("group {\n  a {\n    policy: min\n    filter: name(keyword: x)\n  }\n  b {\n    policy: min check_interval: 30s\n    tcp_check_url: 'http://x:80/a','1.1.1.1' # tcp_check_url: 1\n    filter: name(a) [add_latency: 5ms]\n  }\n}\n")
+  expect([plain.others, extra.others]).toEqual([0, 2])
+})
+
 describe('isQuotable', () => {
-  it('同时含单双引号或含换行的值不可无损写回', () => {
+  it('同时含单双引号、含换行或用反斜杠结尾的值不可无损写回', () => {
     expect(isQuotable('ss://x@h:1#a\'b"c')).toBe(false)
+    expect(isQuotable('^\\')).toBe(false)
+    expect(isQuotable('^\\d')).toBe(true)
     expect(isQuotable('多\n行')).toBe(false)
     for (const value of ["含'单引号", '含"双引号', '普通值']) {
       expect(isQuotable(value)).toBe(true)
@@ -525,22 +531,6 @@ describe('改写操作', () => {
     const text = 'group {\n  a {\n    policy: min\n  }\n  b {\n    policy: random\n  }\n}\n'
     expect(removeSection(text, parseGroups(text)[0].section)).toBe('group {\n  b {\n    policy: random\n  }\n}\n')
   })
-
-  it('addGroup 与 removeSection 往返', () => {
-    const added = addGroup(SAMPLE, 'us_group', 'min')
-    const groups = parseGroups(added)
-    expect(groups.map((group) => group.name)).toContain('us_group')
-    expect(groups.find((group) => group.name === 'us_group')?.policy?.value).toBe('min')
-
-    const removed = removeSection(added, groups.find((group) => group.name === 'us_group')!.section)
-    expect(parseGroups(removed).map((group) => group.name)).toEqual(['proxy', 'direct_group'])
-  })
-
-  it('addGroup 在 group 节缺失时创建整个节', () => {
-    const next = addGroup('global {\n}\n', 'proxy', 'min_moving_avg')
-    expect(parseGroups(next)[0]?.name).toBe('proxy')
-    expect(parseGroups(next)[0]?.policy?.value).toBe('min_moving_avg')
-  })
 })
 
 describe('quote/unquote', () => {
@@ -608,7 +598,7 @@ describe('isValidTag', () => {
 describe('分组名', () => {
   it.each(['proxy', '_a', 'HK-1.b', 'directly', 'blocked', 'must'])('能用：%s', (name) => expect(checkGroupName(name, ['auto'])).toBe(''))
   it.each(['', '代理', 'hk香港', 'my group', '1abc', "'a'", 'a:b'])('写法不对：%s', (name) => expect(checkGroupName(name, [])).toContain('只能用英文字母'))
-  it.each(['direct', 'block', 'must_rules', 'must_proxy'])('dae 另有意思：%s', (name) => expect(checkGroupName(name, [])).toContain(`「${name}」在 dae 里另有意思`))
+  it.each(['direct', 'block', 'must_rules', 'must_proxy'])('dae 的保留字：%s', (name) => expect(checkGroupName(name, [])).toContain('保留字'))
   it('不能重名', () => expect(checkGroupName('auto', ['auto'])).toBe('已经有「auto」这个分组'))
 
   const conf = (...names: string[]) => `global {\n}\ngroup {\n${names.map((name) => `  ${name} {\n    policy: random\n  }\n`).join('')}}\n`

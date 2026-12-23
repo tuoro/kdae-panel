@@ -1,13 +1,13 @@
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { getJSON } from '../api/client'
 import type { DaeOutline } from '../types/api'
 import { readDefaults, readSettings, setSetting, type SettingField } from '../utils/settings'
 import { injectConfigDraft } from './useConfigDraft'
+import { useOpenSource } from './useOpenSource'
 
 /** 一段普通设置的草稿、默认值和改动，全局设置和 DNS 共用。 */
 export function useSettings(section: string, fields: ReadonlyMap<string, SettingField>) {
-  const router = useRouter()
+  const openSource = useOpenSource()
   const { content, document } = injectConfigDraft()
   const defaults = ref<ReturnType<typeof readDefaults>>(null)
   const draft = computed(() => readSettings(content.value, section, fields))
@@ -29,7 +29,6 @@ export function useSettings(section: string, fields: ReadonlyMap<string, Setting
     content.value = setSetting(content.value, section, field.key, redundant ? null : value)
   }
 
-  const openSource = (line: number) => router.push({ path: '/config', hash: `#L${line}` })
   /** 用不上的设置，配置里没写就不显示。 */
   const visible = (field: SettingField) => draft.value.items.has(field.key) || !problemOf(field)
   /** 给 SettingRow 的属性。 */

@@ -8,6 +8,11 @@ const KNOWN: [RegExp, (...parts: string[]) => string][] = [
   [/(?:failed to parse '(.+)': )?unknown DNS request type: (\S+)/, (rule, type) => inRule(rule && `${rule} `, `没有「${type}」这种查询类型`)],
   [/failed to parse '(.+)': addQName: unsupported key/, (rule) => `${rule} 写错了，域名前面要写 suffix:、full: 这样的前缀`],
   [/reload serve failed before becoming ready/, () => 'dae 重载后没有准备好，通常是 DNS 上游的域名解析不了，或者监听地址用不了'],
+  [/group "(.+?)": policy select\((\d+)\) is out of range: the group has (\d+) members/, (name, wanted, members) => `分组「${name}」要从第 ${Number(wanted) + 1} 个节点开始用，但它只有 ${members} 个节点`],
+  [/refusing reload with 0 nodes: all subscription resolving failed/, () => '订阅全都下载失败，又没有手动节点，dae 没有重载，还在用之前的配置'],
+  [/bootstrap resolver returned no usable address for (?:\\?["'“「])?(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?:\\?["'”」])?/, (host) => `查不到 ${host} 的地址`],
+  [/subscription answered HTTP (\d{3})/, (status) => `服务商返回 ${status}`],
+  [/subscription resolved to 0 nodes/, () => '下载到的内容里没有节点'],
 ]
 
 /** 认不出的保留原话，只去掉后面的命令用法。 */

@@ -36,6 +36,8 @@
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 .ui-notice { display: grid; grid-template-columns: var(--size-icon) minmax(0, 1fr) auto; gap: var(--s-1) var(--s-2); align-items: start; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-radius: var(--r-3); background: var(--warn-tint-l); color: var(--l-ink); font-size: var(--t-3); word-break: keep-all; overflow-wrap: anywhere; margin: 0; }
 .ui-notice > svg { margin-top: 3px; color: var(--warn-l); }
+/* 按钮比一行字高，用负边距让字和按钮的中线对齐 */
+.ui-notice > .ui-btn { align-self: center; margin-block: calc(-1 * var(--s-2)); }
 .ui-notice--err { background: var(--err-tint-l); }
 .ui-notice--err > svg { color: var(--err-l); }
 .ui-notice--off { background: var(--l-sunk); }
@@ -305,6 +307,16 @@
 }
 
 /* 开关：原生 input 透明地盖在画出来的形状上 */
+/* 来源：kixdns-panel 的复选框；只用在多选里。原生 input 透明，焦点环画在方框上 */
+.ui-checkbox { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--l-ink-2); font-size: var(--t-2); cursor: pointer; }
+.ui-checkbox input { position: absolute; width: var(--size-check); height: var(--size-check); margin: 0; opacity: 0; cursor: pointer; }
+.ui-checkbox i { width: var(--size-check); height: var(--size-check); flex: 0 0 auto; display: grid; place-items: center; border: 1px solid var(--l-line-strong); border-radius: var(--r-1); background: var(--l-surface); transition: background-color var(--m-quick) var(--ease-spring), border-color var(--m-quick) var(--ease-spring); }
+.ui-checkbox input:checked + i { border-color: var(--accent); background: var(--accent); }
+.ui-checkbox input:checked + i::after { width: var(--s-2); height: var(--s-1); border: solid var(--accent-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); content: ''; }
+.ui-checkbox input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-checkbox i { transition: none; }
+}
 .ui-switch { position: relative; flex: 0 0 auto; display: inline-flex; }
 .ui-switch input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .ui-switch i { position: relative; width: var(--switch-w); height: var(--switch-h); border-radius: var(--r-full); background: var(--switch-off); transition: background var(--m-quick) var(--ease-spring); }
@@ -315,7 +327,7 @@
 
 /* 设置行：左边名称和说明，右边控件；放它的容器窄了就上下排，开关留在右边 */
 .ui-setrows { container: setrows / inline-size; }
-.ui-setrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); align-items: center; gap: var(--s-2) var(--s-6); padding: var(--s-3) 0; }
+.ui-setrow { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: center; gap: var(--s-2) var(--s-6); padding: var(--s-3) 0; }
 .ui-setrow__label { min-width: 0; display: grid; gap: 2px; }
 .ui-setrow__label > span { display: flex; align-items: center; gap: var(--s-2); color: var(--l-ink); font-weight: var(--w-medium); }
 .ui-setrow__label > small { color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }

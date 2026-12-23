@@ -2,6 +2,7 @@
 package managedsubscription
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,7 +42,7 @@ type Definition struct {
 type Subscription struct {
 	Definition
 	LocalURL  string    `json:"localUrl"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 	LastError string    `json:"lastError,omitempty"`
 }
 
@@ -232,12 +233,21 @@ func (m *Manager) Refresh(ctx context.Context) error {
 	return nil
 }
 
+// clientUserAgents 是几个客户端下载订阅时真正发出的 UA。设置里只存名称，所以换成新版本时，原来的订阅跟着更新。
+//   - Shadowrocket 不开源，这是实际请求里的：3488 是构建号，后面是 iOS 27.2 和 iPhone 16 Pro。
+//   - Clash Verge Rev 见 src-tauri/src/utils/network.rs，FlClash 见 lib/common/package.dart。
+var clientUserAgents = map[string]string{
+	"Shadowrocket": "Shadowrocket/3488 CFNetwork/3896.200.61 Darwin/27.2.0 iPhone17,1",
+	"clash-verge":  "clash-verge/v2.6.0",
+	"FlClash":      "FlClash/v0.9.7 clash-verge Platform/android",
+}
+
 func (m *Manager) download(ctx context.Context, definition Definition) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, definition.URL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("创建订阅请求: %w", err)
 	}
-	request.Header.Set("User-Agent", definition.UserAgent)
+	request.Header.Set("User-Agent", cmp.Or(clientUserAgents[definition.UserAgent], definition.UserAgent))
 	request.Header.Set("Accept", "*/*")
 	response, err := m.client.Do(request)
 	if err != nil {

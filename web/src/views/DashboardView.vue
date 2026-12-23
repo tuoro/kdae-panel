@@ -266,9 +266,9 @@ function offAction(): void {
 async function switchLogLevel(): Promise<void> {
   const level = requiredLevel.value
   const confirmed = await confirm.ask({
-    title: '启用连接建立流水',
+    title: '启用连接日志',
     body: level === 'debug'
-      ? '当前 dae 只在 debug 级别输出连接建立流水。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
+      ? '当前 dae 只在 debug 级别输出连接日志。这会增加日志量和运行开销；配置会先校验，并在保存成功后重载 dae。'
       : '这会把 global.log_level 切换为 info，保存前校验配置并在成功后重载 dae。',
     confirmLabel: `切换为 ${level}`,
     cancelLabel: '取消',
@@ -336,7 +336,7 @@ const groupRows = computed(() => {
       latency: random || !current ? '' : latencyText(current.tcp),
       sub: random
         ? `${nodeCountText(memberNodes)} · 进行中 ${active} 条`
-        : `${group.pinned ? '已固定' : groupKindLabel(group)} · 进行中 ${active} 条`,
+        : `${groupKindLabel(group)} · 进行中 ${active} 条`,
     }
   })
 })
@@ -360,7 +360,7 @@ const attention = computed<AttentionItem[]>(() => {
   if (nodeCount === 0) {
     items.push({
       id: 'no-nodes', dot: 'warn', title: '还没有任何节点',
-      detail: '粘贴分享链接导入，或添加订阅', to: '/proxy', action: '代理配置',
+      detail: '粘贴分享链接导入，或添加订阅', to: '/nodes/subscriptions', action: '添加订阅',
     })
   }
   for (const file of geo.value?.files ?? []) {
@@ -605,9 +605,9 @@ onBeforeUnmount(() => {
               </div>
               <UiEmpty
                 v-else :icon="Waypoints" title="还没有分组"
-                desc="在代理配置里添加出站分组；保存后这里会自动更新。"
+                desc="在「节点」里添加出站分组；保存后这里会自动更新。"
               >
-                <RouterLink class="ui-btn ui-btn--secondary" to="/proxy">代理配置</RouterLink>
+                <RouterLink class="ui-btn ui-btn--secondary" to="/nodes">节点</RouterLink>
               </UiEmpty>
             </section>
 

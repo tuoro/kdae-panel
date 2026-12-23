@@ -224,10 +224,14 @@ async function openConfirm() {
       </UiSheet>
     </section>
     <section class="ui-kit__section">
-      <h2>多行输入与单选列表</h2>
+      <h2>多行输入、复选框与单选列表</h2>
       <div class="ui-kit__stack">
         <span class="ui-input ui-textarea"><textarea rows="3" aria-label="多行输入示例" placeholder="一行一个值">198.51.100.10
 02:42:ac:11:00:02</textarea></span>
+        <div class="ui-kit__row">
+          <label class="ui-checkbox"><input type="checkbox" checked><i aria-hidden="true" /><span>选中</span></label>
+          <label class="ui-checkbox"><input type="checkbox"><i aria-hidden="true" /><span>没选</span></label>
+        </div>
         <div class="ui-pick">
           <label><input type="radio" name="ui-kit-pick" checked><i aria-hidden="true"></i><b>绕过中国大陆</b><small>中国的域名和地址直连，其余走代理</small></label>
           <label><input type="radio" name="ui-kit-pick"><i aria-hidden="true"></i><b>全部直连</b><small>不走任何代理</small></label>
@@ -245,7 +249,7 @@ async function openConfirm() {
           <div class="ui-setrow__label"><span>短框</span><small>写错时框变红，原因在框下面。</small></div>
           <div class="ui-setrow__control">
             <label class="ui-input ui-setrow__short"><input type="text" value="abc" aria-label="短框" aria-invalid="true"></label>
-            <p class="ui-field-error">没有写进配置：要写成 30s、500ms、1m30s 这样的时间</p>
+            <p class="ui-field-error">没有生效：格式应为 30s、500ms、1m30s</p>
           </div>
         </div>
         <div class="ui-setrow">

@@ -58,6 +58,7 @@ function group(overrides: Partial<DaeGroup> = {}): DaeGroup {
 const initial: DaeGroupsResponse = {
   groups: [group(), group({ id: 'auto', name: '自动', policy: 'min_moving_avg', kind: 'pin', pinned: false })],
   nodes: [node('n1', '香港 01', 20), node('n2', '日本 02', 10)],
+  subscriptions: [],
 }
 
 describe('useNodeGroups', () => {
@@ -140,6 +141,7 @@ describe('useNodeGroups', () => {
     const refreshed: DaeGroupsResponse = {
       groups: [{ ...initial.groups[0], tcp: 'n1', udp: 'n1' }, { ...initial.groups[1], members: ['n1'] }],
       nodes: initial.nodes,
+      subscriptions: initial.subscriptions,
     }
     vi.mocked(getJSON).mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
     vi.mocked(putJSON).mockRejectedValueOnce(new APIError(422, { error: { code: 'group_changed', message: '节点已不在这个分组里' } }))
@@ -159,6 +161,7 @@ describe('useNodeGroups', () => {
     vi.mocked(getJSON).mockResolvedValueOnce({
       groups: [group({ members })],
       nodes: manyNodes,
+      subscriptions: [],
     })
     let calls = 0
     vi.mocked(postJSON).mockImplementation((_path, payload) => {

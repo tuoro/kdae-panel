@@ -9,8 +9,16 @@ export interface RuleForm { conditions: Condition[]; outbound: Outbound }
 export interface ConditionKind {
   name: string
   alias?: string
+  /** 写在配置里的函数名，和 name 不一样才填。 */
+  fn?: string
+  /** 一行就是一个值，里面的逗号不拆。 */
+  whole?: boolean
+  /** 从现有的东西里挑，不能自己写。 */
+  pick?: boolean
   label: string
   hint?: string
+  /** 文本框空着时的提示。 */
+  placeholder?: string
   prefixes?: readonly string[]
   /** dae 不收没有前缀的值，界面上直接写就补这个。 */
   implied?: string
@@ -66,7 +74,8 @@ function takeAll(pattern: RegExp, text: string): RegExpExecArray[] | null {
 const prefixOf = (value: string, kind: ConditionKind) => kind.prefixes?.find((prefix) => value.startsWith(`${prefix}:`)) ?? ''
 
 /** 框里的内容拆成一个个值：换行和逗号都算分隔，正则里的逗号除外。 */
-export function splitValues(text: string): string[] {
+export function splitValues(text: string, whole = false): string[] {
+  if (whole) return text.split('\n').map((line) => line.trim()).filter(Boolean)
   return text.split('\n')
     .flatMap((line) => /^\s*(?:\w+_)?regex:/.test(line) ? line : line.split(/[,，]/))
     .map((value) => value.trim().replace(/^([a-z]\w*):\s+/i, '$1:'))
@@ -77,7 +86,7 @@ export function splitValues(text: string): string[] {
 export function checkValues(values: readonly string[], check?: ConditionKind['check']): string {
   if (!values.length) return '这里还没有填'
   for (const value of values) {
-    const reason = isQuotable(value) ? check?.(value) : '不能同时有单引号和双引号'
+    const reason = isQuotable(value) ? check?.(value) : '不能同时有单引号和双引号，也不能用 \\ 结尾'
     if (reason) return `「${value}」${reason}`
   }
   return ''
@@ -91,7 +100,7 @@ function parseValues(args: string, kind: ConditionKind): string[] | null {
     const prefix = written === kind.implied ? '' : written
     const value = (prefix && `${prefix}:`) + (quoted ? unquote(quoted) : bare)
     // domain('geosite:cn') 是名字就叫这个的域名，不是那份列表
-    if (prefixOf(value, kind) !== prefix || splitValues(value).join('\n') !== value) return null
+    if (!value || prefixOf(value, kind) !== prefix || splitValues(value, kind.whole).join('\n') !== value) return null
     values.push(value)
   }
   if (kind.options && !(values.length === 1 && kind.options.some((option) => option.value === values[0]))) return null
@@ -101,12 +110,20 @@ function parseValues(args: string, kind: ConditionKind): string[] | null {
 export function parseConditions(match: string, kinds: readonly ConditionKind[]): Condition[] | null {
   const conditions: Condition[] = []
   for (const [, not, name, args] of takeAll(CALL, match) ?? []) {
-    const kind = kinds.find((item) => item.name === name || item.alias === name)
-    const values = kind && parseValues(args, kind)
-    if (!values) return null
-    conditions.push({ name: kind.name, not: not === '!', values })
+    const [found] = kinds.flatMap((kind) => {
+      const values = (kind.fn ?? kind.name) === name || kind.alias === name ? parseValues(args, kind) : null
+      return values ? { name: kind.name, not: not === '!', values } : []
+    })
+    if (!found) return null
+    conditions.push(found)
   }
   return conditions.length ? conditions : null
+}
+
+/** 每个参数写在哪个函数里、带什么前缀，不管种类表里有没有；认不出就是 null。 */
+export function readArguments(match: string): { fn: string; key: string; value: string }[] | null {
+  const calls = takeAll(CALL, match)?.map(([, , fn, args]) => takeAll(VALUE, args)?.map(([, key = '', quoted, bare]) => ({ fn, key, value: quoted ? unquote(quoted) : bare })))
+  return calls?.every((args) => args !== undefined) ? calls.flat() : null
 }
 
 export function parseOutbound(text: string): Outbound | null {
@@ -145,8 +162,8 @@ export function readFallback(text: string, { path, fallback }: Pick<RuleSet, 'pa
   return parseOutbound(plain.name) ?? plain
 }
 
-export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]): string {
-  const calls = conditions.map(({ name, not, values }) => {
+export function formatConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): string {
+  return conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
     const args = values.map((value) => {
       const own = prefixOf(value, kind)
@@ -154,10 +171,11 @@ export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly C
       const prefix = own || (kind.implied ?? '')
       return (prefix && `${prefix}:`) + (BARE.test(text) ? text : quote(text))
     })
-    return `${not ? '!' : ''}${name}(${args.join(', ')})`
-  })
-  return `${calls.join(' && ')} -> ${formatOutbound(outbound)}`
+    return `${not ? '!' : ''}${kind.fn ?? name}(${args.join(', ')})`
+  }).join(' && ')
 }
+
+export const formatRule = ({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]) => `${formatConditions(conditions, kinds)} -> ${formatOutbound(outbound)}`
 
 /** 原文正好是一条规则就返回它，前后只能再有注释。 */
 export function singleRule(raw: string): RoutingRule | null {

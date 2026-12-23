@@ -9,11 +9,15 @@ export function useEditing() {
   const key = ref('')
   /** 每次打开都换一个新的编辑栏。 */
   const opened = ref(0)
-  const editor = ref<{ dirty: boolean }>()
+  /** abort：正在下载的先停下，不然问到一半就写进去了。 */
+  const editor = ref<{ dirty: boolean; abort?: () => void }>()
 
-  const leave = async () => !editor.value?.dirty || confirm.ask({
-    title: '放弃没填完的修改？', body: '还没点「完成」，现在离开就不会写进配置。', confirmLabel: '放弃', cancelLabel: '继续编辑', destructive: true,
-  })
+  async function leave(): Promise<boolean> {
+    editor.value?.abort?.()
+    return !editor.value?.dirty || confirm.ask({
+      title: '放弃没填完的修改？', body: '还没点「完成」，现在离开就不会写进配置。', confirmLabel: '放弃', cancelLabel: '继续编辑', destructive: true,
+    })
+  }
   onBeforeRouteLeave(leave)
 
   async function edit(next: string): Promise<void> {

@@ -24,8 +24,8 @@ describe('emptyConnectionNotice', () => {
   it('没绑网卡且运行中、没有连接时提示没绑网卡和入口', () => {
     expect(emptyConnectionNotice(response({ interfaceBound: false }))).toEqual({
       type: 'warning',
-      text: 'dae 没有绑定网卡，流量不会经过它。请在代理配置里设置局域网接口（lan_interface）或广域网接口（wan_interface）。',
-      to: '/proxy',
+      text: 'dae 没有绑定网卡，流量不会经过它。请在全局设置里设置局域网接口（lan_interface）或广域网接口（wan_interface）。',
+      to: '/global',
       action: '去设置网卡',
     })
   })

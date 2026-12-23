@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Plus, X } from '@lucide/vue'
+import { Plus } from '@lucide/vue'
 import UiSelect from '../ui/UiSelect.vue'
 import UiSwitch from '../ui/UiSwitch.vue'
 import EditForm from './EditForm.vue'
-import { checkValues, formatRule, parseOutbound, readForm, singleRule, splitValues, targetsWith, type Outbound, type RuleForm, type RuleSet } from '../../utils/rules'
+import ConditionRows from './ConditionRows.vue'
+import { checkRows, newRow, toCondition, toRow, type ConditionRow } from '../../utils/conditionRows'
+import { formatRule, parseOutbound, readForm, singleRule, targetsWith, type Outbound, type RuleForm, type RuleSet } from '../../utils/rules'
 
 const props = defineProps<{
   set: RuleSet
@@ -17,11 +19,9 @@ const props = defineProps<{
 const emit = defineEmits<{ done: [text: string]; close: []; action: [action: string] }>()
 
 const { kinds } = props.set
-interface Row { name: string; not: boolean; text: string; error: string }
-const newRow = (name: string): Row => ({ name, not: false, text: kindOf(name).options?.[0]?.value ?? '', error: '' })
 const kindOf = (name: string) => kinds.find((kind) => kind.name === name)!
 
-const rows = ref<Row[]>([newRow(kinds[0].name)])
+const rows = ref<ConditionRow[]>([newRow(kinds[0])])
 // 新规则先选用户自己的第一个去向
 const outbound = ref<Outbound>({ name: (props.set.targets.find(({ value, label }) => value === label) ?? props.set.targets[0]).value, must: false, mark: '' })
 /** 不是 null 就是在改原文。 */
@@ -33,7 +33,7 @@ const error = ref('')
 function fill(text: string): boolean {
   const form = readForm(singleRule(text), text, props.set)
   if (!form) return false
-  rows.value = form.conditions.map(({ name, not, values }) => ({ name, not, text: values.join('\n'), error: '' }))
+  rows.value = form.conditions.map(toRow)
   outbound.value = form.outbound
   return true
 }
@@ -43,7 +43,7 @@ const hasMark = outbound.value.mark !== ''
 const targets = targetsWith(props.set, outbound.value.name)
 const target = computed(() => targets.find(({ value }) => value === outbound.value.name))
 
-const form = computed<RuleForm>(() => ({ conditions: rows.value.map(({ name, not, text }) => ({ name, not, values: splitValues(text) })), outbound: outbound.value }))
+const form = computed<RuleForm>(() => ({ conditions: rows.value.map((row) => toCondition(row, kinds)), outbound: outbound.value }))
 const result = computed(() => raw.value?.trim() ?? formatRule(form.value, kinds))
 const original = result.value
 const dirty = computed(() => result.value !== original && result.value !== props.text)
@@ -54,7 +54,7 @@ const menu = computed(() => [
   { value: 'down', label: '下移', disabled: props.last },
   { value: 'first', label: '移到最前', disabled: props.first },
   { value: 'last', label: '移到最后', disabled: props.last },
-  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '用表单改', disabled: checkRaw(raw.value) !== '' || !readForm(singleRule(raw.value), raw.value, props.set) },
+  raw.value === null ? { value: 'raw', label: '编辑原文' } : { value: 'form', label: '表单编辑', disabled: checkRaw(raw.value) !== '' || !readForm(singleRule(raw.value), raw.value, props.set) },
   { value: 'copy', label: '复制' },
   { value: 'delete', label: '删除', danger: true },
 ])
@@ -73,7 +73,7 @@ function setOutbound(name: string): void {
 
 function checkRaw(text: string): string {
   const rule = singleRule(text)
-  if (!rule) return '要正好是一条规则，写成「条件 -> 去向」'
+  if (!rule) return '只能写一条规则，格式为「条件 -> 去向」'
   const name = parseOutbound(rule.outbound.replace(/\(.*/s, ''))?.name ?? rule.outbound
   if (!targets.some(({ value }) => value === name)) return `没有「${name}」这个${props.set.targetNoun}`
   const parsed = readForm(rule, text, props.set)
@@ -81,9 +81,9 @@ function checkRaw(text: string): string {
 }
 
 function checkForm(): string {
-  for (const row of rows.value) row.error = checkValues(splitValues(row.text), kindOf(row.name).check)
+  const rowsOk = checkRows(rows.value, kinds)
   if (!/^(?:0x[\da-f]+|\d+|)$/i.test(outbound.value.mark)) return '流量标记要填数字，例如 0x800'
-  return props.set.check?.(form.value) ?? ''
+  return rowsOk ? props.set.check?.(form.value) ?? '' : ''
 }
 
 function submit(): void {
@@ -98,23 +98,12 @@ function submit(): void {
     <section v-if="raw !== null" class="ed-part">
       <span class="ui-lbl">原文</span>
       <span class="ui-input ui-textarea ed-raw"><textarea v-model="raw" rows="8" aria-label="规则原文" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(error) || undefined" /></span>
-      <p v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</p>
+      <p v-if="error" class="ui-field-error" role="alert">{{ error }}</p>
     </section>
     <template v-else>
       <section class="ed-part">
         <span class="ui-lbl">条件</span>
-        <div v-for="(row, index) in rows" :key="index" class="ed-cond" role="group" :aria-label="`条件 ${index + 1}`">
-          <div class="ed-line">
-            <UiSelect :model-value="row.name" :options="kinds.map(({ name, label }) => ({ value: name, label }))" label="条件种类" @update:model-value="rows[index] = { ...newRow($event), not: row.not }" />
-            <UiSelect :model-value="row.not ? 'not' : 'is'" :options="[{ value: 'is', label: '是' }, { value: 'not', label: '不是' }]" label="是或不是" @update:model-value="row.not = $event === 'not'" />
-            <button v-if="rows.length > 1" class="ui-icon-btn" type="button" aria-label="去掉这个条件" title="去掉这个条件" @click="rows.splice(index, 1)"><X :size="16" aria-hidden="true" /></button>
-          </div>
-          <UiSelect v-if="kindOf(row.name).options" v-model="row.text" :options="kindOf(row.name).options!" :label="kindOf(row.name).label" />
-          <span v-else class="ui-input ui-textarea"><textarea v-model="row.text" :rows="Math.min(12, Math.max(2, row.text.split('\n').length))" :aria-label="kindOf(row.name).label" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(row.error) || undefined" /></span>
-          <p v-if="row.error" class="ui-field-error" role="alert">没有写进配置：{{ row.error }}</p>
-          <p v-if="kindOf(row.name).hint" class="ed-hint">{{ kindOf(row.name).hint }}</p>
-        </div>
-        <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="rows.push(newRow(kinds[0].name))"><Plus :size="14" aria-hidden="true" />添加条件</button>
+        <ConditionRows v-model="rows" :kinds="kinds" />
       </section>
       <section class="ed-part">
         <span class="ui-lbl">去向</span>
@@ -122,7 +111,7 @@ function submit(): void {
         <p v-if="target?.hint" class="ed-hint">{{ target.hint }}</p>
         <div v-if="set.flags && !target?.ruleOnly" class="ui-setrows">
           <div class="ui-setrow ui-setrow--switch">
-            <div class="ui-setrow__label"><span>不接管 DNS</span><small>符合这条规则的 DNS 查询不交给 dae 处理，用来避免绕圈。</small></div>
+            <div class="ui-setrow__label"><span>不接管 DNS</span><small>符合这条规则的 DNS 查询不交给 dae 处理，用来避免 DNS 回环。</small></div>
             <UiSwitch v-model="outbound.must" label="不接管 DNS" />
           </div>
         </div>
@@ -130,7 +119,7 @@ function submit(): void {
           <span>流量标记</span>
           <span class="ui-input"><input v-model.trim="outbound.mark" type="text" placeholder="不标记" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(error) || undefined"></span>
         </label>
-        <p v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</p>
+        <p v-if="error" class="ui-field-error" role="alert">{{ error }}</p>
       </section>
     </template>
   </EditForm>

@@ -52,7 +52,7 @@ export function readDefaults(outline: DaeOutline, section: string): Map<string, 
 }
 
 export interface SettingItem {
-  /** 重复声明、跨行写法、认不出的开关值是 null，只能去原文改。 */
+  /** 重复声明、跨行写法、认不出的开关值是 null，只能编辑原文。 */
   value: string | null
   line: number
 }

@@ -11,7 +11,7 @@ import { findSection, readSection } from '../utils/daeconf'
 import { findProblem } from '../utils/configProblem'
 import { explain, parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
-import { managedDefinitions } from '../utils/managedSubscriptions'
+import { managedDefinitions } from '../utils/subscription'
 import { lineDiff } from '../utils/lineDiff'
 
 export type DraftStatus =
@@ -53,16 +53,17 @@ export function useConfigDraft() {
     }
   }, { flush: 'sync' })
 
-  async function loadManaged(generation: number): Promise<void> {
+  /** 面板下载的订阅只增不减：放弃修改以后，原来那个还要找得到。保存时只交用到的。 */
+  function addManaged(...items: ManagedSubscription[]): void {
+    managedSubscriptions.value = [...new Map([...(managedSubscriptions.value ?? []), ...items].map((item) => [item.localUrl, item])).values()]
+  }
+
+  async function loadManaged(): Promise<void> {
     try {
-      const managed = await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')
-      if (generation !== loadGeneration) return
-      managedSubscriptions.value = managed.subscriptions
+      addManaged(...(await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')).subscriptions)
       managedError.value = ''
     } catch (error) {
-      if (generation !== loadGeneration) return
-      managedSubscriptions.value = null
-      managedError.value = error instanceof Error ? error.message : '读取托管订阅列表失败'
+      managedError.value = error instanceof Error ? error.message : '请稍后再试'
     }
   }
 
@@ -71,9 +72,7 @@ export function useConfigDraft() {
     loading.value = true
     loadError.value = ''
     status.value = { kind: 'idle' }
-    managedSubscriptions.value = null
-    managedError.value = ''
-    void loadManaged(generation)
+    void loadManaged()
     try {
       const loaded = await getJSON<ConfigDocument>('/api/v1/config')
       if (generation !== loadGeneration) return
@@ -153,6 +152,7 @@ export function useConfigDraft() {
           ? '已保存，dae 启动后生效'
           : '已保存并重载'
       status.value = content.value === payload.content ? { kind: 'saved', text } : { kind: 'idle' }
+      void loadManaged()
       return true
     } catch (error) {
       if (error instanceof APIError && error.status === 409) {
@@ -160,7 +160,7 @@ export function useConfigDraft() {
       } else if (error instanceof APIError && error.status === 422) {
         status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? explain(error.message) : '保存配置失败' }
+        status.value = { kind: 'failed', title: '保存失败', reason: error instanceof Error ? explain(error.message) : '保存配置失败' }
       }
       return false
     }
@@ -190,7 +190,7 @@ export function useConfigDraft() {
     loading, loadError, status, document, content, openedContent,
     managedSubscriptions, managedError,
     dnsDraftAdded, dirty, userDirty, unparsedLines, diff, changes,
-    load, validate, save, discard, dismissSaved, waitForSave,
+    load, loadManaged, addManaged, validate, save, discard, dismissSaved, waitForSave,
   }
 }
 

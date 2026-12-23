@@ -12,6 +12,8 @@ import (
 
 const maxNodes = 4096
 
+var errNotNodeList = errors.New("缓存既不是 SIP008,也不是有效的 Base64 节点列表")
+
 // Normalize 将上游订阅转换成 dae 能直接读取的缓存格式。已经兼容的
 // SIP008/Base64 订阅保持原样；普通 URI 列表和 Clash/Mihomo YAML 会被
 // 转换成标准 Base64 URI 列表。节点预览随后读取同一份结果。
@@ -96,9 +98,13 @@ func parseSubscription(content []byte) ([]Node, int, error) {
 	}
 	raw, err := decodeBase64(strings.TrimSpace(string(content)))
 	if err != nil {
-		return []Node{}, 0, errors.New("缓存既不是 SIP008,也不是有效的 Base64 节点列表")
+		return []Node{}, 0, errNotNodeList
 	}
-	lines := strings.Split(string(raw), "\n")
+	return parseLinks(string(raw))
+}
+
+func parseLinks(raw string) ([]Node, int, error) {
+	lines := strings.Split(raw, "\n")
 	nodes := make([]Node, 0, min(len(lines), maxNodes))
 	skipped := 0
 	for _, line := range lines {

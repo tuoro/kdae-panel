@@ -1,18 +1,7 @@
+import type { NativeAPIPrompt } from '../composables/useNativeAPI'
 import type { ConnectionsResponse, DaeGroup, DaeNode, DaeNodeHealth, DaeProbeResult } from '../types/api'
 
 export type NodeSortMode = 'name' | 'latency'
-
-export interface NodePageProblem {
-  code: string
-  message: string
-}
-
-export interface NodePageEmptyState {
-  title: string
-  desc: string
-  action?: boolean
-  retry?: boolean
-}
 
 const nameCollator = new Intl.Collator('zh-Hans-CN', { numeric: true })
 
@@ -127,13 +116,11 @@ function latencyRank(node: DaeNode): number | null {
   return Number.isFinite(node.tcp.latencyMs) ? node.tcp.latencyMs : null
 }
 
-export function groupKindLabel(group: DaeGroup): string {
-  if (group.kind === 'select') return '手动选择'
-  if (group.kind === 'pin') {
-    if (group.pinned) return '已固定'
-    return isRandomPolicy(group.policy) ? '随机' : '自动选择'
-  }
-  return '固定节点'
+/** 按配置里的写法说是哪一类；固定了就是「已固定」。 */
+export function groupKindLabel({ policy, pinned }: Pick<DaeGroup, 'policy' | 'pinned'>): string {
+  if (pinned) return '已固定'
+  const [kind] = policy.split('(')
+  return { select: '手动选择', fixed: '固定节点', random: '随机' }[kind] ?? '自动选择'
 }
 
 export function groupStatusParts(group: DaeGroup, nodes: readonly DaeNode[]): string[] {
@@ -144,40 +131,23 @@ export function groupStatusParts(group: DaeGroup, nodes: readonly DaeNode[]): st
   return [counts]
 }
 
-export function nodePageEmptyState(
-  problem: NodePageProblem | null,
-  connections: ConnectionsResponse | null,
-  prompt: 'offer' | 'restart' | 'none',
-  readingConnections: boolean,
-): NodePageEmptyState | null {
+/** 读不到 dae 的节点接口时，标签页下面的那句话；要不要给「开启 API」或「重试」。connections 没读到以前是 undefined，读取失败是 null。 */
+export function nodesNotice(
+  problem: { code: string; message: string } | null,
+  connections: ConnectionsResponse | null | undefined,
+  prompt: NativeAPIPrompt,
+): { text: string; action?: 'enable' | 'retry' } | null {
   if (!problem) return null
-  if (problem.code === 'dae_api_unsupported') {
-    return { title: '当前 dae 不支持节点分组', desc: '请升级到支持节点分组 API 的 dae 或 kdae 内核。' }
-  }
+  const without = '无法查看延迟、切换和测速，但仍可编辑。'
+  const unsupported = { text: `当前 dae 不支持节点接口，${without}` }
+  if (problem.code === 'dae_api_unsupported') return unsupported
   if (problem.code === 'dae_api_disabled' || problem.code === 'dae_api_unreachable') {
-    if (readingConnections && !connections) {
-      return { title: '正在检查 dae API', desc: '稍等，面板正在确认 dae 的 API 状态。' }
-    }
-    if (connections && !connections.serviceRunning) {
-      return { title: '连不上 dae API', desc: 'dae 没有在运行；请先启动 dae，这里会自动更新。', retry: true }
-    }
-    if (prompt === 'offer') {
-      return { title: 'dae API 没有开启', desc: '节点页需要 dae 原生 API 才能读取和切换节点。', action: true }
-    }
-    if (prompt === 'restart') {
-      return { title: 'dae API 还没有生效', desc: '配置里已经开启 API，重启 dae 后生效；重启会断开现有连接几秒。', action: true }
-    }
-    // supported 只在未开启时探测；已开启时它固定为 false，不能据此说不支持。
-    if (connections?.nativeApi && !connections.nativeApi.enabled && !connections.nativeApi.supported) {
-      return { title: '当前 dae 不支持节点分组', desc: '请升级到支持节点分组 API 的 dae 或 kdae 内核。' }
-    }
-    if (problem.code === 'dae_api_unreachable') {
-      return { title: '连不上 dae API', desc: '请确认 dae 正在运行，且 api.listen 可从面板访问。', retry: true }
-    }
-    return { title: '无法读取节点', desc: problem.message, retry: true }
+    if (connections === undefined) return { text: '正在检查 dae 的节点接口…' }
+    if (connections && !connections.serviceRunning) return { text: `dae 没有运行，${without}` }
+    if (prompt === 'offer') return { text: `dae 的 API 没有开启，${without}`, action: 'enable' }
+    if (prompt === 'restart') return { text: `配置里已经开启 API，重启 dae 后生效。现在${without}`, action: 'enable' }
+    // supported 只在没开启时才探测，开了以后固定是 false，不能当成不支持
+    if (connections?.nativeApi && !connections.nativeApi.enabled) return unsupported
   }
-  if (problem.code === 'dae_api_unauthorized') {
-    return { title: 'dae API 拒绝了当前密钥', desc: problem.message }
-  }
-  return { title: '读取节点失败', desc: problem.message, retry: true }
+  return { text: `读取节点失败：${problem.message}`, action: 'retry' }
 }
