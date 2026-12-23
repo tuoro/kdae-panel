@@ -5,47 +5,40 @@ import UiSelect from '../ui/UiSelect.vue'
 import { newRow, toCondition, type ConditionRow } from '../../utils/conditionRows'
 import type { ConditionKind } from '../../utils/rules'
 
+/** 一组条件，都符合才算。removable：最后一条也能去掉，去掉以后发 empty。 */
+const props = defineProps<{ kinds: readonly ConditionKind[]; removable?: boolean }>()
+const emit = defineEmits<{ empty: [] }>()
 const rows = defineModel<ConditionRow[]>({ required: true })
-const props = withDefaults(defineProps<{ kinds: readonly ConditionKind[]; allowRemoveLast?: boolean }>(), { allowRemoveLast: false })
+
 const kindOf = (name: string) => props.kinds.find((kind) => kind.name === name)!
+const valuesOf = (row: ConditionRow) => toCondition(row, props.kinds).values
+const drop = (row: ConditionRow, value: string) => { row.text = valuesOf(row).filter((item) => item !== value).join('\n') }
 
-function changeKind(index: number, name: string): void {
-  const row = rows.value[index]
-  rows.value[index] = { ...newRow(kindOf(name)), not: row.not }
-}
-
-const valuesOf = (row: ConditionRow) => row.text.split('\n').map((value) => value.trim()).filter(Boolean)
-
-function removeValue(row: ConditionRow, index: number): void {
-  row.text = valuesOf(row).filter((_, at) => at !== index).join('\n')
+function remove(index: number): void {
+  rows.value.splice(index, 1)
+  if (!rows.value.length) emit('empty')
 }
 </script>
 
 <template>
   <div v-for="(row, index) in rows" :key="index" class="ed-cond" role="group" :aria-label="`条件 ${index + 1}`">
     <div class="ed-line">
-      <UiSelect :model-value="row.name" :options="kinds.map(({ name, label }) => ({ value: name, label }))" label="条件种类" @update:model-value="changeKind(index, $event)" />
+      <UiSelect :model-value="row.name" :options="kinds.map(({ name, label }) => ({ value: name, label }))" label="条件种类" @update:model-value="rows[index] = { ...newRow(kindOf($event)), not: row.not }" />
       <UiSelect :model-value="row.not ? 'not' : 'is'" :options="[{ value: 'is', label: '是' }, { value: 'not', label: '不是' }]" label="是或不是" @update:model-value="row.not = $event === 'not'" />
-      <button v-if="rows.length > 1 || allowRemoveLast" class="ui-icon-btn" type="button" aria-label="去掉这个条件" title="去掉这个条件" @click="rows.splice(index, 1)"><X :size="16" aria-hidden="true" /></button>
+      <button v-if="removable || rows.length > 1" class="ui-icon-btn" type="button" aria-label="去掉这个条件" title="去掉这个条件" @click="remove(index)"><X :size="16" aria-hidden="true" /></button>
     </div>
-    <template v-if="kindOf(row.name).pick">
-      <div v-if="valuesOf(row).length" class="set-chips">
-        <UiChip v-for="(value, vi) in valuesOf(row)" :key="`${value}-${vi}`" :label="value" remove-label="去掉" @remove="removeValue(row, vi)" />
-      </div>
-      <div v-if="$slots.add" class="ed-add"><slot name="add" :row="row" :values="valuesOf(row)" /></div>
-      <span v-else class="ui-input ui-textarea"><textarea v-model="row.text" :rows="Math.min(12, Math.max(2, row.text.split('\n').length))" :aria-label="kindOf(row.name).label" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(row.error) || undefined" /></span>
-    </template>
-    <template v-else-if="kindOf(row.name).options">
-      <UiSelect v-model="row.text" :options="kindOf(row.name).options!" :label="kindOf(row.name).label" />
-    </template>
-    <template v-else>
-      <span class="ui-input ui-textarea"><textarea v-model="row.text" :rows="Math.min(12, Math.max(2, row.text.split('\n').length))" :aria-label="kindOf(row.name).label" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(row.error) || undefined" /></span>
-    </template>
+    <div v-if="kindOf(row.name).pick" class="set-chips">
+      <UiChip v-for="value in valuesOf(row)" :key="value" :label="value" remove-label="去掉" @remove="drop(row, value)" />
+      <slot name="pick" :row="row" :values="valuesOf(row)" />
+    </div>
+    <UiSelect v-else-if="kindOf(row.name).options" v-model="row.text" :options="kindOf(row.name).options!" :label="kindOf(row.name).label" />
+    <span v-else class="ui-input ui-textarea"><textarea v-model="row.text" :rows="Math.min(12, Math.max(2, row.text.split('\n').length))" :aria-label="kindOf(row.name).label" :placeholder="kindOf(row.name).placeholder" autocapitalize="off" spellcheck="false" :aria-invalid="Boolean(row.error) || undefined" /></span>
     <p v-if="row.error" class="ui-field-error" role="alert">没有写进配置：{{ row.error }}</p>
     <p v-if="kindOf(row.name).hint" class="ed-hint">{{ kindOf(row.name).hint }}</p>
   </div>
-  <div class="condition-add-row">
-    <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="rows.push(newRow(kinds[0]))"><Plus :size="14" aria-hidden="true" /><slot name="add-condition">添加条件</slot></button>
-    <slot name="after-add" />
+  <slot />
+  <div class="ed-adds">
+    <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="rows.push(newRow(kinds[0]))"><Plus :size="14" aria-hidden="true" />添加条件</button>
+    <slot name="actions" />
   </div>
 </template>

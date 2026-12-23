@@ -8,10 +8,11 @@ export interface NodeLinkInfo {
   port: number | null
 }
 
-const KNOWN_PROTOCOLS = new Set([
-  'vmess', 'vless', 'ss', 'ssr', 'trojan', 'trojan-go', 'tuic', 'juicity',
-  'hysteria2', 'hy2', 'socks5', 'socks', 'http', 'https', 'anytls',
-])
+/** dae 认识的协议；值是不写端口行不行。 */
+const PROTOCOLS: Record<string, boolean> = {
+  vmess: true, vless: true, ss: false, ssr: false, trojan: false, 'trojan-go': true, tuic: true, juicity: true,
+  hysteria2: true, socks5: false, socks: false, http: true, https: true, anytls: true, 'naive+https': true, shadowtls: true,
+}
 
 function decodeBase64(value: string): string | null {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
@@ -108,11 +109,6 @@ function parseShadowsocksR(rest: string): NodeLinkInfo {
   }
 }
 
-/** dae 认识的分享链接协议；用于草稿里的节点预览，坏协议不算节点。 */
-export function isKnownProtocol(protocol: string): boolean {
-  return KNOWN_PROTOCOLS.has(protocol.toLowerCase())
-}
-
 export function parseNodeLink(link: string): NodeLinkInfo | null {
   const trimmed = link.trim()
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(trimmed)
@@ -122,10 +118,16 @@ export function parseNodeLink(link: string): NodeLinkInfo | null {
   if (protocol === 'vmess') return parseVmess(rest)
   if (protocol === 'ss') return parseShadowsocks(rest)
   if (protocol === 'ssr') return parseShadowsocksR(rest)
-  const info = parseURLStyle(protocol === 'hy2' ? 'hysteria2' : protocol, rest)
-  if (!KNOWN_PROTOCOLS.has(protocol)) return { ...info, protocol }
-  if (protocol === 'trojan' || protocol === 'https') info.port = info.port ?? 443
-  return info
+  return parseURLStyle(protocol === 'hy2' ? 'hysteria2' : protocol, rest)
+}
+
+/** dae 会不会把它当成节点；`a -> b` 是链式，每一段都要是。认不出的 dae 直接跳过，不报错。 */
+export function isNodeLink(link: string): boolean {
+  return link.split('->').every((part) => {
+    const info = parseNodeLink(part)
+    const portless = info && PROTOCOLS[info.protocol]
+    return /^[\p{L}\p{N}_.:-]+$/u.test(info?.host ?? '') && portless !== undefined && (portless || info?.port !== null)
+  })
 }
 
 /**

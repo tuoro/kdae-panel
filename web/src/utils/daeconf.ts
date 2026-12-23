@@ -47,6 +47,8 @@ export interface Group {
   section: Section
   policy: GroupProperty | null
   filters: GroupProperty[]
+  /** 另外还有几项设置，例如 check_interval。 */
+  others: number
 }
 
 export interface RoutingRule {
@@ -239,10 +241,10 @@ export function unquote(value: string): string {
 
 /**
  * dae 剥引号时不反转义,因此同时含单引号和双引号的值无法无损表示;
- * 换行也会破坏按行编辑。写回前必须先用本函数确认。
+ * 结尾的反斜杠会让后面的引号不算结束。换行也会破坏按行编辑。写回前必须先用本函数确认。
  */
 export function isQuotable(value: string): boolean {
-  return !(value.includes("'") && value.includes('"')) && !/[\r\n]/.test(value)
+  return !(value.includes("'") && value.includes('"')) && !/[\r\n]|\\$/.test(value)
 }
 
 /** 选用值中不存在的引号类型。调用前应先经 isQuotable 判定。 */
@@ -499,13 +501,14 @@ export function parseGroups(text: string): Group[] {
   const groupSection = scanMasked(masked.text, 0, text.length).find((section) => section.name === 'group')
   if (!groupSection) return []
   return scanMasked(masked.text, groupSection.bodyStart, groupSection.bodyEnd).map((section) => {
-    const group: Group = { name: section.name, section, policy: null, filters: [] }
+    const group: Group = { name: section.name, section, policy: null, filters: [], others: 0 }
     // 换行只是空白,续行可能出现在下一行行首(如 `&& !name(...)`)。
     // 任何不自成一条声明的非空行都只能是上一条声明的续行,据此把它降级为只读。
     let previous: GroupProperty | null = null
     for (const line of linesOf(masked, section)) {
       const content = masked.text.slice(line.start, line.end)
       const properties = parseGroupProperties(masked, line)
+      group.others += groupPropertyStarts(masked.text, line.start, line.end).length - properties.length
       if (properties.length === 0) {
         if (content.trim() !== '' && !/^\s*[A-Za-z_][\w.-]*\s*:/.test(content)) {
           if (previous) previous.editable = false

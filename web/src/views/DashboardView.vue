@@ -336,7 +336,7 @@ const groupRows = computed(() => {
       latency: random || !current ? '' : latencyText(current.tcp),
       sub: random
         ? `${nodeCountText(memberNodes)} · 进行中 ${active} 条`
-        : `${group.pinned ? '已固定' : groupKindLabel(group)} · 进行中 ${active} 条`,
+        : `${groupKindLabel(group)} · 进行中 ${active} 条`,
     }
   })
 })

@@ -20,8 +20,8 @@ function checkRegex(pattern: string): string {
 export const GROUP_KINDS: readonly ConditionKind[] = [
   { name: 'subtag', label: '订阅', whole: true, pick: true },
   { name: 'name', label: '节点', whole: true, pick: true },
-  { name: 'keyword', fn: 'name', label: '名称关键词', hint: '每行一个，名称里带有其中一个就算。区分大小写。', whole: true, implied: 'keyword' },
-  { name: 'regex', fn: 'name', label: '名称正则', hint: '每行一条，例如 ^(香港|日本)。', whole: true, implied: 'regex', check: checkRegex },
+  { name: 'keyword', fn: 'name', label: '名称关键词', placeholder: '每行一个，区分大小写', whole: true, implied: 'keyword' },
+  { name: 'regex', fn: 'name', label: '名称正则', placeholder: '每行一条，例如 ^(香港|日本)', whole: true, implied: 'regex', check: checkRegex },
 ]
 
 /** 一行 filter，里面的条件要都符合。 */

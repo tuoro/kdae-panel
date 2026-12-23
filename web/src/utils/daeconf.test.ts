@@ -410,9 +410,16 @@ describe('悬挂的 tag: 声明', () => {
   })
 })
 
+it('分组里另外的设置只数个数，条件里的前缀、注释不算', () => {
+  const [plain, extra] = parseGroups("group {\n  a {\n    policy: min\n    filter: name(keyword: x)\n  }\n  b {\n    policy: min check_interval: 30s\n    tcp_check_url: 'http://x:80/a','1.1.1.1' # tcp_check_url: 1\n    filter: name(a) [add_latency: 5ms]\n  }\n}\n")
+  expect([plain.others, extra.others]).toEqual([0, 2])
+})
+
 describe('isQuotable', () => {
-  it('同时含单双引号或含换行的值不可无损写回', () => {
+  it('同时含单双引号、含换行或用反斜杠结尾的值不可无损写回', () => {
     expect(isQuotable('ss://x@h:1#a\'b"c')).toBe(false)
+    expect(isQuotable('^\\')).toBe(false)
+    expect(isQuotable('^\\d')).toBe(true)
     expect(isQuotable('多\n行')).toBe(false)
     for (const value of ["含'单引号", '含"双引号', '普通值']) {
       expect(isQuotable(value)).toBe(true)

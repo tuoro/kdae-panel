@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allocateNodeTags, parseNodeLink } from './nodelink'
+import { allocateNodeTags, parseNodeLink, isNodeLink } from './nodelink'
 
 function base64(value: string): string {
   const bytes = new TextEncoder().encode(value)
@@ -21,7 +21,7 @@ describe('parseNodeLink', () => {
       protocol: 'vless', name: '节点 A', host: 'example.com', port: 8443,
     })
     expect(parseNodeLink('trojan://pass@host.io#T')).toEqual({
-      protocol: 'trojan', name: 'T', host: 'host.io', port: 443,
+      protocol: 'trojan', name: 'T', host: 'host.io', port: null,
     })
     expect(parseNodeLink('hy2://auth@[2001:db8::1]:9443/?insecure=1#v6')).toEqual({
       protocol: 'hysteria2', name: 'v6', host: '2001:db8::1', port: 9443,
@@ -78,4 +78,20 @@ describe('allocateNodeTags', () => {
       'unknown://',
     ])).toEqual(['hysteria2_hk.example.com', 'node_123', 'unknown'])
   })
+})
+
+describe('dae 会不会把链接当成节点（在 kdae 上逐条试过）', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  it.each([
+    'socks5://198.51.100.1:1080', 'socks://198.51.100.1:1080', 'HTTP://198.51.100.1:80', 'http://198.51.100.1', 'https://not-a-node',
+    'hy2://p@198.51.100.1:443', 'hysteria2://p@198.51.100.1', 'anytls://p@198.51.100.1', `vless://${id}@198.51.100.1`, `vless://${id}@[2001:db8::1]:443`,
+    `tuic://${id}:p@198.51.100.1:443`, `juicity://${id}:p@198.51.100.1:443`, 'trojan://p@198.51.100.1:443', 'trojan-go://p@198.51.100.1:443',
+    'naive+https://u:p@198.51.100.1:443', 'shadowtls://p@198.51.100.1:443', 'ss://YWVzLTEyOC1nY206cA==@198.51.100.1:8388',
+    'socks5://198.51.100.1:1080 -> socks5://198.51.100.2:1080', ' socks5://198.51.100.1:1080',
+  ])('认：%s', (link) => expect(isNodeLink(link)).toBe(true))
+  it.each([
+    '', '198.51.100.1:1080', 'foo://198.51.100.1:1080', 'socks5://', 'socks5://198.51.100.1', 'trojan://p@198.51.100.1', 'ss://garbage', 'vmess://!!!',
+    'ss://YWVzLTEyOC1nY206cA==@198.51.100.1', 'naive://u:p@198.51.100.1:443', 'socks4://198.51.100.1:1080', 'hysteria://198.51.100.1:443', 'direct://',
+    'ssh://a:b@198.51.100.1:22', 'wireguard://x@198.51.100.1:51820', 'snell://p@198.51.100.1:443', 'socks5://198.51.100.1:1080 -> foo://x',
+  ])('不认：%s', (link) => expect(isNodeLink(link)).toBe(false))
 })

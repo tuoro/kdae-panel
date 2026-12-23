@@ -305,6 +305,16 @@
 }
 
 /* 开关：原生 input 透明地盖在画出来的形状上 */
+/* 来源：kixdns-panel 的复选框；只用在多选里。原生 input 透明，焦点环画在方框上 */
+.ui-checkbox { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--l-ink-2); font-size: var(--t-2); cursor: pointer; }
+.ui-checkbox input { position: absolute; width: var(--size-check); height: var(--size-check); margin: 0; opacity: 0; cursor: pointer; }
+.ui-checkbox i { width: var(--size-check); height: var(--size-check); flex: 0 0 auto; display: grid; place-items: center; border: 1px solid var(--l-line-strong); border-radius: var(--r-1); background: var(--l-surface); transition: background-color var(--m-quick) var(--ease-spring), border-color var(--m-quick) var(--ease-spring); }
+.ui-checkbox input:checked + i { border-color: var(--accent); background: var(--accent); }
+.ui-checkbox input:checked + i::after { width: var(--s-2); height: var(--s-1); border: solid var(--accent-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); content: ''; }
+.ui-checkbox input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-checkbox i { transition: none; }
+}
 .ui-switch { position: relative; flex: 0 0 auto; display: inline-flex; }
 .ui-switch input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .ui-switch i { position: relative; width: var(--switch-w); height: var(--switch-h); border-radius: var(--r-full); background: var(--switch-off); transition: background var(--m-quick) var(--ease-spring); }

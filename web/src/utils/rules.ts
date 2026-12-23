@@ -17,6 +17,8 @@ export interface ConditionKind {
   pick?: boolean
   label: string
   hint?: string
+  /** 文本框空着时的提示。 */
+  placeholder?: string
   prefixes?: readonly string[]
   /** dae 不收没有前缀的值，界面上直接写就补这个。 */
   implied?: string
@@ -84,7 +86,7 @@ export function splitValues(text: string, whole = false): string[] {
 export function checkValues(values: readonly string[], check?: ConditionKind['check']): string {
   if (!values.length) return '这里还没有填'
   for (const value of values) {
-    const reason = isQuotable(value) ? check?.(value) : '不能同时有单引号和双引号'
+    const reason = isQuotable(value) ? check?.(value) : '不能同时有单引号和双引号，也不能用 \\ 结尾'
     if (reason) return `「${value}」${reason}`
   }
   return ''

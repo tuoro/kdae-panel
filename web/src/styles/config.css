@@ -210,9 +210,10 @@ button.cf-row { cursor: pointer; }
 .ed-line { display: flex; gap: var(--s-2); }
 .ed-line > :first-child { flex: 1; }
 .ed-line > :nth-child(2) { flex: 0 0 6.5rem; }
+.ed-adds { display: flex; gap: var(--s-2); margin-left: calc(var(--s-2) * -1); }
 .ed-hint { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }
 @media (min-width: 641px) {
-  .ui-sheet:has(.ui-pick) .ui-sheet__panel { width: min(34rem, 100%); }
+  .ui-sheet:has(.ui-pick, .pk) .ui-sheet__panel { width: min(34rem, 100%); }
 }
 .ed-raw { font-family: var(--f-mono); font-size: var(--t-2); }
 .ed textarea { resize: none; }

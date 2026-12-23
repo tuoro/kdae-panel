@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { Check, ChevronDown, Search, X } from '@lucide/vue'
 import type { DaeGroup, DaeNode } from '../../types/api'
 import type { ProbeState } from '../../composables/useNodeGroups'
@@ -16,17 +16,21 @@ import {
 import UiCard from '../ui/UiCard.vue'
 import UiTabs, { type UiTabItem } from '../ui/UiTabs.vue'
 
-const props = withDefaults(defineProps<{
-  group: DaeGroup
+const props = defineProps<{
+  name: string
+  /** 配置里的写法；dae 里还没有这个分组时，卡片上写的是这两样。 */
+  policy: string
+  members: string
+  /** dae 里的这个分组。刚新建、改了名、读不到接口都没有，这时只能编辑。 */
+  group?: DaeGroup
   nodesById: Map<string, DaeNode>
   expanded: boolean
   busy: boolean
   probe?: ProbeState
   error?: string
-  editable?: boolean
-  editing?: boolean
-  dirty?: boolean
-}>(), { editable: true, editing: false, dirty: false })
+  editing: boolean
+  changed: boolean
+}>()
 
 const emit = defineEmits<{
   toggle: []
@@ -44,11 +48,11 @@ const sortItems: UiTabItem[] = [
 const query = ref('')
 const sortMode = ref<NodeSortMode>('name')
 const orderedIDs = ref<string[]>([])
-const contentID = computed(() => `nodes-group-${props.group.id}`)
-const label = computed(() => groupKindLabel(props.group))
-const pinned = computed(() => props.group.pinned)
-const selectable = computed(() => props.group.kind !== 'none')
-const randomGroup = computed(() => isRandomGroup(props.group))
+const contentID = useId()
+const pinned = computed(() => props.group?.pinned ?? false)
+const label = computed(() => groupKindLabel(props.group ?? { policy: props.policy, pinned: false }))
+const selectable = computed(() => props.group?.kind !== 'none')
+const randomGroup = computed(() => props.group && isRandomGroup(props.group))
 const probing = computed(() => props.probe?.running === true)
 const probePercent = computed(() => {
   const total = props.probe?.total ?? 0
@@ -58,20 +62,20 @@ const probePercent = computed(() => {
 const probeLabel = computed(() => probing.value ? `${probePercent.value}%` : '测速')
 const probeAria = computed(() => probing.value ? `测速中 ${props.probe?.done ?? 0}/${props.probe?.total ?? 0}` : '测速')
 const probeDisabled = computed(() => probing.value || visibleNodes.value.length === 0)
-const memberNodes = computed(() => props.group.members
+const memberNodes = computed(() => (props.group?.members ?? [])
   .map((id) => props.nodesById.get(id))
   .filter((node): node is DaeNode => Boolean(node)))
-const tcpNode = computed(() => props.nodesById.get(props.group.tcp ?? ''))
-const udpNode = computed(() => props.nodesById.get(props.group.udp ?? ''))
+const tcpNode = computed(() => props.nodesById.get(props.group?.tcp ?? ''))
+const udpNode = computed(() => props.nodesById.get(props.group?.udp ?? ''))
 const current = computed(() => tcpNode.value ?? udpNode.value)
-const split = computed(() => props.group.tcp && props.group.udp && props.group.tcp !== props.group.udp)
-const statusParts = computed(() => groupStatusParts(props.group, memberNodes.value))
+const split = computed(() => props.group?.tcp && props.group.udp && props.group.tcp !== props.group.udp)
+const statusParts = computed(() => props.group ? groupStatusParts(props.group, memberNodes.value) : [props.members])
 const visibleNodes = computed(() => visibleNodeIds(orderedIDs.value, props.nodesById, query.value)
   .map((id) => props.nodesById.get(id))
   .filter((node): node is DaeNode => Boolean(node)))
 
-watch(() => props.group.members, (members) => {
-  orderedIDs.value = reconcileOrder(orderedIDs.value, members)
+watch(() => props.group?.members, (members) => {
+  orderedIDs.value = reconcileOrder(orderedIDs.value, members ?? [])
 }, { immediate: true })
 
 function sortNow(): void {
@@ -92,7 +96,7 @@ function changeSort(value: string): void {
 }
 
 function isSelected(node: DaeNode): boolean {
-  return props.group.tcp === node.id || props.group.udp === node.id
+  return props.group?.tcp === node.id || props.group?.udp === node.id
 }
 
 function msText(node: DaeNode): string {
@@ -111,7 +115,7 @@ function noUDP(node: DaeNode): boolean {
 
 function selectNode(node: DaeNode): void {
   if (!selectable.value || props.busy) return
-  if (props.group.tcp === node.id && props.group.udp === node.id) return
+  if (props.group?.tcp === node.id && props.group.udp === node.id) return
   emit('select', node.id)
 }
 
@@ -127,44 +131,44 @@ function startProbe(): void {
 </script>
 
 <template>
-  <UiCard flush class="nd-card" :class="{ on: editing }">
+  <UiCard flush class="nd-card" :class="{ on: editing, 'nd-card--flat': !group }">
     <header class="nd-head" :class="{ 'nd-head--pinned': pinned }">
-      <button class="nd-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentID" @click="emit('toggle')">
+      <component :is="group ? 'button' : 'div'" class="nd-toggle" :type="group && 'button'" :aria-expanded="group && expanded" :aria-controls="group && contentID" @click="group && emit('toggle')">
         <span class="nd-copy">
           <span class="nd-title">
-            <span>{{ group.name }}</span>
+            <span>{{ name }}</span>
             <span class="ui-tag" :class="{ 'ui-tag--warn': pinned }">{{ label }}</span>
-            <i v-if="dirty" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
+            <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="改过，还没保存" />
           </span>
           <span class="nd-sub ui-dots">
-            <template v-if="!randomGroup">
-              <span v-if="split">TCP 走 <b>{{ tcpNode?.name ?? '未知节点' }}</b>，UDP 走 <b>{{ udpNode?.name ?? '未知节点' }}</b></span>
-              <span v-else-if="current"><b>{{ current.name }}</b> <span class="nd-current-ms">{{ msText(current) }}</span></span>
+            <template v-if="group && !randomGroup">
+              <span v-if="split">TCP 走 <b>{{ tcpNode?.name || '没有名称' }}</b>，UDP 走 <b>{{ udpNode?.name || '没有名称' }}</b></span>
+              <span v-else-if="current"><b>{{ current.name || '没有名称' }}</b> <span class="nd-current-ms">{{ msText(current) }}</span></span>
               <span v-else>还没有选中节点</span>
             </template>
             <span v-for="(part, index) in statusParts" :key="index">{{ part }}</span>
           </span>
         </span>
-        <ChevronDown class="nd-chev" :size="16" aria-hidden="true" />
-      </button>
-      <span v-if="editable" class="nd-act">
+        <ChevronDown v-if="group" class="nd-chev" :size="16" aria-hidden="true" />
+      </component>
+      <span class="nd-act">
         <button
           v-if="pinned" class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline"
           type="button" @click="requestUnpin"
         >取消固定</button>
-        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" @click="emit('edit')">编辑</button>
+        <button class="ui-btn ui-btn--secondary ui-btn--sm ui-btn--inline" type="button" :aria-label="`编辑 ${name}`" @click="emit('edit')">编辑</button>
       </span>
     </header>
 
     <p v-if="error" class="nd-note nd-note--error" role="status">{{ error }}</p>
 
     <Transition name="nd-collapse">
-      <div v-if="expanded" class="nd-collapse-wrap">
+      <div v-if="group && expanded" class="nd-collapse-wrap">
         <div :id="contentID" class="nd-collapse-inner nd-body" :aria-busy="busy || probing ? 'true' : undefined">
           <div class="nd-bar">
             <div class="ui-input">
               <Search :size="16" aria-hidden="true" />
-              <input v-model="query" type="text" placeholder="搜索节点" :aria-label="`搜索 ${group.name} 的节点`" />
+              <input v-model="query" type="text" placeholder="搜索节点" :aria-label="`搜索 ${name} 的节点`" />
               <button v-if="query" class="ui-input__affix" type="button" aria-label="清除搜索" @click="query = ''">
                 <X :size="16" aria-hidden="true" />
               </button>
@@ -172,7 +176,7 @@ function startProbe(): void {
             <div class="nd-tools">
               <UiTabs
                 variant="segment" size="sm" :model-value="sortMode" :items="sortItems"
-                :label="`${group.name} 排序方式`" @update:model-value="changeSort"
+                :label="`${name} 排序方式`" @update:model-value="changeSort"
               />
               <button
                 class="ui-btn ui-btn--secondary nd-probe" type="button"
@@ -190,7 +194,7 @@ function startProbe(): void {
               @click="selectNode(node)"
             >
               <span class="ui-node__name">
-                {{ node.name }}
+                {{ node.name || '没有名称' }}
                 <Check v-if="isSelected(node)" :size="14" aria-hidden="true" />
                 <span v-if="noUDP(node)" class="ui-tag">无 UDP</span>
               </span>

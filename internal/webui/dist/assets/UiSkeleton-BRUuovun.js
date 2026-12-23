@@ -1,1 +1,0 @@
-import{Br as e,Rr as t,dr as n,wr as r,yr as i}from"./index-B_gAJm_P.js";var a=[`aria-label`],o=r({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(r){return(o,s)=>(t(),i(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":r.label},[(t(!0),i(n,null,e(r.lines,e=>(t(),i(`i`,{key:e,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};
