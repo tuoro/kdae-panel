@@ -14,6 +14,7 @@ import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
 import UiNumber from '../components/ui/UiNumber.vue'
 import UiChip from '../components/ui/UiChip.vue'
+import UiSwitch from '../components/ui/UiSwitch.vue'
 import UiSheet from '../components/ui/UiSheet.vue'
 import UiSaveBar from '../components/ui/UiSaveBar.vue'
 import { useConfirm } from '../composables/useConfirm'
@@ -50,11 +51,13 @@ const demoDiagnostics: DiagnosticItem[] = [
   { id: 'service', category: '服务', title: 'dae 服务', level: 'ok', summary: '服务运行正常', details: ['状态：active/running'] },
 ]
 const menuItems: UiMenuItem[] = [
-  { value: 'restart', label: '重启' },
+  { value: 'restart', label: '重启', description: '重新加载当前配置' },
   { value: 'suspend', label: '暂停' },
   { value: 'stop', label: '停止', danger: true },
 ]
 const menuPicked = ref('')
+const switchOn = ref(true)
+const switchOff = ref(false)
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
 function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
@@ -220,6 +223,26 @@ async function openConfirm() {
       <UiSheet :open="sheetOpen" label="示例底部面板" @close="sheetOpen = false">
         <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
       </UiSheet>
+    </section>
+    <section class="ui-kit__section">
+      <h2>开关与设置行</h2>
+      <div class="ui-kit__stack">
+        <div class="ui-kit__row">
+          <UiSwitch v-model="switchOn" label="开启的开关" />
+          <UiSwitch v-model="switchOff" label="关闭的开关" />
+        </div>
+        <div class="ui-setrow ui-setrow--toggle">
+          <div class="ui-setrow__label"><span>默认开关行</span><small>说明文字在这里。</small></div>
+          <div class="ui-setrow__control"><div class="ui-setrow__line"><UiSwitch v-model="switchOn" label="设置行开关" /><small class="set-default">默认</small></div></div>
+        </div>
+        <div class="ui-setrow">
+          <div class="ui-setrow__label"><span>文字设置行</span><small>格式不正确时框变红，原因写在框下面。</small></div>
+          <div class="ui-setrow__control">
+            <div class="ui-setrow__line"><label class="ui-input"><input type="text" value="admin@" aria-label="示例设置" aria-invalid="true"></label></div>
+            <p class="ui-field-error">没有写进配置：示例格式不正确</p>
+          </div>
+        </div>
+      </div>
     </section>
     <section class="ui-kit__section">
       <h2>保存栏</h2>

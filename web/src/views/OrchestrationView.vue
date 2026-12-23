@@ -6,7 +6,6 @@ import SubscriptionsCard from '../components/orchestration/SubscriptionsCard.vue
 import GroupsCard from '../components/orchestration/GroupsCard.vue'
 import NodesCard from '../components/orchestration/NodesCard.vue'
 import RoutingCard from '../components/orchestration/RoutingCard.vue'
-import GlobalCard from '../components/orchestration/GlobalCard.vue'
 import DNSCard from '../components/orchestration/DNSCard.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useConfigReload } from '../composables/useConfigReload'
@@ -35,7 +34,6 @@ const reloadConfig = useConfigReload()
 
     <NSpin :show="loading || (managedSubscriptions === null && !managedError)">
       <div class="page-stack">
-        <GlobalCard v-model="content" />
         <DNSCard v-model="content" />
         <NodesCard v-model="content" />
         <!-- 不再强制等高：订阅通常只有一两行，被右侧分组撑高后下半是空的 -->

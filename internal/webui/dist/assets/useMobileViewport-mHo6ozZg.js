@@ -1,0 +1,1 @@
+import{Gr as e,li as t,qr as n,ui as r}from"./index-DyxkqgTf.js";function i(i=860){let a=window.matchMedia(`(max-width: ${i}px)`),o=r(a.matches),s=e=>{o.value=e.matches};return n(()=>a.addEventListener(`change`,s)),e(()=>a.removeEventListener(`change`,s)),t(o)}export{i as t};

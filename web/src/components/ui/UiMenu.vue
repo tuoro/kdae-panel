@@ -8,6 +8,7 @@ import UiLeave from './UiLeave.vue'
 export interface UiMenuItem {
   value: string
   label: string
+  description?: string
   icon?: Component
   danger?: boolean
   disabled?: boolean
@@ -28,6 +29,7 @@ const props = withDefaults(defineProps<{
   size?: 'md' | 'sm'
   // 弹层和按钮哪一边对齐 / Which edge of the trigger the list lines up with
   align?: 'start' | 'end'
+  triggerClass?: string
 }>(), { size: 'sm', align: 'end' })
 const emit = defineEmits<{ select: [value: string] }>()
 
@@ -165,7 +167,7 @@ defineExpose({ close: () => hide(false) })
 
 <template>
   <span class="ui-menu-host">
-    <button ref="trigger" :class="['ui-icon-btn', { 'ui-icon-btn--sm': size === 'sm' }]" type="button" :aria-label="label" :title="label" aria-haspopup="menu" :aria-expanded="open" :aria-controls="id" @pointerdown="onTriggerPointerDown" @click="toggle">
+    <button ref="trigger" :class="triggerClass || ['ui-icon-btn', { 'ui-icon-btn--sm': size === 'sm' }]" type="button" :aria-label="label" :title="label" aria-haspopup="menu" :aria-expanded="open" :aria-controls="id" @pointerdown="onTriggerPointerDown" @click="toggle">
       <slot><MoreHorizontal :size="size === 'sm' ? 14 : 16" aria-hidden="true" /></slot>
     </button>
     <UiLeave>
@@ -174,7 +176,8 @@ defineExpose({ close: () => hide(false) })
         <template v-for="(item, index) in items" :key="item.value">
           <div v-if="item.danger && index > 0 && !items[index - 1]?.danger" class="ui-menu__sep" role="separator"></div>
           <button class="ui-menu__item" :class="{ 'ui-menu__item--danger': item.danger }" type="button" role="menuitem" tabindex="-1" :disabled="item.disabled" @click="choose(item)">
-            <component :is="item.icon" v-if="item.icon" :size="14" aria-hidden="true" />{{ item.label }}
+            <component :is="item.icon" v-if="item.icon" :size="14" aria-hidden="true" />
+            <span class="ui-menu__item-body"><span>{{ item.label }}</span><small v-if="item.description" class="ui-menu__item-desc">{{ item.description }}</small></span>
           </button>
         </template>
       </div>

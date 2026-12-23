@@ -31,6 +31,7 @@ const mainItems: NavItem[] = [
 ]
 const configItems: NavItem[] = [
   { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
+  { to: '/global', label: '全局设置', icon: SlidersHorizontal },
   { to: '/config', label: '配置文件', icon: FileText },
 ]
 const observeItems: NavItem[] = [

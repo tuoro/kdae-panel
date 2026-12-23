@@ -1,6 +1,6 @@
 import { getJSON, putJSON } from '../api/client'
 import type { ConfigDocument, ConfigSaveResult } from '../types/api'
-import { applyGlobalChanges, readGlobalState } from './global'
+import { readGlobalState, setGlobalValue } from './global'
 
 export const DAE_LOG_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'] as const
 export type DaeLogLevel = typeof DAE_LOG_LEVELS[number]
@@ -34,7 +34,7 @@ export function readDaeLogLevel(content: string): DaeLogLevel | null {
 }
 
 export function replaceDaeLogLevel(content: string, level: DaeLogLevel): string {
-  return applyGlobalChanges(content, [{ key: 'log_level', value: level }])
+  return setGlobalValue(content, 'log_level', level)
 }
 
 export async function loadDaeLogLevel(): Promise<DaeLogLevel | null> {
