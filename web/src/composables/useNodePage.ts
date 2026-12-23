@@ -1,8 +1,8 @@
 import { computed, inject, onMounted, provide, ref, watch, type InjectionKey } from 'vue'
 import { getJSON } from '../api/client'
 import type { DaeNode, SubscriptionNodeSource } from '../types/api'
-import { entryKey, readSection } from '../utils/daeconf'
-import type { NodeItem } from '../utils/group'
+import { entryKey, parseGroups, readSection } from '../utils/daeconf'
+import { groupMembers, readGroup, type NodeItem } from '../utils/group'
 import { latencyText } from '../utils/nodeGroups'
 import { isNodeLink, nodeName } from '../utils/nodelink'
 import { injectConfigDraft } from './useConfigDraft'
@@ -44,6 +44,13 @@ export function draftNodes({ draft, saved, live, cache }: NodeSources): { nodes:
   }
 }
 
+/** 列表里的一句「用在哪些分组」。成员算不出来的分组是 null。 */
+export function describeUse(groups: readonly { name: string; members: readonly NodeItem[] | null }[], isIt: (node: NodeItem) => boolean): string {
+  const names = groups.filter(({ members }) => members?.some(isIt)).map(({ name }) => name)
+  if (!names.length) return groups.every(({ members }) => members) ? '没有用到' : ''
+  return `用在 ${names.length > 3 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 个分组` : names.join('、')}`
+}
+
 type NodePage = ReturnType<typeof provideNodePage>
 const nodePageKey: InjectionKey<NodePage> = Symbol('nodePage')
 
@@ -58,6 +65,13 @@ export function provideNodePage() {
   const complete = computed(() => known.value.complete)
   const subscriptions = computed(() => [...new Set(readSection(draft.content.value, 'subscription').entries.flatMap(({ tag }) => tag ?? []))])
 
+  const groups = computed(() => parseGroups(draft.content.value).map((group) => {
+    const form = readGroup(group)
+    return { name: group.name, members: form && groupMembers(form.filters, nodes.value) }
+  }))
+  /** 还不知道有什么节点的订阅，也不知道用在哪里。 */
+  const usedIn = (isIt: (node: NodeItem) => boolean) => nodes.value.some(isIt) ? describeUse(groups.value, isIt) : ''
+
   async function readCache(): Promise<void> {
     // 只在读不到接口时用来估算成员，读不到就当没有
     cache.value = await getJSON<{ sources: SubscriptionNodeSource[] }>('/api/v1/subscriptions/nodes').then(({ sources }) => sources, () => [])
@@ -67,7 +81,7 @@ export function provideNodePage() {
   watch(() => draft.status.value.kind, (kind) => { if (kind === 'saved') void live.reload() })
   onMounted(live.start)
 
-  const page = { live, nodes, complete, subscriptions, saved, cache }
+  const page = { live, nodes, complete, subscriptions, saved, cache, usedIn }
   provide(nodePageKey, page)
   return page
 }

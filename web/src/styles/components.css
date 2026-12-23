@@ -327,7 +327,7 @@
 
 /* 设置行：左边名称和说明，右边控件；放它的容器窄了就上下排，开关留在右边 */
 .ui-setrows { container: setrows / inline-size; }
-.ui-setrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); align-items: center; gap: var(--s-2) var(--s-6); padding: var(--s-3) 0; }
+.ui-setrow { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: center; gap: var(--s-2) var(--s-6); padding: var(--s-3) 0; }
 .ui-setrow__label { min-width: 0; display: grid; gap: 2px; }
 .ui-setrow__label > span { display: flex; align-items: center; gap: var(--s-2); color: var(--l-ink); font-weight: var(--w-medium); }
 .ui-setrow__label > small { color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }

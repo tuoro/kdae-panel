@@ -19,7 +19,7 @@ import type { ManagedSubscription } from '../types/api'
 import { AGENTS, describeSubscription, sourceText, type KnownSubscription } from '../utils/subscription'
 
 const { loading, content, userDirty, managedSubscriptions, managedError, loadManaged, addManaged } = injectConfigDraft()
-const { live, cache } = injectNodePage()
+const { live, cache, usedIn } = injectNodePage()
 const editing = useEditing()
 const { key, opened, editor, edit } = editing
 const { rows: entries, current, others, usesOf, unparsed, saved, open, add, save, remove } = useEntries('subscription', editing)
@@ -39,6 +39,7 @@ const rows = computed(() => entries.value.map((row) => {
   else if (name && !state.nodes && live.loaded.value) state.nodes = '重载后读取'
   return {
     ...row, ...(name && !changed ? state : { nodes: name && state.nodes, updated: '', problem: '', reason: '' }),
+    use: name && usedIn(({ subscription }) => subscription === name),
     source: sourceText(source?.url ?? value),
     agent: source && (AGENTS.find((agent) => agent.value === source.userAgent)?.label ?? '自定义 UA'),
     // 读不到面板下载的订阅，就不知道原来的地址
@@ -88,13 +89,13 @@ async function update(): Promise<void> {
   <UiCard v-if="loading" flush><UiSkeleton :lines="4" label="正在读取订阅" /></UiCard>
   <EditSplit v-else :open="Boolean(current)" :label="title" @close="edit('')">
     <UiCard v-if="rows.length || unparsed.length" flush class="cf-card">
-      <NodeRow v-for="row in rows" :key="row.key" :name="row.name" :changed="row.changed" :active="row.key === key" :disabled="row.locked" @click="open(row)">
+      <NodeRow v-for="row in rows" :key="row.key" :name="row.name" :changed="row.changed" :active="row.key === key" :use="row.use" :disabled="row.locked" @click="open(row)">
         <span>{{ row.source }}</span>
         <span v-if="row.agent" class="ui-tag">{{ row.agent }}</span>
         <small v-if="row.problem" class="nr-warn">{{ row.problem }}</small>
         <small v-if="row.reason">{{ row.reason }}</small>
         <template #end>{{ row.nodes }}</template>
-        <template #note>{{ row.updated }}</template>
+        <template #time>{{ row.updated }}</template>
       </NodeRow>
       <Unparsed :lines="unparsed" />
     </UiCard>

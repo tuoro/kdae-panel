@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DaeNode } from '../types/api'
-import { draftNodes, type NodeSources } from './useNodePage'
+import { describeUse, draftNodes, type NodeSources } from './useNodePage'
 
 const live = (name: string, subscription = ''): DaeNode => ({ id: name, name, protocol: 'ss', subscription, tcp: { state: 'healthy', latencyMs: 20, at: 1 }, udp: null })
 const link = (host: string, name = '') => `socks5://${host}:1080${name && `#${name}`}`
@@ -41,5 +41,23 @@ describe('保存以后会有哪些节点', () => {
   it('没有名称的用链接里的名字，也没有就是空的', () => {
     const draft = config({ _1: link('a', '%E9%A6%99%E6%B8%AF'), _2: link('b') })
     expect(names({ draft, live: [live('香港'), live('')] })).toEqual([['香港 20 ms', '20 ms'], true])
+  })
+})
+
+describe('用在哪些分组', () => {
+  const node = { name: '香港', subscription: 'main' }
+  const group = (name: string, members: typeof node[] | null = [node]) => ({ name, members })
+  const use = (...groups: ReturnType<typeof group>[]) => describeUse(groups, ({ subscription }) => subscription === 'main')
+
+  it('三个以内都写出来，再多就写前两个和总数', () => {
+    expect(use(group('proxy'), group('other', []), group('media'))).toBe('用在 proxy、media')
+    expect(use(group('a'), group('b'), group('c'))).toBe('用在 a、b、c')
+    expect(use(group('a'), group('b'), group('c'), group('d'))).toBe('用在 a、b 等 4 个分组')
+  })
+
+  it('有分组算不出成员，就不说没有用到', () => {
+    expect(use(group('other', []))).toBe('没有用到')
+    expect(use(group('other', []), group('regex', null))).toBe('')
+    expect(use(group('proxy'), group('regex', null))).toBe('用在 proxy')
   })
 })

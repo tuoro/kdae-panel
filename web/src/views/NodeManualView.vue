@@ -14,30 +14,14 @@ import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useEditing } from '../composables/useEditing'
 import { useEntries } from '../composables/useEntries'
 import { injectNodePage } from '../composables/useNodePage'
-import { parseGroups } from '../utils/daeconf'
-import { groupMembers, readGroup } from '../utils/group'
 import { isUnavailable, latencyText } from '../utils/nodeGroups'
 import { isNameless, isNodeLink, nameNodes, parseNodeLink } from '../utils/nodelink'
 
 const { loading, content } = injectConfigDraft()
-const { live } = injectNodePage()
+const { live, usedIn } = injectNodePage()
 const editing = useEditing()
 const { key, opened, editor, edit } = editing
 const { rows: entries, current, others, usesOf, unparsed, open, save, remove } = useEntries('node', editing)
-
-/** 每个分组现在包含哪些手动节点；读不懂的是空的。 */
-const groups = computed(() => {
-  const nodes = entries.value.map(({ name }) => ({ name, subscription: '' }))
-  return parseGroups(content.value).map((group) => {
-    const form = readGroup(group)
-    const members = form && groupMembers(form.filters, nodes)
-    return members && new Set(members.map(({ name }) => name))
-  })
-})
-function usage(name: string): string {
-  const count = groups.value.filter((names) => names?.has(name)).length
-  return count ? `用在 ${count} 个分组` : groups.value.includes(null) ? '' : '没有用到'
-}
 
 const manual = computed(() => new Map(live.nodes.value.filter(({ subscription }) => !subscription).map((node) => [node.name, node])))
 function latency(name: string, link: string, changed: boolean): { text: string; bad?: boolean } {
@@ -52,7 +36,7 @@ const rows = computed(() => entries.value.map((row) => {
   const { name, changed, entry: { value } } = row
   const chain = value.includes('->')
   const { protocol, host, port } = parseNodeLink(value) ?? {}
-  return { ...row, protocol: chain ? '链式' : protocol, address: chain || !host ? '' : port ? `${host}:${port}` : host, latency: latency(name, value, changed), usage: name && isNodeLink(value) ? usage(name) : '' }
+  return { ...row, protocol: chain ? '链式' : protocol, address: chain || !host ? '' : port ? `${host}:${port}` : host, latency: latency(name, value, changed), use: name && usedIn((node) => !node.subscription && node.name === name) }
 }))
 const nameless = computed(() => entries.value.filter(({ entry }) => isNameless(entry)).length)
 const title = computed(() => `节点 ${current.value?.name || '没有名称'}`)
@@ -74,11 +58,10 @@ function importDone(text: string): void {
   <UiCard v-if="loading" flush><UiSkeleton :lines="4" label="正在读取节点" /></UiCard>
   <EditSplit v-else :open="Boolean(current)" :label="title" @close="edit('')">
     <UiCard v-if="rows.length || unparsed.length" flush class="cf-card">
-      <NodeRow v-for="row in rows" :key="row.key" :name="row.name" :changed="row.changed" :active="row.key === key" @click="open(row)">
+      <NodeRow v-for="row in rows" :key="row.key" :name="row.name" :changed="row.changed" :active="row.key === key" :use="row.use" @click="open(row)">
         <span v-if="row.protocol" class="ui-tag">{{ row.protocol }}</span>
         <span>{{ row.address }}</span>
         <template #end><span :class="{ 'nr-bad': row.latency.bad }">{{ row.latency.text }}</span></template>
-        <template #note>{{ row.usage }}</template>
       </NodeRow>
       <Unparsed :lines="unparsed" />
     </UiCard>

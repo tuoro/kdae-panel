@@ -1,0 +1,1 @@
+import{h as e}from"./index-Cl7UuARc.js";function t(){let t=e();return e=>t.push({path:`/config`,hash:`#L${e}`})}export{t};

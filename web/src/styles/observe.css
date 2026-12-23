@@ -40,9 +40,9 @@
 .diag-row__summary { list-style: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); min-height: var(--h-touch); padding: var(--s-3) var(--s-5); color: var(--l-ink); font-size: var(--t-3); }
 summary.diag-row__summary { cursor: pointer; }
 summary.diag-row__summary::-webkit-details-marker { display: none; }
-.diag-row__title { display: inline-flex; align-items: center; gap: var(--s-2); flex: 0 0 auto; min-width: 0; }
+.diag-row__title { display: inline-flex; align-items: center; gap: var(--s-2); flex: 0 0 max(9rem, 25%); min-width: 0; }
 .diag-name { font-weight: var(--w-bold); white-space: nowrap; }
-.diag-conclusion { min-width: 0; color: var(--l-ink-2); font-size: var(--t-2); line-height: var(--lh-base); }
+.diag-conclusion { flex: 1; min-width: 0; color: var(--l-ink-2); font-size: var(--t-2); line-height: var(--lh-base); }
 .diag-row__body { padding: 0 var(--s-5) var(--s-4); }
 .diag-chevron { flex: 0 0 auto; margin-left: auto; color: var(--l-ink-3); transition: transform var(--m-quick) var(--ease-spring); }
 .diag-row[open] .diag-chevron { transform: rotate(90deg); }

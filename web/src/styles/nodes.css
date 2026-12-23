@@ -68,15 +68,19 @@
 }
 
 /* 订阅和手动节点的一行 */
-.cf-row.nr { grid-template-columns: 10rem minmax(0, 1fr) 7rem 8.5rem; }
+.cf-row.nr { grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr) minmax(0, 3fr) minmax(5.5rem, 1fr); }
+.cf-row.nr:has(.nr-time) { grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr) minmax(0, 4fr) minmax(4.5rem, 1fr) minmax(6rem, 1fr); }
 .nr:last-child { border-bottom: 0; }
 .nr:disabled { cursor: default; }
 .nr-mid { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-2); overflow-wrap: anywhere; }
 .nr-mid small { flex: 1 0 100%; }
+.nr-use { overflow-wrap: anywhere; }
 .nr-end { text-align: right; font-variant-numeric: tabular-nums; }
 .nr small.nr-warn { color: var(--warn-l); }
 .nr-bad { color: var(--err-l); }
 @container rules (max-width: 40rem) {
-  .cf-row.nr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .cf-row.nr, .cf-row.nr:has(.nr-time) { grid-template-columns: minmax(0, 1fr) fit-content(50%); row-gap: 2px; }
   .nr-mid { grid-area: 2 / 1; font-size: var(--t-2); }
+  .nr-use { grid-area: 2 / 2; text-align: right; }
+  .nr:has(.nr-time) .nr-use { display: none; }
 }

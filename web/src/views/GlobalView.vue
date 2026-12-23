@@ -44,7 +44,7 @@ const sections = computed(() => (keyword.value ? GLOBAL_GROUPS : current.value ?
 
 const facts = computed<UiFact[]>(() => [
   { label: '改过默认值', value: `${customized(GLOBAL_FIELDS.values())} 项`, lead: '改过默认值' },
-  { label: '节点检查', value: `每 ${timeText(valueOf('check_interval'))}`, lead: '节点检查' },
+  { label: '健康检查', value: `每 ${timeText(valueOf('check_interval'))}`, lead: '健康检查' },
 ])
 
 const interfaceText = (key: string) => {
