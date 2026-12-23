@@ -1,4 +1,4 @@
-import { computed, getCurrentInstance, inject, onBeforeUnmount, shallowRef, type InjectionKey, type ShallowRef } from 'vue'
+import { computed, inject, onScopeDispose, shallowRef, type InjectionKey, type ShallowRef } from 'vue'
 import { APIError, getJSON, POLL_TIMEOUT_MS, postJSON, putJSON } from '../api/client'
 import type { InstallJob, PanelUpdatePayload, PanelUpdateStatus } from '../types/api'
 import { jobBusy, jobFailed } from '../utils/job'
@@ -26,7 +26,7 @@ export function usePanelUpdate() {
     return stopped.value || (jobFailed(job) && job?.ref === view.value.version ? job?.error || '未知原因' : '')
   })
   let alive = true
-  if (getCurrentInstance()) onBeforeUnmount(() => { alive = false })
+  onScopeDispose(() => { alive = false }, true)
 
   async function read(request: () => Promise<PanelUpdatePayload>, failed: ShallowRef<string> = error): Promise<void> {
     reading.value = true

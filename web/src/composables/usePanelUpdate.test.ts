@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope } from 'vue'
 import type { InstallJob, PanelUpdatePayload } from '../types/api'
 
 const { getJSON, postJSON, putJSON } = vi.hoisted(() => ({ getJSON: vi.fn(), postJSON: vi.fn(), putJSON: vi.fn() }))
@@ -146,6 +147,17 @@ describe('更新', () => {
     state = running('failed', { error: '校验不过' })
     await other.load()
     expect([other.step.value, other.failure.value]).toEqual(['', '校验不过'])
+  })
+
+  it('退出登录后不再等，也不刷新页面', async () => {
+    const scope = effectScope()
+    const panel = scope.run(usePanelUpdate)!
+    state = running('downloading')
+    await panel.load()
+    scope.stop()
+    health = NEW
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('以前那个版本的失败不算在现在这个版本头上', async () => {

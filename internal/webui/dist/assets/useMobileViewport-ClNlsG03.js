@@ -1,0 +1,1 @@
+import{K as e,ct as t,q as n,st as r}from"./index-xKA3TIl9.js";function i(i=860){let a=window.matchMedia(`(max-width: ${i}px)`),o=t(a.matches),s=e=>{o.value=e.matches};return n(()=>a.addEventListener(`change`,s)),e(()=>a.removeEventListener(`change`,s)),r(o)}export{i as t};

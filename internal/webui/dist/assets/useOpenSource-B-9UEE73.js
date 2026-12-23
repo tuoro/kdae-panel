@@ -1,1 +1,0 @@
-import{h as e}from"./index-BoZWRWl2.js";function t(){let t=e();return e=>t.push({path:`/config`,hash:`#L${e}`})}export{t};
