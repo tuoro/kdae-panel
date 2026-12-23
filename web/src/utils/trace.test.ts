@@ -40,7 +40,6 @@ describe('traceOutcomes', () => {
   it('有结论时就是最后那条 matched', () => {
     const outcomes = traceOutcomes([
       result('192.0.2.1', 'media', [
-        rule(0, 'domain(example.com) -> direct'),
         rule(1, 'dscp(0x4) -> must_rules', true),
         rule(2, 'domain(geosite:netflix) -> media', true),
         rule(-1, 'fallback: direct'),
@@ -88,7 +87,20 @@ describe('traceOutcomes', () => {
     ])
     expect(outcomes[0].candidates).toEqual([
       { index: 2, text: 'domain(example.com) -> media', outbound: 'media' },
-      { index: 5, text: 'dport(443) -> must_direct', outbound: 'direct' },
+      { index: 6, text: 'dport(80) -> ai(mark: 0x1)', outbound: 'ai' },
+    ])
+  })
+
+  it('must_rules 没判断出来时不算一种可能', () => {
+    const outcomes = traceOutcomes([
+      result('192.0.2.1', '', [
+        rule(1, 'sip(192.0.2.0/24) -> must_rules'),
+        rule(2, 'domain(example.com) -> media', true),
+        rule(-1, 'fallback: direct'),
+      ]),
+    ])
+    expect(outcomes[0].candidates).toEqual([
+      { index: 2, text: 'domain(example.com) -> media', outbound: 'media' },
     ])
   })
 

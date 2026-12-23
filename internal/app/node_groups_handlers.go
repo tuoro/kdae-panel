@@ -53,9 +53,6 @@ func daeTimeoutError() error {
 
 // mapGroupDaeError 保留节点分组接口自己的错误码和文案，其余交给通用映射。
 func mapGroupDaeError(err error) error {
-	if errors.Is(err, context.Canceled) {
-		return context.Canceled
-	}
 	if errors.Is(err, daeapi.ErrProbeQueueFull) {
 		return &apiError{http.StatusServiceUnavailable, "probe_busy", "测速任务排队已满，请稍后再试"}
 	}
@@ -105,11 +102,10 @@ func daeRouteHandlerWith(configuration configReader, mapError func(error) error,
 		}
 		if err := run(writer, request, location.Settings); err != nil {
 			var known *apiError
-			if errors.As(err, &known) {
-				writeDaeRouteError(writer, err)
-			} else {
-				writeDaeRouteError(writer, mapError(err))
+			if !errors.As(err, &known) {
+				err = mapError(err)
 			}
+			writeDaeRouteError(writer, err)
 		}
 	}
 }

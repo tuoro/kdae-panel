@@ -115,16 +115,11 @@ func mapDNSLog(records []daeDNSRecord) []DNSLogRecord {
 }
 
 func dnsLogClient(src string) string {
-	if src == "" {
+	address, err := netip.ParseAddrPort(src)
+	if err != nil {
 		return ""
 	}
-	if address, err := netip.ParseAddrPort(src); err == nil {
-		return address.Addr().Unmap().String()
-	}
-	if address, err := netip.ParseAddr(src); err == nil {
-		return address.Unmap().String()
-	}
-	return ""
+	return address.Addr().Unmap().String()
 }
 
 // DNSLog 读取查询日志。dae 的历史环满后游标很快失效，所以只读一页，不翻页。
@@ -140,9 +135,6 @@ func (c *Client) DNSLog(ctx context.Context, settings daeconfig.APISettings, aft
 			return DNSLogResponse{}, err
 		}
 		records = page
-		if after == "" {
-			return DNSLogResponse{Reset: true, Records: mapDNSLog(records)}, nil
-		}
 		if index := slices.IndexFunc(records, func(record daeDNSRecord) bool { return dnsLogID(record) == after }); index >= 0 {
 			return DNSLogResponse{Reset: false, Records: mapDNSLog(records[:index])}, nil
 		}

@@ -47,18 +47,14 @@ function candidateOf(rule: TraceRule): Candidate {
 }
 
 function candidatesOf(result: TraceResult): Candidate[] {
-  if (result.outbound !== '') {
-    const matched = result.rules.findLast((rule) => rule.matched)
-    return matched ? [candidateOf(matched)] : []
-  }
-  const candidates: Candidate[] = []
-  for (const rule of result.rules) {
-    if (!rule.matched && rule.index >= 0) candidates.push(candidateOf(rule))
-  }
-  const matched = result.rules.find((rule) => rule.matched && rule.index >= 0 && candidateOf(rule).outbound !== 'must_rules')
-  const fallback = result.rules.find((rule) => rule.index === -1)
-  if (matched) candidates.push(candidateOf(matched))
-  else if (fallback) candidates.push(candidateOf(fallback))
+  const all = result.rules
+    .map((rule) => ({ candidate: candidateOf(rule), matched: rule.matched }))
+    .filter(({ candidate }) => candidate.outbound !== 'must_rules')
+  const end = all.findLast(({ matched }) => matched) ?? all.at(-1)
+  const candidates = all
+    .filter(({ candidate, matched }) => !matched && candidate.index >= 0 && candidate !== end?.candidate)
+    .map(({ candidate }) => candidate)
+  if (end) candidates.push(end.candidate)
   return candidates
 }
 

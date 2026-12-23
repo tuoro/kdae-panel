@@ -28,7 +28,7 @@ export function checkUpstreamURL(value: string): string {
   if (!scheme) return '前面要写协议，例如 udp://'
   const lower = scheme.toLowerCase()
   if (!(lower in PORTS) && !(lower in ALIASES)) return `没有 ${scheme}:// 这种协议，可以用 ${SCHEMES.join('、')}`
-  return parseEndpoint(value)?.host ? '' : '协议后面应为 dns.example.com 或 198.51.100.1:53，IPv6 要带方括号，端口最大 65535'
+  return parseEndpoint(value)?.host ? '' : '协议后面应为 dns.example 或 198.51.100.1:53，IPv6 要带方括号，端口最大 65535'
 }
 
 /** 配置里写的上游地址补全成 dae 日志里的样子。 */
