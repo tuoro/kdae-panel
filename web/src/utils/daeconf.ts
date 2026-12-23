@@ -396,6 +396,7 @@ function isIdentifierPart(char: string | undefined): boolean {
 function groupPropertyStarts(masked: string, lineStart: number, lineEnd: number): GroupPropertyStart[] {
   const starts: GroupPropertyStart[] = []
   let depth = 0
+  let brackets = 0
   for (let index = lineStart; index < lineEnd;) {
     const char = masked[index]
     if (char === "'" || char === '"') {
@@ -412,7 +413,17 @@ function groupPropertyStarts(masked: string, lineStart: number, lineEnd: number)
       index += 1
       continue
     }
-    if (depth === 0 && isIdentifierStart(char)) {
+    if (char === '[') {
+      brackets += 1
+      index += 1
+      continue
+    }
+    if (char === ']') {
+      brackets = Math.max(0, brackets - 1)
+      index += 1
+      continue
+    }
+    if (depth === 0 && brackets === 0 && isIdentifierStart(char)) {
       const wordStart = index
       let wordEnd = index + 1
       while (wordEnd < lineEnd && isIdentifierPart(masked[wordEnd])) wordEnd += 1

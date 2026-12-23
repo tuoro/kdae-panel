@@ -26,6 +26,8 @@ type fakeNodeGroupsDae struct {
 	groups          []map[string]any
 	groupsRaw       []byte
 	groupsStatus    int
+	providersRaw    []byte
+	providersStatus int
 	nodesPages      map[string][]map[string]any
 	pageNext        map[string]*string
 	detailHits      map[string]int
@@ -67,6 +69,17 @@ func (fake *fakeNodeGroupsDae) ServeHTTP(writer http.ResponseWriter, request *ht
 			return
 		}
 		writeFakeJSON(writer, http.StatusOK, fake.groups)
+	case request.Method == http.MethodGet && path == "/api/v1/providers":
+		if fake.providersStatus != 0 {
+			writeFakeDaeError(writer, fake.providersStatus, "resource_not_found")
+			return
+		}
+		if len(fake.providersRaw) > 0 {
+			writer.WriteHeader(http.StatusOK)
+			_, _ = writer.Write(fake.providersRaw)
+			return
+		}
+		writeFakeDaeError(writer, http.StatusNotFound, "resource_not_found")
 	case request.Method == http.MethodGet && path == "/api/v1/nodes":
 		cursor := request.URL.Query().Get("cursor")
 		writeFakeJSON(writer, http.StatusOK, map[string]any{"nodes": fake.nodesPages[cursor], "next_cursor": fake.pageNext[cursor]})
@@ -288,6 +301,48 @@ func TestNodeGroupsMergesNodesAndHealth(t *testing.T) {
 	}
 	if n1.Subscription != "sub-a" || n1.ID != "n1" || n1.Name != "香港 01" {
 		t.Fatalf("node 字段错误: %+v", n1)
+	}
+}
+
+func TestNodeGroupsSubscriptions(t *testing.T) {
+	fake := newFakeNodeGroupsDae()
+	groupsFixture(fake)
+	fake.providersRaw = []byte(`{"providers":[
+		{"id":"p_1","name":"main_sub","kind":"subscription","node_count":18,"updated_at":"2026-01-02T03:04:05Z","status":"ok","last_error":null},
+		{"id":"p_2","name":"inline_nodes","kind":"inline","node_count":3,"updated_at":null,"status":"ok","last_error":null},
+		{"id":"p_3","name":"broken","kind":"subscription","node_count":0,"updated_at":null,"status":"error","last_error":{"code":"download_failed","message":"下载失败"}}
+	]}`)
+	handler, _ := newNodeGroupsRouter(t, fake, true)
+	recorder := requestNodeGroups(handler, http.MethodGet, "/api/v1/dae/groups", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response daeapi.GroupsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Groups) != 4 || len(response.Subscriptions) != 2 {
+		t.Fatalf("groups=%d subscriptions=%+v", len(response.Groups), response.Subscriptions)
+	}
+	if got := response.Subscriptions[0]; got.Tag != "main_sub" || got.Nodes != 18 || got.Error != "" || got.UpdatedAt == nil || *got.UpdatedAt != time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix() {
+		t.Fatalf("subscription=%+v", got)
+	}
+	if got := response.Subscriptions[1]; got.Tag != "broken" || got.Nodes != 0 || got.UpdatedAt != nil || got.Error != "下载失败" {
+		t.Fatalf("broken subscription=%+v", got)
+	}
+
+	// 旧版本 404 或别的错误不能把分组一起弄丢。
+	fake.providersStatus = http.StatusNotFound
+	recorder = requestNodeGroups(handler, http.MethodGet, "/api/v1/dae/groups", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	response = daeapi.GroupsResponse{}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Groups) != 4 || len(response.Subscriptions) != 0 {
+		t.Fatalf("fallback groups=%d subscriptions=%+v", len(response.Groups), response.Subscriptions)
 	}
 }
 

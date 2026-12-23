@@ -44,7 +44,7 @@ import {
   type FixedCandidateResult,
   type GroupFilterDraft,
   type GroupFilterKind,
-} from '../../utils/group'
+} from '../../utils/groupLegacy'
 import { parseNodeLink } from '../../utils/nodelink'
 import { hasReadableCache } from '../../utils/subscription'
 import MobileNodePicker from './MobileNodePicker.vue'

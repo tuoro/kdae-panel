@@ -29,7 +29,6 @@ import (
 	"github.com/tuoro/kdae-panel/internal/githubauth"
 	"github.com/tuoro/kdae-panel/internal/host"
 	"github.com/tuoro/kdae-panel/internal/managedsubscription"
-	"github.com/tuoro/kdae-panel/internal/netprobe"
 	"github.com/tuoro/kdae-panel/internal/panelupdate"
 	"github.com/tuoro/kdae-panel/internal/schedule"
 	"github.com/tuoro/kdae-panel/internal/subscriptioncache"
@@ -77,7 +76,6 @@ type Dependencies struct {
 	Configuration        ConfigurationService
 	Host                 HostService
 	Authentication       AuthenticationService
-	Probe                ProbeService
 	Schedule             ScheduleService
 	GeoSchedule          ScheduleService
 	Install              InstallService
@@ -158,7 +156,6 @@ func New(cfg Config, logger *slog.Logger) (*App, error) {
 		Configuration:        configuration,
 		Host:                 hostManager,
 		Authentication:       authStore,
-		Probe:                netprobe.New(),
 		GitHub:               githubCredentials,
 		ManagedSubscriptions: managedSubscriptions,
 	}
@@ -373,7 +370,6 @@ func NewWithDependencies(cfg Config, logger *slog.Logger, dependencies Dependenc
 	}, operations)
 	registerNodeGroupRoutes(router, nativeClient, dependencies.Configuration)
 	registerTrafficRoutes(router, nativeClient, &application.connections.traffic, dependencies.Configuration)
-	registerProbeRoutes(router, dependencies.Probe, logger)
 	registerSubscriptionNodeRoutes(router, dependencies.SubscriptionNodes)
 	registerManagedSubscriptionRoutes(router, dependencies.ManagedSubscriptions)
 	registerScheduleRoutes(router, "/api/v1/schedule/reload", scheduleService)

@@ -7,7 +7,7 @@ import {
   parseGroupFilter,
   resolveFixedCandidates,
   serializeGroupFilter,
-} from './group'
+} from './groupLegacy'
 
 describe('分组资源过滤', () => {
   it('解析精确节点与订阅多选', () => {

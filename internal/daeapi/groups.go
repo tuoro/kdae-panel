@@ -45,9 +45,17 @@ type Node struct {
 	UDP          *NodeHealth `json:"udp"`
 }
 
+type Subscription struct {
+	Tag       string `json:"tag"`
+	Nodes     int    `json:"nodes"`
+	UpdatedAt *int64 `json:"updatedAt"`
+	Error     string `json:"error"`
+}
+
 type GroupsResponse struct {
-	Groups []Group `json:"groups"`
-	Nodes  []Node  `json:"nodes"`
+	Groups        []Group        `json:"groups"`
+	Nodes         []Node         `json:"nodes"`
+	Subscriptions []Subscription `json:"subscriptions"`
 }
 
 type ProbeResult struct {
@@ -216,7 +224,41 @@ func (c *Client) Groups(ctx context.Context, settings daeconfig.APISettings) (Gr
 		}
 		groups = append(groups, group)
 	}
-	return GroupsResponse{Groups: groups, Nodes: nodes}, nil
+	subscriptions := make([]Subscription, 0)
+	var providers struct {
+		Providers []struct {
+			Name      string  `json:"name"`
+			Kind      string  `json:"kind"`
+			NodeCount int     `json:"node_count"`
+			UpdatedAt *string `json:"updated_at"`
+			LastError *struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"last_error"`
+		} `json:"providers"`
+	}
+	if err := c.get(ctx, settings, "/api/v1/providers", nil, &providers); err == nil {
+		for _, provider := range providers.Providers {
+			if provider.Kind == "inline" {
+				continue
+			}
+			item := Subscription{Tag: provider.Name, Nodes: provider.NodeCount}
+			if provider.UpdatedAt != nil {
+				if at, err := time.Parse(time.RFC3339, *provider.UpdatedAt); err == nil {
+					seconds := at.Unix()
+					item.UpdatedAt = &seconds
+				}
+			}
+			if provider.LastError != nil {
+				item.Error = provider.LastError.Message
+				if item.Error == "" {
+					item.Error = provider.LastError.Code
+				}
+			}
+			subscriptions = append(subscriptions, item)
+		}
+	}
+	return GroupsResponse{Groups: groups, Nodes: nodes, Subscriptions: subscriptions}, nil
 }
 
 func (c *Client) SetSelection(ctx context.Context, settings daeconfig.APISettings, groupID, memberID string) error {

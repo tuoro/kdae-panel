@@ -1,6 +1,7 @@
 import { addressKind, domainKind } from './conditions'
 import { appendToSection, BAD_NAME, findSection, isValidTag, maskComments, quote, readSection, removeLine, removeSection, replaceLine, setSectionBody, splice, STRING, unquote, type Entry } from './daeconf'
 import type { ConditionKind, RuleSet, Target } from './rules'
+import { findReferences, renameReferences } from './references'
 import { integer, isIP, toggle, type SettingField } from './settings'
 
 const REQUEST = 'dns.routing.request'
@@ -96,33 +97,15 @@ export function checkUpstreamName(name: string, others: readonly string[]): stri
 
 const TOKEN = new RegExp(`${STRING}|->|[(),:]|[^\\s'"(),:]+`, 'g')
 
-/** 规则里用到这个上游的地方：去向、其余、应答规则的上游条件。只能看原文的规则也算。 */
-export function findUses(text: string, name: string): { start: number; end: number }[] {
-  const masked = maskComments(text)
-  return [REQUEST, RESPONSE].flatMap((path) => {
-    const section = findSection(text, path)
-    const uses: { start: number; end: number }[] = []
-    let call = ''
-    let before = ''
-    for (const { 0: token, index } of masked.slice(section?.bodyStart, section?.bodyEnd ?? 0).matchAll(TOKEN)) {
-      if (token === '(') call = before
-      else if (token === ')') call = ''
-      else if (unquote(token) === name && (before === '->' || (before === ':' && !call) || /^!?upstream$/.test(call))) {
-        const start = section!.bodyStart + index
-        uses.push({ start, end: start + token.length })
-      }
-      before = token
-    }
-    return uses
-  })
-}
+/** 旧页面还在用；实现只有 references.ts 一处。 */
+export const findUses = (text: string, name: string): { start: number; end: number }[] => findReferences(text, 'upstream', name)
 
 /** 改一个上游，不给原来的就是新加；改了名字，用到它的规则一起改。 */
 export function saveUpstream(text: string, name: string, url: string, old?: Entry): string {
   const line = `${name}: ${quote(url)}`
   if (!old) return appendToSection(text, UPSTREAM, [line])
   const next = replaceLine(text, old.lineStart, old.lineEnd, line)
-  return old.tag && old.tag !== name ? findUses(next, old.tag).reduceRight((result, { start, end }) => splice(result, start, end, name), next) : next
+  return old.tag && old.tag !== name ? renameReferences(next, 'upstream', old.tag, name) : next
 }
 
 export const checkTTL = integer(1, 2_147_483_647)

@@ -1,1 +1,0 @@
-import{Ur as e,Vr as t,ai as n,oi as r}from"./index-BNOilUlq.js";function i(i=860){let a=window.matchMedia(`(max-width: ${i}px)`),o=r(a.matches),s=e=>{o.value=e.matches};return e(()=>a.addEventListener(`change`,s)),t(()=>a.removeEventListener(`change`,s)),n(o)}export{i as t};

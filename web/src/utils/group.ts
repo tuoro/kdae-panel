@@ -1,359 +1,371 @@
-import type { SubscriptionNodeSource } from '../types/api'
-import { isQuotable, isValidTag, parseGroups, quote, readSection, setGroupFilter, unquote } from './daeconf'
-import { parseNodeLink } from './nodelink'
+import { appendToSection, isQuotable, isValidTag, parseGroups, quote, type Group, type GroupProperty, splice, unquote } from './daeconf'
+import { checkRegex } from './conditions'
+import { renameReferences } from './references'
+import { readArguments, type Argument, type Condition, type ConditionKind, type Target } from './rules'
 
-export type GroupFilterKind = 'nodes' | 'subscriptionNodes' | 'subscriptions' | 'nameKeyword' | 'nameRegex' | 'raw'
+export const GROUP_KINDS: readonly ConditionKind[] = [
+  { name: 'subtag', fn: 'subtag', label: '订阅', pick: true },
+  { name: 'name', fn: 'name', label: '节点', pick: true },
+  { name: 'name_keyword', fn: 'name', label: '名称关键词', prefixes: ['keyword'], implied: 'keyword', whole: true },
+  {
+    name: 'name_regex', fn: 'name', label: '名称正则', prefixes: ['regex'], implied: 'regex', whole: true,
+    check: (value) => checkRegex(value, true),
+  },
+]
+const kindOf = (name: string) => GROUP_KINDS.find((kind) => kind.name === name)!
 
-export interface GroupFilterDraft {
-  kind: GroupFilterKind
-  value: string
-  values: string[]
-  source: string
-  exclude: boolean
-}
+export interface GroupFilter { conditions: Condition[]; latency: string }
+export interface GroupForm { name: string; policy: string; filters: GroupFilter[] }
+export interface NodeItem { name: string; subscription: string }
 
-export function createGroupFilter(kind: GroupFilterKind): GroupFilterDraft {
-  return { kind, value: '', values: [], source: '', exclude: false }
-}
+interface CallInfo { fn: string; not: boolean; args: Argument[]; start: number; end: number; close: number }
 
-/**
- * 解析 name()/subtag() 中不带命名参数的简单值列表。
- * regex: 等高级写法故意返回 null，交给高级表达式原样处理。
- */
-function parseArguments(body: string): string[] | null {
-  const values: string[] = []
-  let start = 0
-  let quoteChar = ''
-
-  const push = (end: number): boolean => {
-    const raw = body.slice(start, end).trim()
-    if (raw === '') return false
-    const first = raw[0]
-    if (first === "'" || first === '"') {
-      if (raw.length < 2 || raw[raw.length - 1] !== first) return false
-      values.push(unquote(raw))
-      return true
+function scanCalls(expression: string, base = 0): CallInfo[] | null {
+  const found: CallInfo[] = []
+  let index = 0
+  const skip = () => { while (index < expression.length && /\s/.test(expression[index])) index += 1 }
+  while (true) {
+    skip()
+    if (index >= expression.length) return found.length ? found : null
+    if (found.length && !expression.startsWith('&&', index)) return null
+    if (found.length) index += 2
+    skip()
+    const start = index
+    const not = expression[index] === '!'
+    if (not) { index += 1; skip() }
+    const fn = /^[A-Za-z_]\w*/.exec(expression.slice(index))
+    if (!fn) return null
+    index += fn[0].length
+    skip()
+    if (expression[index] !== '(') return null
+    const open = index
+    let depth = 0
+    let close = -1
+    for (let cursor = index; cursor < expression.length; cursor += 1) {
+      const char = expression[cursor]
+      if (char === "'" || char === '"') {
+        const quoted = new RegExp(`^${/'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source}`).exec(expression.slice(cursor))
+        if (!quoted) return null
+        cursor += quoted[0].length - 1
+      } else if (char === '(') depth += 1
+      else if (char === ')' && --depth === 0) { close = cursor; break }
     }
-    // 裸参数只接受 dae 标识符的安全子集；空格、冒号和括号意味着更复杂的表达式。
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(raw)) return false
-    values.push(raw)
-    return true
+    if (close < 0) return null
+    const callText = expression.slice(start, close + 1)
+    const args = readArguments(callText)
+    if (!args) return null
+    found.push({
+      fn: fn[0], not, args: args.map((arg) => ({ ...arg, start: base + start + arg.start, end: base + start + arg.end })),
+      start: base + start, end: base + close + 1, close: base + close,
+    })
+    index = close + 1
   }
+}
 
-  for (let index = 0; index < body.length; index += 1) {
-    const char = body[index]
-    if (quoteChar !== '') {
-      if (char === '\\' && body[index + 1] === quoteChar) index += 1
-      else if (char === quoteChar) quoteChar = ''
+/** 把 5ms、-500ms、1.5s、2h 换成毫秒；格式不对返回 null。 */
+function readDuration(raw: string): string | null {
+  const match = /^(-?)(\d+(?:\.\d+)?)(ms|s|h)$/.exec(raw.trim())
+  if (!match) return null
+  const factor = match[3] === 'h' ? 3_600_000 : match[3] === 's' ? 1000 : 1
+  const value = (match[1] ? -1 : 1) * Number(match[2]) * factor
+  return String(value)
+}
+
+interface ParsedFilter { filter: GroupFilter; calls: CallInfo[] }
+
+/** 拆 filter 的值：条件表达式加可选的 [add_latency: 5ms]。表单表达不了返回 null。 */
+function parseFilterValue(value: string, base = 0): ParsedFilter | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  let expression = trimmed
+  const modifiers: string[] = []
+  let cursor = 0
+  let bracketStart = -1
+  // 从后往前找不处于引号里的 [key: value] 尾巴
+  outer: while (cursor < trimmed.length) {
+    const char = trimmed[cursor]
+    if (char === "'" || char === '"') {
+      const quoted = new RegExp(`^${/'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source}`).exec(trimmed.slice(cursor))
+      if (!quoted) return null
+      cursor += quoted[0].length
       continue
     }
-    if (char === "'" || char === '"') quoteChar = char
-    else if (char === ',') {
-      if (!push(index)) return null
-      start = index + 1
-    } else if (char === ':' || char === '(' || char === ')') {
+    if (char === '[') {
+      let end = cursor + 1
+      let depth = 1
+      for (; end < trimmed.length; end += 1) {
+        const inner = trimmed[end]
+        if (inner === "'" || inner === '"') {
+          const quoted = new RegExp(`^${/'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source}`).exec(trimmed.slice(end))
+          if (!quoted) return null
+          end += quoted[0].length - 1
+        } else if (inner === '[') depth += 1
+        else if (inner === ']' && --depth === 0) break
+      }
+      if (depth !== 0) return null
+      if (trimmed.slice(end + 1).trim() === '') {
+        bracketStart = cursor
+        modifiers.push(trimmed.slice(cursor + 1, end))
+        break outer
+      }
       return null
     }
+    cursor += 1
   }
-  if (quoteChar !== '' || !push(body.length)) return null
-  return [...new Set(values)]
-}
-
-export function parseGroupFilter(value: string): GroupFilterDraft {
-  const trimmed = value.trim()
-  const exclude = trimmed.startsWith('!')
-  const expression = exclude ? trimmed.slice(1).trim() : trimmed
-
-  const subscriptionNodes = /^subtag\((.*?)\)\s*&&\s*name\((.*)\)$/.exec(expression)
-  if (subscriptionNodes && !exclude) {
-    const sources = parseArguments(subscriptionNodes[1])
-    const values = parseArguments(subscriptionNodes[2])
-    if (sources?.length === 1 && isValidTag(sources[0]) && values) {
-      return { kind: 'subscriptionNodes', value: '', values, source: sources[0], exclude: false }
+  if (bracketStart >= 0) expression = trimmed.slice(0, bracketStart).trim()
+  let latency = ''
+  let seenLatency = false
+  for (const modifier of modifiers.reverse()) {
+    for (const part of modifier.split(',').map((item) => item.trim())) {
+      const match = /^([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(part)
+      if (!match || match[1] !== 'add_latency' || seenLatency) return null
+      const ms = readDuration(match[2])
+      if (ms === null) return null
+      latency = ms
+      seenLatency = true
     }
   }
+  const calls = scanCalls(expression, base)
+  if (!calls || calls.length === 0) return null
+  const conditions: Condition[] = []
+  for (const call of calls) {
+    if (call.args.length === 0) return null
+    const keys = new Set(call.args.map((arg) => arg.key))
+    if (keys.size !== 1) return null
+    const key = call.args[0].key
+    let name = ''
+    if (call.fn === 'subtag' && key === '') name = 'subtag'
+    else if (call.fn === 'name' && key === '') name = 'name'
+    else if (call.fn === 'name' && key === 'keyword') name = 'name_keyword'
+    else if (call.fn === 'name' && key === 'regex') name = 'name_regex'
+    else return null
+    const values = call.args.map((arg) => arg.value)
+    if (values.some((item) => item === '')) return null
+    conditions.push({ name, not: call.not, values })
+  }
+  return { filter: { conditions, latency }, calls }
+}
 
-  const subscription = /^subtag\((.*)\)$/.exec(expression)
-  if (subscription) {
-    const values = parseArguments(subscription[1])
-    if (values && values.every(isValidTag)) {
-      return { kind: 'subscriptions', value: '', values, source: '', exclude }
+const policyRaw = (value: string) => unquote(value.trim())
+function canonicalPolicy(raw: string): string {
+  const value = policyRaw(raw)
+  return value === 'select(0)' ? 'select' : value
+}
+
+/** 表单不能完整表达就是 null。 */
+export function readGroup(group: Group): GroupForm | null {
+  if (!group.policy || !group.policy.editable) return null
+  const policy = canonicalPolicy(group.policy.value)
+  if (!policy) return null
+  const filters: GroupFilter[] = []
+  for (const property of group.filters) {
+    if (!property.editable || /[\r\n]/.test(property.value)) return null
+    const parsed = parseFilterValue(property.value)
+    if (!parsed) return null
+    filters.push(parsed.filter)
+  }
+  return { name: group.name, policy, filters }
+}
+
+function quoteValue(value: string, bare: boolean): string {
+  if (!isQuotable(value)) throw new Error('值里同时有单引号和双引号，配置无法无损保存')
+  return bare && isValidTag(value) ? value : quote(value)
+}
+
+function formatFilter(filter: GroupFilter): string {
+  const conditions = filter.conditions.map((condition) => {
+    const kind = kindOf(condition.name)
+    const fn = kind.fn ?? kind.name
+    const prefix = condition.name === 'name_keyword' ? 'keyword' : condition.name === 'name_regex' ? 'regex' : ''
+    const args = condition.values.map((value) => prefix
+      ? `${prefix}: ${quoteValue(value, false)}`
+      : quoteValue(value, true)).join(', ')
+    return `${condition.not ? '!' : ''}${fn}(${args})`
+  }).join(' && ')
+  const latency = filter.latency === '' ? '' : ` [add_latency: ${filter.latency}ms]`
+  return conditions + latency
+}
+
+const sameFilter = (left: GroupFilter, right: GroupFilter) => {
+  if (left.latency !== right.latency || left.conditions.length !== right.conditions.length) return false
+  return left.conditions.every((condition, index) => {
+    const other = right.conditions[index]
+    return condition.name === other.name && condition.not === other.not && condition.values.length === other.values.length
+      && condition.values.every((value, at) => value === other.values[at])
+  })
+}
+
+function newlineOf(text: string): string { return text.includes('\r\n') && !/[^\r]\n/.test(text) ? '\r\n' : '\n' }
+
+function bodyIndent(text: string, group: Group): string {
+  const body = text.slice(group.section.bodyStart, group.section.bodyEnd)
+  for (const line of body.split('\n')) {
+    if (line.trim() !== '' && line.trim() !== '}') return /^[ \t]*/.exec(line.replace(/\r$/, ''))?.[0] ?? '  '
+  }
+  return '  '
+}
+
+/** 在分组结束前插入一行，保留原有换行风格和缩进。 */
+function insertBodyLine(text: string, group: Group, declaration: string): string {
+  const newline = newlineOf(text)
+  const indent = bodyIndent(text, group)
+  const closeLineStart = text.lastIndexOf('\n', group.section.bodyEnd - 1) + 1
+  const closePrefix = text.slice(closeLineStart, group.section.bodyEnd)
+  if (closeLineStart <= group.section.bodyEnd && closePrefix.trim() === '' && text[group.section.bodyEnd] === '}') {
+    return splice(text, closeLineStart, closeLineStart, `${indent}${declaration}${newline}`)
+  }
+  const body = text.slice(group.section.bodyStart, group.section.bodyEnd)
+  if (body.trim() === '') return splice(text, group.section.bodyStart, group.section.bodyEnd, `${newline}${indent}${declaration}${newline}`)
+  return splice(text, group.section.bodyEnd, group.section.bodyEnd, `${newline}${indent}${declaration}${newline}`)
+}
+
+interface Operation { start: number; end: number; text: string }
+
+function removeOperation(text: string, property: GroupProperty): Operation | null {
+  if (!property.editable) return null
+  const before = text.slice(property.lineStart, property.declarationStart)
+  const after = text.slice(property.declarationEnd, property.lineEnd)
+  if (before.trim() === '' && after.trim() === '') {
+    const endOffset = text[property.lineEnd] === '\n' ? property.lineEnd + 1 : property.lineEnd
+    return { start: property.lineStart, end: endOffset, text: '' }
+  }
+  return { start: property.declarationStart, end: property.declarationEnd, text: '' }
+}
+
+/** 只改有变化的那几处，注释和其他设置一个字不动。改了名连引用一起改。 */
+export function saveGroup(text: string, form: GroupForm, old?: Group): string {
+  const existing = old ?? parseGroups(text).find((group) => group.name === form.name)
+  if (!existing) {
+    const lines = [`${form.name} {`, ...(form.policy ? [`  policy: ${form.policy}`] : []), ...form.filters.map((filter) => `  filter: ${formatFilter(filter)}`), '}']
+    return appendToSection(text, 'group', lines)
+  }
+  const operations: Operation[] = []
+  if (form.name && form.name !== existing.name) {
+    operations.push({ start: existing.section.nameStart, end: existing.section.nameStart + existing.name.length, text: form.name })
+  }
+  if (existing.policy && existing.policy.editable) {
+    if (canonicalPolicy(existing.policy.value) !== canonicalPolicy(form.policy)) {
+      operations.push({ start: existing.policy.valueStart, end: existing.policy.valueEnd, text: form.policy })
     }
+  } else if (!existing.policy && form.policy) {
+    const indent = bodyIndent(text, existing)
+    operations.push({ start: existing.section.bodyStart, end: existing.section.bodyStart, text: `${newlineOf(text)}${indent}policy: ${form.policy}` })
   }
-
-  const nameMatcher = /^name\((keyword|regex)\s*:\s*(['"])(.*)\2\)$/.exec(expression)
-  if (nameMatcher) {
-    return {
-      kind: nameMatcher[1] === 'keyword' ? 'nameKeyword' : 'nameRegex',
-      value: nameMatcher[3],
-      values: [],
-      source: '',
-      exclude,
+  const additions: string[] = []
+  for (let index = 0; index < Math.min(existing.filters.length, form.filters.length); index += 1) {
+    const property = existing.filters[index]
+    const next = form.filters[index]
+    const current = property.editable && !/[\r\n]/.test(property.value) ? parseFilterValue(property.value)?.filter ?? null : null
+    if (current && sameFilter(current, next)) continue
+    if (!property.editable) continue
+    operations.push({ start: property.valueStart, end: property.valueEnd, text: formatFilter(next) })
+  }
+  if (form.filters.length < existing.filters.length) {
+    for (const property of existing.filters.slice(form.filters.length)) {
+      const op = removeOperation(text, property)
+      if (op) operations.push(op)
     }
+  } else if (form.filters.length > existing.filters.length) {
+    for (const filter of form.filters.slice(existing.filters.length)) additions.push(formatFilter(filter))
   }
-
-  const nodes = /^name\((.*)\)$/.exec(expression)
-  if (nodes) {
-    const values = parseArguments(nodes[1])
-    if (values) return { kind: 'nodes', value: '', values, source: '', exclude }
+  let result = text
+  for (const op of operations.sort((left, right) => right.start - left.start || right.end - left.end)) result = splice(result, op.start, op.end, op.text)
+  for (const declaration of additions) {
+    const target = parseGroups(result).find((group) => group.name === (form.name || existing.name)) ?? existing
+    result = insertBodyLine(result, target, `filter: ${declaration}`)
   }
-
-  return { kind: 'raw', value: trimmed, values: [], source: '', exclude: false }
+  return existing.name !== form.name && form.name ? renameReferences(result, 'group', existing.name, form.name) : result
 }
 
-function uniqueValues(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+function describeCondition(condition: Condition): string {
+  const kind = kindOf(condition.name)
+  return `${kind.label}${condition.not ? '不是' : ' '}${condition.values.join('、')}`
 }
 
-export function serializeGroupFilter(filter: GroupFilterDraft): string | null {
-  if (filter.kind === 'raw') return filter.value.trim() || null
+export function describeGroup(group: Group): string {
+  if (group.filters.length === 0) return '全部节点'
+  return group.filters.map((property) => {
+    const parsed = property.editable ? parseFilterValue(property.value)?.filter : null
+    if (!parsed) return property.value.trim()
+    const text = parsed.conditions.map(describeCondition).join('，')
+    return parsed.latency === '' ? text : `${text}，修正延迟 ${parsed.latency}ms`
+  }).join('；或者 ')
+}
 
-  let expression: string
-  if (filter.kind === 'nodes') {
-    const values = uniqueValues(filter.values)
-    if (values.length === 0 || values.some((value) => !isQuotable(value))) return null
-    expression = `name(${values.map((value) => isValidTag(value) ? value : quote(value)).join(', ')})`
-  } else if (filter.kind === 'subscriptionNodes') {
-    const values = uniqueValues(filter.values)
-    if (!isValidTag(filter.source) || filter.exclude || values.length === 0
-      || values.some((value) => !isQuotable(value))) return null
-    expression = `subtag(${filter.source}) && name(${values.map((value) => isValidTag(value) ? value : quote(value)).join(', ')})`
-  } else if (filter.kind === 'subscriptions') {
-    const values = uniqueValues(filter.values)
-    if (values.length === 0 || values.some((value) => !isValidTag(value))) return null
-    expression = `subtag(${values.join(', ')})`
-  } else {
-    const value = filter.value.trim()
-    if (value === '' || !isQuotable(value)) return null
-    expression = `name(${filter.kind === 'nameKeyword' ? 'keyword' : 'regex'}: ${quote(value)})`
+/** 不改就要原样留着的写法，也在选项里。 */
+export function policyOptions(current: string): Target[] {
+  const value = canonicalPolicy(current)
+  const options: Target[] = [
+    { value: 'min_moving_avg', label: '自动，看近期平均延迟' },
+    { value: 'min_avg10', label: '自动，看最近 10 次平均' },
+    { value: 'min', label: '自动，看最近一次' },
+    { value: 'select', label: '手动选择', hint: '点哪个节点就用哪个，重载后回到第一个。' },
+    { value: 'random', label: '随机', hint: '每条连接随机用一个节点。' },
+    { value: 'fixed(0)', label: '固定节点', hint: '只用排在最前面的那个，连不上也不换。成员里只留一个节点最清楚。' },
+  ]
+  if (options.some((option) => option.value === value)) return options
+  if (/^select\([1-9]\d*\)$/.test(value)) {
+    const n = Number(/\((\d+)\)/.exec(value)![1])
+    return [...options, { value, label: `手动选择，从第 ${n + 1} 个开始`, hint: `节点不到 ${n + 1} 个时，dae 会启动不了。` }]
   }
-  return filter.exclude ? `!${expression}` : expression
-}
-
-export function describeGroupFilter(value: string): string {
-  const parsed = parseGroupFilter(value)
-  if (parsed.kind === 'nodes') return `${parsed.exclude ? '排除节点' : '节点'}：${parsed.values.join('、')}`
-  if (parsed.kind === 'subscriptionNodes') return `订阅 ${parsed.source}：${parsed.values.join('、')}`
-  if (parsed.kind === 'subscriptions') return `${parsed.exclude ? '排除订阅' : '订阅'}：${parsed.values.join('、')}`
-  return value
-}
-
-/** 将新导入的显式节点标签加入指定分组；无过滤分组本来就包含全部节点。 */
-export function includeNodesInGroups(text: string, groupNames: string[], nodeTags: string[]): string {
-  const selected = new Set(groupNames)
-  const tags = uniqueValues(nodeTags).filter(isValidTag)
-  if (selected.size === 0 || tags.length === 0) return text
-
-  let next = text
-  for (const groupName of selected) {
-    const group = parseGroups(next).find((candidate) => candidate.name === groupName)
-    if (!group || group.filters.length === 0 || group.filters.some((filter) => !filter.editable)) continue
-
-    const filterIndex = group.filters.findIndex((filter) => {
-      const parsed = parseGroupFilter(filter.value)
-      return filter.editable && parsed.kind === 'nodes' && !parsed.exclude
-    })
-    if (filterIndex >= 0) {
-      const parsed = parseGroupFilter(group.filters[filterIndex].value)
-      parsed.values = uniqueValues([...parsed.values, ...tags])
-      next = setGroupFilter(next, group, filterIndex, serializeGroupFilter(parsed)!)
-      continue
-    }
-    next = setGroupFilter(next, group, group.filters.length, `name(${tags.join(', ')})`)
+  if (/^fixed\((?:0|[1-9]\d*)\)$/.test(value)) {
+    const n = Number(/\((\d+)\)/.exec(value)![1])
+    return [...options, { value, label: `固定用第 ${n + 1} 个节点` }]
   }
-  return next
+  return value ? [...options, { value, label: value }] : options
 }
 
-/**
- * 只在候选数量可由当前配置精确得出时返回数字；整份订阅、关键词和高级表达式均返回 null。
- * fixed(n) 的 n 是从 0 开始的索引。
- */
-export function knownFixedCandidateCount(
-  filters: GroupFilterDraft[],
-  unfilteredNodeCount: number,
-  hasSubscriptions: boolean,
-): number | null {
-  if (filters.length === 0) return hasSubscriptions ? null : unfilteredNodeCount
-  if (filters.some((filter) => !['nodes', 'subscriptionNodes'].includes(filter.kind) || filter.exclude)) return null
-  const candidates = new Set<string>()
+function compileRegex(pattern: string): RegExp | null {
+  let source = pattern
+  let flags = ''
+  if (source.includes('(?i)')) { source = source.replace(/\(\?i\)/g, ''); flags = 'i' }
+  try { return new RegExp(source, flags) } catch { return null }
+}
+
+/** 算不出来（正则浏览器不认识）就是 null。 */
+export function groupMembers<T extends NodeItem>(filters: readonly GroupFilter[], nodes: readonly T[]): T[] | null {
+  if (filters.length === 0) return [...nodes]
+  const compiled = new Map<string, RegExp>()
   for (const filter of filters) {
-    for (const value of filter.values.map((item) => item.trim()).filter(Boolean)) {
-      candidates.add(filter.kind === 'nodes' ? `node:${value}` : `subscription:${filter.source}:${value}`)
+    for (const condition of filter.conditions) {
+      if (condition.name !== 'name_regex') continue
+      for (const value of condition.values) {
+        if (compiled.has(value)) continue
+        const regex = compileRegex(value)
+        if (!regex) return null
+        compiled.set(value, regex)
+      }
     }
   }
-  return candidates.size
+  const matches = (condition: Condition, node: T): boolean => {
+    let hit = false
+    for (const value of condition.values) {
+      if (condition.name === 'subtag') hit ||= node.subscription === value
+      else if (condition.name === 'name') hit ||= value !== '' && node.name === value
+      else if (condition.name === 'name_keyword') hit ||= node.name.toLowerCase().includes(value.toLowerCase())
+      else if (condition.name === 'name_regex') hit ||= compiled.get(value)!.test(node.name)
+    }
+    return condition.not ? !hit : hit
+  }
+  return nodes.filter((node) => filters.some((filter) => filter.conditions.every((condition) => matches(condition, node))))
 }
 
-export interface FixedCandidate {
-  name: string
-  protocol: string
-  host: string
-  port: number | null
-}
-
-export type FixedCandidateResult =
-  | { resolvable: true; nodes: FixedCandidate[] }
-  | { resolvable: false; reason: string }
-
-function fixedUnresolvable(reason: string): FixedCandidateResult {
-  return { resolvable: false, reason }
-}
-
-function singleSubscriptionTag(filters: GroupFilterDraft[]): string | null {
-  if (filters.length === 0 || filters.some((filter) => filter.exclude)) return null
-  const tags: string[] = []
-  for (const filter of filters) {
-    if (filter.kind === 'subscriptionNodes' && filter.source) {
-      tags.push(filter.source)
-      continue
-    }
-    if (filter.kind === 'subscriptions' && filter.values.length === 1 && filter.values[0]) {
-      tags.push(filter.values[0])
-      continue
-    }
-    return null
-  }
-  return new Set(tags).size === 1 ? tags[0] : null
-}
-
-function resolveSubscriptionCandidates(
-  tag: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  if (!sourcesLoaded) return fixedUnresolvable('订阅节点缓存尚未读取，暂时无法安全选择节点')
-  const source = sources.find((candidate) => candidate.tag === tag)
-  if (!source) return fixedUnresolvable(`订阅 ${tag} 没有可用缓存，无法确认节点顺序`)
-  if (source.problem) return fixedUnresolvable(`订阅 ${tag} 的缓存不可用：${source.problem}`)
-  if (source.skipped) {
-    return fixedUnresolvable(`订阅 ${tag} 还有 ${source.skipped} 个未命名节点，无法确认固定索引`)
-  }
-  if (source.nodes.some((node) => node.matches > 1)) {
-    return fixedUnresolvable(`订阅 ${tag} 存在同名节点，无法确认固定索引`)
-  }
-
-  const wanted = filters.every((filter) => filter.kind === 'subscriptionNodes')
-    ? new Set(filters.flatMap((filter) => filter.values.map((value) => value.trim()).filter(Boolean)))
-    : null
-  const known = new Set(source.nodes.map((node) => node.name))
-  if (wanted) {
-    const missing = [...wanted].filter((name) => !known.has(name))
-    if (missing.length > 0) return fixedUnresolvable(`${missing.join('、')} 不在订阅 ${tag} 的缓存中`)
-  }
-  const nodes = source.nodes
-    .filter((node) => !wanted || wanted.has(node.name))
-    .map((node) => ({
-      name: node.name,
-      protocol: node.protocol || '',
-      host: node.host || '',
-      port: null,
-    }))
-  return nodes.length > 0 ? { resolvable: true, nodes } : fixedUnresolvable('当前过滤条件没有可选节点')
-}
-
-function resolveLocalCandidates(
-  content: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  const nodeSection = readSection(content, 'node')
-  const subscriptionSection = readSection(content, 'subscription')
-  if (nodeSection.unparsed.length > 0 || subscriptionSection.unparsed.length > 0) {
-    return fixedUnresolvable('配置中有跨行或无法解析的节点声明，无法确认固定索引')
-  }
-
-  const entries = nodeSection.entries
-  if (entries.some((entry) => !entry.tag?.trim())) {
-    return fixedUnresolvable('本地节点存在未命名条目，无法确认固定索引')
-  }
-  const filtersAreExplicitNodes = filters.length > 0
-    && filters.every((filter) => filter.kind === 'nodes' && !filter.exclude)
-  if (filters.length > 0 && !filtersAreExplicitNodes) {
-    return fixedUnresolvable('当前过滤条件不是明确的本地节点列表')
-  }
-
-  const wanted = filtersAreExplicitNodes
-    ? new Set(filters.flatMap((filter) => filter.values.map((value) => value.trim()).filter(Boolean)))
-    : null
-  const available = new Set(entries.map((entry) => entry.tag!.trim()))
-  if (wanted) {
-    const missing = [...wanted].filter((name) => !available.has(name))
-    if (missing.length > 0) return fixedUnresolvable(`${missing.join('、')} 不是显式的本地节点标签`)
-  }
-
-  const selected = entries.filter((entry) => !wanted || wanted.has(entry.tag!.trim()))
-  const parsed = selected.map((entry) => ({ entry, info: parseNodeLink(entry.value) }))
-  if (parsed.some((candidate) => candidate.info === null)) {
-    return fixedUnresolvable('候选中有无法解析的节点链接，无法安全选择节点')
-  }
-  const names = parsed.map((candidate) => candidate.entry.tag!.trim())
-  if (new Set(names).size !== names.length) {
-    return fixedUnresolvable('本地节点存在重复标签，无法确认固定索引')
-  }
-
-  if (subscriptionSection.entries.length > 0) {
-    if (!sourcesLoaded) return fixedUnresolvable('配置包含订阅，正在读取缓存以确认节点顺序')
-    const subscriptionTags = subscriptionSection.entries.map((entry) => entry.tag?.trim() || '')
-    if (subscriptionTags.some((tag) => tag === '')) {
-      return fixedUnresolvable('存在未命名订阅，无法确认节点顺序')
-    }
-    if (new Set(subscriptionTags).size !== subscriptionTags.length) {
-      return fixedUnresolvable('配置中存在重复订阅标签，dae 合并节点的顺序无法安全确认')
-    }
-    const cacheSources = subscriptionTags.map((tag) => sources.find((source) => source.tag === tag))
-    if (cacheSources.some((source) => !source || source.problem || source.skipped || source.nodes.some((node) => node.matches > 1))) {
-      return fixedUnresolvable('订阅缓存不完整或存在重名节点，无法确认本地节点顺序')
-    }
-    const subscriptionNames = new Set(cacheSources.flatMap((source) => source?.nodes.map((node) => node.name) || []))
-    const collisions = names.filter((name) => subscriptionNames.has(name))
-    if (collisions.length > 0) {
-      return fixedUnresolvable(`${collisions.join('、')} 与订阅节点重名，无法确认固定索引`)
+/** 新导入的节点加进分组：有「节点是…」的那一行就加在后面，没有就多一行。 */
+export function addToGroup(text: string, group: string, nodes: readonly string[]): string {
+  const found = parseGroups(text).find((item) => item.name === group)
+  const names = [...new Set(nodes)].filter((name) => name !== '')
+  if (!found || names.length === 0) return text
+  for (const property of found.filters) {
+    const calls = parseFilterValue(property.value, property.valueStart)?.calls ?? scanCalls(property.value, property.valueStart)
+    if (!calls) continue
+    for (const call of calls) {
+      if (call.fn !== 'name' || call.not || !call.args.every((arg) => arg.key === '')) continue
+      const present = new Set(call.args.map((arg) => arg.value))
+      const missing = names.filter((name) => !present.has(name))
+      if (missing.length === 0) return text
+      const addition = missing.map((name) => quoteValue(name, true)).join(', ')
+      return splice(text, call.close, call.close, `${call.args.length ? ', ' : ''}${addition}`)
     }
   }
-
-  const nodes = parsed.map(({ entry, info }) => ({
-    name: entry.tag!.trim(),
-    protocol: info!.protocol,
-    host: info!.host,
-    port: info!.port,
-  }))
-  return nodes.length > 0 ? { resolvable: true, nodes } : fixedUnresolvable('当前过滤条件没有可选节点')
-}
-
-/**
- * 解析 fixed 策略的候选顺序。无法证明名称与 dae 内部索引一一对应时不返回节点列表，
- * 调用方应禁用名称选择，而不是猜一个 fixed(n)。
- */
-export function resolveFixedCandidates(
-  content: string,
-  filters: GroupFilterDraft[],
-  sources: SubscriptionNodeSource[],
-  sourcesLoaded: boolean,
-): FixedCandidateResult {
-  const subscriptionSection = readSection(content, 'subscription')
-  if (subscriptionSection.unparsed.length > 0) {
-    return fixedUnresolvable('配置中有跨行或无法解析的订阅声明，无法确认固定索引')
-  }
-
-  const subscriptionTag = singleSubscriptionTag(filters)
-  if (subscriptionTag !== null) {
-    const matchingSubscriptions = subscriptionSection.entries
-      .filter((entry) => entry.tag?.trim() === subscriptionTag)
-    if (matchingSubscriptions.length !== 1) {
-      return fixedUnresolvable(matchingSubscriptions.length === 0
-        ? `配置中没有名为 ${subscriptionTag} 的订阅`
-        : `订阅标签 ${subscriptionTag} 重复，dae 合并节点的顺序无法安全确认`)
-    }
-    return resolveSubscriptionCandidates(subscriptionTag, filters, sources, sourcesLoaded)
-  }
-  if (filters.length === 0 && subscriptionSection.entries.length > 0) {
-    // dae 遍历 tagToNodeList 这个 Go map 构造全局节点池，跨来源顺序没有稳定承诺。
-    return fixedUnresolvable('该分组包含本地节点和订阅节点，dae 不保证不同来源之间的固定顺序；请先明确选择成员')
-  }
-  if (filters.length === 0 || filters.every((filter) => filter.kind === 'nodes' && !filter.exclude)) {
-    return resolveLocalCandidates(content, filters, sources, sourcesLoaded)
-  }
-  return fixedUnresolvable('当前过滤条件无法安全展开为节点列表')
+  return insertBodyLine(text, found, `filter: name(${names.map((name) => quoteValue(name, true)).join(', ')})`)
 }

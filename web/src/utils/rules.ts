@@ -9,6 +9,12 @@ export interface RuleForm { conditions: Condition[]; outbound: Outbound }
 export interface ConditionKind {
   name: string
   alias?: string
+  /** 写在配置里的函数名，和 name 不一样才填。 */
+  fn?: string
+  /** 一行就是一个值，里面的逗号不拆。 */
+  whole?: boolean
+  /** 从现有的东西里挑，不能随便写。 */
+  pick?: boolean
   label: string
   hint?: string
   prefixes?: readonly string[]
@@ -61,6 +67,72 @@ function takeAll(pattern: RegExp, text: string): RegExpExecArray[] | null {
     rest = rest.slice(match[0].length)
   }
   return found
+}
+
+const BARE_ARG = /^[^\s'"(),]+$/
+const KEY_ARG = /^([a-z_]\w*)\s*:/
+const FN_ARG = /^([A-Za-z_]\w*)/
+
+/** 表达式里每个参数：哪个函数、什么前缀、值、在原文里的位置。认不出就是 null。 */
+export interface Argument { fn: string; key: string; value: string; start: number; end: number }
+
+/** 把 `name(keyword: 'a', b) && !subtag(x)` 拆成参数；位置指向原文里的值（含引号）。 */
+export function readArguments(expression: string): Argument[] | null {
+  const args: Argument[] = []
+  let index = 0
+  let calls = 0
+  const skip = () => { while (index < expression.length && /\s/.test(expression[index])) index += 1 }
+  while (true) {
+    skip()
+    if (index >= expression.length) return calls ? args : null
+    if (calls && !expression.startsWith('&&', index)) return null
+    if (calls) index += 2
+    skip()
+    if (expression[index] === '!') { index += 1; skip() }
+    const fn = FN_ARG.exec(expression.slice(index))
+    if (!fn) return null
+    index += fn[0].length
+    skip()
+    if (expression[index] !== '(') return null
+    index += 1
+    calls += 1
+    skip()
+    if (expression[index] === ')') { index += 1; continue }
+    while (true) {
+      skip()
+      const key = KEY_ARG.exec(expression.slice(index))
+      if (key) {
+        index += key[0].length
+        skip()
+      }
+      let raw = ''
+      const valueStart = index
+      if (expression[index] === "'" || expression[index] === '"') {
+        const quoted = new RegExp(`^${STRING}`).exec(expression.slice(index))
+        if (!quoted) return null
+        raw = quoted[0]
+        index += raw.length
+      } else {
+        const end = expression.indexOf(',', index)
+        const close = expression.indexOf(')', index)
+        let boundary = end < 0 ? close : close < 0 ? end : Math.min(end, close)
+        if (boundary < 0) return null
+        while (boundary > index && /\s/.test(expression[boundary - 1])) boundary -= 1
+        raw = expression.slice(index, boundary)
+        if (!raw) return null
+        if (raw.includes('(') || raw.includes(')') || raw.includes("'") || raw.includes('"')) return null
+        index = boundary
+      }
+      const end = index
+      if (!raw.startsWith("'") && !raw.startsWith('"') && !BARE_ARG.test(raw)) return null
+      skip()
+      args.push({ fn: fn[0], key: key?.[1] ?? '', value: unquote(raw), start: valueStart, end })
+      if (expression[index] === ',') { index += 1; skip(); if (expression[index] === ')') return null; continue }
+      if (expression[index] !== ')') return null
+      index += 1
+      break
+    }
+  }
 }
 
 const prefixOf = (value: string, kind: ConditionKind) => kind.prefixes?.find((prefix) => value.startsWith(`${prefix}:`)) ?? ''

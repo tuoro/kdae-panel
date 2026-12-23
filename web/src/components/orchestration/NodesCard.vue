@@ -17,13 +17,11 @@ import {
   useMessage,
   type DataTableColumns,
 } from 'naive-ui'
-import { CreateOutline, DownloadOutline, FlashOutline, PricetagOutline, TrashOutline } from '@vicons/ionicons5'
-import { postJSON } from '../../api/client'
+import { CreateOutline, DownloadOutline, PricetagOutline, TrashOutline } from '@vicons/ionicons5'
 import { useMobileViewport } from '../../composables/useMobileViewport'
-import type { LatencyResult, LatencyTarget } from '../../types/api'
 import { appendToSection, isQuotable, isValidTag, parseGroups, quote, readSection, removeLine, replaceLine, type Entry } from '../../utils/daeconf'
-import { includeNodesInGroups } from '../../utils/group'
-import { allocateNodeTags, latencyTarget, parseNodeLink, type NodeLinkInfo } from '../../utils/nodelink'
+import { includeNodesInGroups } from '../../utils/groupLegacy'
+import { allocateNodeTags, parseNodeLink, type NodeLinkInfo } from '../../utils/nodelink'
 import { entryActions, useEntryRewrite, type EntryTarget } from './entry'
 import SectionEditorModal from './SectionEditorModal.vue'
 
@@ -141,100 +139,6 @@ function applyTag() {
   if (rewriteEntry(target, line)) tagTarget.value = null
 }
 
-// ---- 节点延迟(公网 ICMP、内网 TCP，非 dae 内部健康检查) ----
-const probing = ref(false)
-const latency = ref(new Map<string, LatencyResult>())
-
-function latencyKey(info: NodeLinkInfo): string {
-  return `${info.host}:${info.port}`
-}
-
-/** 与后端 netprobe.Target.validate 一致，避免把明显非法的目标发出去。 */
-function probeTarget(info: NodeLinkInfo | null): LatencyTarget | null {
-  return latencyTarget(info)
-}
-
-async function probeLatency() {
-  const targets = new Map<string, LatencyTarget>()
-  for (const row of nodes.value) {
-    const target = probeTarget(row.info)
-    if (target) targets.set(`${target.host}:${target.port}`, target)
-  }
-  if (targets.size === 0) {
-    message.warning('没有可探测的节点(需要能解析出服务器与端口)')
-    return
-  }
-  probing.value = true
-  const batch = [...targets.values()]
-  const merged = new Map(latency.value)
-  try {
-    for (let start = 0; start < batch.length; start += 64) {
-      const { results } = await postJSON<{ results: LatencyResult[] }>('/api/v1/net/latency', {
-        targets: batch.slice(start, start + 64),
-      })
-      for (const result of results) merged.set(`${result.host}:${result.port}`, result)
-      // 逐批发布，某一批失败时前面的结果仍然可见
-      latency.value = new Map(merged)
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '延迟探测失败')
-  } finally {
-    probing.value = false
-  }
-}
-
-function latencyCell(row: NodeRow) {
-  if (!row.info || !probeTarget(row.info)) return h(NText, { depth: 3 }, { default: () => '—' })
-  const result = latency.value.get(latencyKey(row.info))
-  if (!result) return h(NText, { depth: 3 }, { default: () => '未测' })
-  if (!result.reachable) {
-    const label = result.method === 'icmp' ? '无法测量' : '不可达'
-    return h(NTooltip, null, {
-      trigger: () => h(NTag, { size: 'small', type: 'error', bordered: false }, { default: () => label }),
-      default: () => result.error || '连接失败',
-    })
-  }
-  const value = result.latencyMs || 0
-  const type = value < 100 ? 'success' : value < 300 ? 'warning' : 'error'
-  const tag = () => h(NTag, { size: 'small', type, bordered: false }, {
-    default: () => `${value.toFixed(value < 10 ? 1 : 0)} ms`,
-  })
-  return h(NTooltip, null, {
-    trigger: tag,
-    default: () => [
-      result.method === 'icmp' ? 'ICMP 网络延迟（不验证代理端口或协议）' : 'TCP 握手延迟',
-      result.resolvedIp ? ` · ${result.resolvedIp}` : '',
-    ].join(''),
-  })
-}
-
-function latencyLabel(row: NodeRow): string {
-  if (!row.info || !probeTarget(row.info)) return '—'
-  const result = latency.value.get(latencyKey(row.info))
-  if (!result) return '未测'
-  if (!result.reachable) return result.method === 'icmp' ? '无法测量' : '不可达'
-  const value = result.latencyMs || 0
-  return `${value.toFixed(value < 10 ? 1 : 0)} ms`
-}
-
-function latencyType(row: NodeRow): 'success' | 'warning' | 'error' | 'default' {
-  if (!row.info || !probeTarget(row.info)) return 'default'
-  const result = latency.value.get(latencyKey(row.info))
-  if (!result) return 'default'
-  if (!result.reachable) return 'error'
-  const value = result.latencyMs || 0
-  return value < 100 ? 'success' : value < 300 ? 'warning' : 'error'
-}
-
-function latencyTitle(row: NodeRow): string {
-  if (!row.info) return ''
-  const result = latency.value.get(latencyKey(row.info))
-  if (!result) return ''
-  if (!result.reachable) return result.error || ''
-  const method = result.method === 'icmp' ? 'ICMP 网络延迟' : 'TCP 握手延迟'
-  return result.resolvedIp ? `${method} · ${result.resolvedIp}` : method
-}
-
 const nodeColumns: DataTableColumns<NodeRow> = [
   {
     // 原来"名称"和"标签"是两列：名称渲染 tag || info.name，标签渲染 tag，
@@ -273,15 +177,6 @@ const nodeColumns: DataTableColumns<NodeRow> = [
     render: (row) => row.info?.port ?? '—',
   },
   {
-    title: () => h(NTooltip, null, {
-      trigger: () => h('span', { class: 'column-hint' }, '节点入口延迟'),
-      default: () => '公网节点显示三次 ICMP 网络往返中位数，完全避开 dae 的 TCP/UDP 透明转发；它不验证代理端口或协议可用性。内网节点显示三次 TCP 握手中位数。两者都不是 dae 的健康检查延迟。',
-    }),
-    key: 'latency',
-    width: 110,
-    render: latencyCell,
-  },
-  {
     title: '操作',
     key: 'actions',
     width: 130,
@@ -295,12 +190,10 @@ const nodeColumns: DataTableColumns<NodeRow> = [
 // 卡片头只留标题、计数、一个主操作和溢出菜单。原来四到六个控件平铺，
 // 每张卡片的组合还都不一样，用户得逐张辨认哪个是主要的。
 const nodeOverflowOptions = computed(() => [
-  { label: '测试入口延迟', key: 'probe', disabled: nodes.value.length === 0 || probing.value },
   ...(anonymousNodes.value.length ? [{ label: '补全标签', key: 'label' }] : []),
   { label: '编辑原文', key: 'source' },
 ])
 function onNodeOverflow(key: string) {
-  if (key === 'probe') void probeLatency()
   if (key === 'label') void labelAnonymousNodes()
   if (key === 'source') sourceVisible.value = true
 }
@@ -342,12 +235,6 @@ function onNodeOverflow(key: string) {
               <span>{{ row.entry.tag || row.info?.name || '未命名' }}</span>
               <NTag size="tiny" type="info" :bordered="false">{{ row.info?.protocol || '未知' }}</NTag>
             </div>
-            <NTag
-              size="small"
-              :type="latencyType(row)"
-              :bordered="false"
-              :title="latencyTitle(row)"
-            >{{ latencyLabel(row) }}</NTag>
           </div>
           <p class="mobile-record-description mono">
             {{ row.info?.host || '无法解析服务器' }}<template v-if="row.info?.port">:{{ row.info.port }}</template>

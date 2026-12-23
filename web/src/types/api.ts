@@ -360,25 +360,6 @@ export interface ManagedSubscriptionsResponse {
   subscriptions: ManagedSubscription[]
 }
 
-export interface LatencyTarget {
-  host: string
-  port: number
-}
-
-export interface LatencyResult {
-  host: string
-  port: number
-  reachable: boolean
-  latencyMs?: number
-  resolvedIp?: string
-  method?: 'tcp' | 'icmp'
-  error?: string
-  /** 这条结果是什么时候测的；复用缓存时是原来那次的时刻，不会刷成现在。 */
-  probedAt?: string
-  /** true 表示复用了服务端缓存，本次没有真的发包。 */
-  cached?: boolean
-}
-
 export interface SubscriptionNode {
   name: string
   protocol?: string
