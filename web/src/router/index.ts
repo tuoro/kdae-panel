@@ -31,6 +31,7 @@ const router = createRouter({
           component: () => import('../components/ConfigWorkspace.vue'),
           children: [
             { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
+            { path: 'rules', name: 'routing-rules', component: () => import('../views/RulesView.vue') },
             { path: 'global', name: 'global-settings', component: () => import('../views/GlobalView.vue') },
             {
               path: 'config',

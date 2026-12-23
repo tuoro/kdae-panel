@@ -5,7 +5,6 @@ import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import SubscriptionsCard from '../components/orchestration/SubscriptionsCard.vue'
 import GroupsCard from '../components/orchestration/GroupsCard.vue'
 import NodesCard from '../components/orchestration/NodesCard.vue'
-import RoutingCard from '../components/orchestration/RoutingCard.vue'
 import DNSCard from '../components/orchestration/DNSCard.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useConfigReload } from '../composables/useConfigReload'
@@ -45,7 +44,6 @@ const reloadConfig = useConfigReload()
             <GroupsCard v-model="content" />
           </NGridItem>
         </NGrid>
-        <RoutingCard v-model="content" />
       </div>
     </NSpin>
   </div>

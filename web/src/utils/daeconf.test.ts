@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   addGroup,
-  addRoutingRule,
   appendToSection,
   findSection,
   isQuotable,
@@ -15,12 +14,10 @@ import {
   readSectionBody,
   removeGroup,
   removeLine,
-  removeRoutingRule,
   replaceLine,
   scanSections,
   setGroupFilter,
   setGroupPolicy,
-  setRoutingRule,
   setSectionBody,
   unquote,
 } from './daeconf'
@@ -196,43 +193,6 @@ describe('parseRoutingRules', () => {
       isFallback: false,
       editable: false,
     })
-  })
-})
-
-describe('路由规则改写', () => {
-  it('原位替换规则并保留行尾注释', () => {
-    const text = 'routing {\n  domain(geosite:gfw) -> proxy # 主规则\n  fallback: direct\n}\n'
-    const rule = parseRoutingRules(text)[0]
-    const next = setRoutingRule(text, rule, 'dport(443)', 'block')
-    expect(next).toBe('routing {\n  dport(443) -> block # 主规则\n  fallback: direct\n}\n')
-  })
-
-  it('规则可在普通匹配与 fallback 之间转换', () => {
-    const text = 'routing {\n  domain(geosite:gfw) -> proxy\n}\n'
-    const fallback = setRoutingRule(text, parseRoutingRules(text)[0], 'fallback', 'direct', true)
-    expect(fallback).toBe('routing {\n  fallback: direct\n}\n')
-    const ordinary = setRoutingRule(fallback, parseRoutingRules(fallback)[0], 'domain(geosite:cn)', 'proxy', false)
-    expect(ordinary).toBe('routing {\n  domain(geosite:cn) -> proxy\n}\n')
-  })
-
-  it('删除只移除目标规则', () => {
-    const text = 'routing {\n  domain(geosite:gfw) -> proxy\n  fallback: direct\n}\n'
-    const next = removeRoutingRule(text, parseRoutingRules(text)[0])
-    expect(next).toBe('routing {\n  fallback: direct\n}\n')
-  })
-
-  it('新增普通规则插在 fallback 前', () => {
-    const text = 'routing {\n  fallback: direct\n}\n'
-    const next = addRoutingRule(text, 'domain(geosite:gfw)', 'proxy')
-    expect(next).toBe('routing {\n  domain(geosite:gfw) -> proxy\n  fallback: direct\n}\n')
-  })
-
-  it('跨行规则只展示，不允许定点改写或删除', () => {
-    const text = "routing {\n  domain(full: 'example.com')\n    -> proxy\n  fallback: direct\n}\n"
-    const rule = parseRoutingRules(text)[0]
-    expect(rule.editable).toBe(false)
-    expect(setRoutingRule(text, rule, 'domain(geosite:gfw)', 'direct')).toBe(text)
-    expect(removeRoutingRule(text, rule)).toBe(text)
   })
 })
 

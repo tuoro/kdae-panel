@@ -1,0 +1,1 @@
+import{Cr as e,Ir as t,Qr as n,Xr as r,jr as i}from"./index-VjWE_36s.js";var a=[`aria-label`],o=t({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(t){return(o,s)=>(r(),i(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":t.label},[(r(!0),i(e,null,n(t.lines,e=>(r(),i(`i`,{key:e,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};

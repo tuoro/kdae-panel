@@ -336,3 +336,17 @@
 @media (prefers-reduced-motion: reduce) {
   .ui-switch i, .ui-switch i::after { transition: none; }
 }
+
+/* 多行输入框与单选列表 */
+.ui-textarea { align-items: stretch; padding: var(--s-2) var(--s-3); }
+.ui-textarea textarea { min-height: calc(var(--h-md) * 3); flex: 1 1 auto; width: 100%; padding: 0; border: 0; outline: 0; resize: vertical; background: transparent; color: var(--l-ink); font: inherit; line-height: var(--lh-base); }
+.ui-textarea textarea::placeholder { color: color-mix(in srgb, var(--l-ink-3) 72%, var(--l-surface)); }
+.pick { display: grid; gap: 2px; padding: var(--s-3) calc(var(--s-5) - var(--s-3)); }
+.pick label { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-2); cursor: pointer; }
+.pick label.on { background: var(--accent-tint); }
+.pick input { position: absolute; top: var(--s-2); left: var(--s-3); width: var(--size-icon); height: var(--size-icon); margin: 0; opacity: 0; cursor: pointer; }
+.pick i { width: var(--size-icon); height: var(--size-icon); box-sizing: border-box; margin-top: 2px; border: 1px solid var(--l-line-strong); border-radius: var(--r-full); }
+.pick .on i { border-width: 4px; border-color: var(--accent); }
+.pick input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pick b { color: var(--l-ink); font-weight: var(--w-medium); }
+.pick small { grid-column: 2; color: var(--l-ink-3); font-size: var(--t-2); }

@@ -53,7 +53,10 @@ export interface RoutingRule {
   match: string
   outbound: string
   isFallback: boolean
-  /** 只有独占一行且未被跨行字符串/注释穿过时才能定点改写。 */
+  /** 规则本身从第一个字到最后一个字的原文范围，不含缩进和行尾注释。 */
+  start: number
+  end: number
+  /** 以下三个字段暂供旧 dns.ts 使用，下一个 PR 一起删。 */
   editable: boolean
   lineStart: number
   lineEnd: number
@@ -523,18 +526,24 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
   let pendingEnd = -1
   let pendingEditable = true
   let pendingLines = 0
+  let pendingTextStart = -1
+  let pendingTextEnd = -1
   const reset = () => {
     pendingParts = []
     pendingStart = -1
     pendingEnd = -1
     pendingEditable = true
     pendingLines = 0
+    pendingTextStart = -1
+    pendingTextEnd = -1
   }
   const push = (match: string, outbound: string, isFallback: boolean) => {
     rules.push({
       match,
       outbound,
       isFallback,
+      start: pendingTextStart,
+      end: pendingTextEnd,
       editable: pendingLines === 1 && pendingEditable,
       lineStart: pendingStart,
       lineEnd: pendingEnd,
@@ -546,20 +555,25 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     if (content === '') continue
     if (pendingStart < 0) pendingStart = line.start
     pendingEnd = line.end
+    const lineText = masked.text.slice(line.start, line.end)
+    const first = lineText.search(/\S/)
+    if (pendingTextStart < 0 && first >= 0) pendingTextStart = line.start + first
+    const trimmedEnd = lineText.trimEnd().length
+    if (trimmedEnd > 0) pendingTextEnd = line.start + trimmedEnd
     pendingEditable = pendingEditable && line.editable
     pendingLines += 1
     pendingParts.push(content)
     const pending = pendingParts.join(' ')
-    const fallback = /^fallback\s*:\s*([^\s]+)\s*$/.exec(pending)
+    const fallback = /^fallback\s*:\s*([\s\S]+?)\s*$/.exec(pending)
     if (fallback && balanced(pending)) {
-      push('fallback', fallback[1], true)
+      push('fallback', fallback[1].trim(), true)
       continue
     }
     const arrow = outboundArrow(pending)
     if (arrow >= 0 && balanced(pending)) {
       const match = pending.slice(0, arrow).trim()
       const outbound = pending.slice(arrow + 2).trim()
-      if (match !== '' && outbound !== '' && !/\s/.test(outbound)) push(match, outbound, false)
+      if (match !== '' && outbound !== '') push(match, outbound, false)
     }
   }
   return rules
@@ -653,39 +667,6 @@ export function setSectionBody(text: string, sectionName: string, body: string):
   const trailing = text === '' || text.endsWith(newline) ? '' : newline
   const separation = text === '' || /(?:\r?\n)\s*$/.test(text) ? '' : newline
   return text + trailing + separation + sectionName + ' {' + replacement + '}' + newline
-}
-
-function routingLine(match: string, outbound: string, isFallback: boolean): string {
-  return isFallback ? `fallback: ${outbound}` : `${match} -> ${outbound}`
-}
-
-/** 新规则默认插在 fallback 之前，避免生成永远匹配不到的规则。 */
-export function addRoutingRule(text: string, match: string, outbound: string, isFallback = false): string {
-  const line = routingLine(match, outbound, isFallback)
-  if (!isFallback) {
-    const fallback = parseRoutingRules(text).find((rule) => rule.isFallback)
-    if (fallback) {
-      const newline = lineEnding(text)
-      return splice(text, fallback.lineStart, fallback.lineStart, INDENT + line + newline)
-    }
-  }
-  return appendToSection(text, 'routing', [line])
-}
-
-export function setRoutingRule(
-  text: string,
-  rule: RoutingRule,
-  match: string,
-  outbound: string,
-  isFallback = rule.isFallback,
-): string {
-  if (!rule.editable) return text
-  return replaceLine(text, rule.lineStart, rule.lineEnd, routingLine(match, outbound, isFallback))
-}
-
-export function removeRoutingRule(text: string, rule: RoutingRule): string {
-  if (!rule.editable) return text
-  return removeLine(text, rule.lineStart, rule.lineEnd)
 }
 
 /** 在 group 节内新建子分组;group 节不存在时先创建。 */
