@@ -600,18 +600,19 @@ func recoverer(next http.Handler, logger *slog.Logger) http.Handler {
 // 新版 dae 的 validate 会加载 Geo 数据，而这个变量只在 dae 自己的单元里，面板
 // 继承不到。只传这一个：validate 的其余行为与环境无关，没必要把 dae 单元的
 // 全部环境搬到面板执行的子进程里。
+//
+// HOME 置空，让 dae 跳过 $HOME/.local/share/dae：ProtectHome 使面板进不去 /root，
+// dae 在那里碰到 permission denied 会直接报错，不再往后找 /usr/local/share/dae。
 func daeValidateEnvironment(service interface {
 	Status(context.Context) (host.Status, error)
 }) func(context.Context) []string {
 	return func(ctx context.Context) []string {
-		status, err := service.Status(ctx)
-		if err != nil {
-			return nil
+		environment := []string{"HOME="}
+		if status, err := service.Status(ctx); err == nil {
+			if directory := strings.TrimSpace(status.Environment[geodata.LocationAssetEnv]); directory != "" {
+				environment = append(environment, geodata.LocationAssetEnv+"="+directory)
+			}
 		}
-		directory := strings.TrimSpace(status.Environment[geodata.LocationAssetEnv])
-		if directory == "" {
-			return nil
-		}
-		return []string{geodata.LocationAssetEnv + "=" + directory}
+		return environment
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2627,16 +2628,17 @@ func TestSecurityHeadersHonorTrustedHTTPSProxy(t *testing.T) {
 }
 
 func TestDaeValidateEnvironmentReadsServiceUnit(t *testing.T) {
-	withAsset := &stubHostService{status: host.Status{Environment: map[string]string{"DAE_LOCATION_ASSET": " /opt/geo ", "LANG": "C"}}}
-	if got := daeValidateEnvironment(withAsset)(context.Background()); len(got) != 1 || got[0] != "DAE_LOCATION_ASSET=/opt/geo" {
-		t.Fatalf("应只带上 DAE_LOCATION_ASSET: %q", got)
-	}
-	without := &stubHostService{status: host.Status{Environment: map[string]string{"LANG": "C"}}}
-	if got := daeValidateEnvironment(without)(context.Background()); got != nil {
-		t.Fatalf("单元里没有该变量时不应追加: %q", got)
-	}
-	failing := &stubHostService{err: errors.New("systemctl 不可用")}
-	if got := daeValidateEnvironment(failing)(context.Background()); got != nil {
-		t.Fatalf("读取单元失败时不应追加: %q", got)
+	// HOME 必须始终置空：面板进不去 /root，dae 在那里会报 permission denied 而不是继续往后找。
+	for name, test := range map[string]struct {
+		service *stubHostService
+		want    []string
+	}{
+		"只带上 DAE_LOCATION_ASSET": {&stubHostService{status: host.Status{Environment: map[string]string{"DAE_LOCATION_ASSET": " /opt/geo ", "LANG": "C"}}}, []string{"HOME=", "DAE_LOCATION_ASSET=/opt/geo"}},
+		"单元里没有该变量":               {&stubHostService{status: host.Status{Environment: map[string]string{"LANG": "C"}}}, []string{"HOME="}},
+		"读取单元失败":                 {&stubHostService{err: errors.New("systemctl 不可用")}, []string{"HOME="}},
+	} {
+		if got := daeValidateEnvironment(test.service)(context.Background()); !slices.Equal(got, test.want) {
+			t.Errorf("%s: 得到 %q，应为 %q", name, got, test.want)
+		}
 	}
 }
