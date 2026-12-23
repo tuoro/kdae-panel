@@ -23,7 +23,7 @@ const emit = defineEmits<{ update: [value: string | null]; source: [line: number
 
 const value = computed(() => props.item?.value ?? props.fallback ?? '')
 const locked = computed(() => props.item?.value === null)
-const choices = computed(() => (props.field.options ?? []).map((option) => ({ value: option.value, label: option.value })))
+const choices = computed(() => (props.field.options ?? []).map((option) => ({ value: option.value, label: option.label ?? option.value })))
 const description = computed(() => (locked.value ? '配置里写了不止一次，或者写法特殊，这里改不了。' : props.problem)
   || props.field.options?.find((option) => option.value === value.value)?.description
   || props.field.description)

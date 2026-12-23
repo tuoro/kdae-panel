@@ -7,7 +7,8 @@ import type {
   ManagedSubscriptionDefinition,
   ManagedSubscriptionsResponse,
 } from '../types/api'
-import { findGroupClash, findSection, readSection } from '../utils/daeconf'
+import { findSection, readSection } from '../utils/daeconf'
+import { findConfigProblem } from '../utils/configProblems'
 import { parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
 import { managedDefinitions } from '../utils/managedSubscriptions'
@@ -95,7 +96,7 @@ export function useConfigDraft() {
   }
 
   function rejectClash(): boolean {
-    const clash = findGroupClash(content.value)
+    const clash = findConfigProblem(content.value)
     if (clash) status.value = { kind: 'rejected', ...clash }
     return clash !== null
   }

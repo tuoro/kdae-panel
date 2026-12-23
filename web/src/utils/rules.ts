@@ -16,6 +16,9 @@ export interface ConditionKind {
   options?: UiSelectOption[]
   /** 返回哪里不对，空字符串是通过。 */
   check?: (value: string) => string
+  /** 界面显示与写回时的转换，例如 DNS 的 suffix:a.com 显示成 a.com。 */
+  display?: (value: string) => string
+  store?: (value: string) => string
 }
 
 // 和 dae 的词法一致：`\'` 不结束字符串
@@ -102,7 +105,8 @@ export function formatOutbound({ name, must, mark }: Outbound): string {
 export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]): string {
   const calls = conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
-    const args = values.map((value) => {
+    const args = values.map((rawValue) => {
+      const value = kind.store?.(rawValue) ?? rawValue
       const prefix = prefixOf(value, kind)
       const text = prefix ? value.slice(prefix.length + 1) : value
       return (prefix && `${prefix}:`) + (BARE.test(text) ? text : quote(text))
@@ -130,7 +134,7 @@ export function readForm(rule: RoutingRule | null, raw: string, kinds: readonly 
 export function describeConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): { label: string; value: string }[] {
   return conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!
-    const texts = values.map((value) => kind.options?.find((option) => option.value === value)?.label ?? value)
+    const texts = values.map((value) => kind.display?.(value) ?? kind.options?.find((option) => option.value === value)?.label ?? value)
     return {
       label: kind.label + (not ? '不是' : ''),
       value: texts.slice(0, 3).join('、') + (texts.length > 3 ? ` 等\u00a0${texts.length}\u00a0项` : ''),

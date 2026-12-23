@@ -160,11 +160,11 @@ async function usePlan(body: string): Promise<void> {
         </div>
       </UiCard>
       <UiCard v-if="open && !phone" flush class="cf-side">
-        <RuleEditor :key="`${opened} ${row?.raw}`" ref="editor" v-bind="editorProps" @done="done" @close="edit(null)" @action="act" />
+        <RuleEditor :key="`${opened} ${row?.raw}`" ref="editor" v-bind="editorProps" pass-on="must_rules" @done="done" @close="edit(null)" @action="act" />
       </UiCard>
     </div>
     <UiSheet :open="open && phone" :label="title" @close="edit(null)">
-      <RuleEditor :key="`${opened} ${row?.raw}`" ref="editor" v-bind="editorProps" @done="done" @close="edit(null)" @action="act" />
+      <RuleEditor :key="`${opened} ${row?.raw}`" ref="editor" v-bind="editorProps" pass-on="must_rules" @done="done" @close="edit(null)" @action="act" />
     </UiSheet>
     <UiSheet :open="templates" label="常用模板" @close="templates = false">
       <RoutingTemplates :groups="groups" :count="rows.length" @apply="replaceAll" @close="templates = false" />

@@ -195,6 +195,20 @@ export function findSection(text: string, name: string): Section | null {
   return scanSections(text).find((section) => section.name === name) || null
 }
 
+export function findPathSection(text: string, path: readonly string[]): Section | null {
+  let from = 0
+  let to = text.length
+  let found: Section | null = null
+  for (const name of path) {
+    const section = scanSections(text.slice(from, to)).find((item) => item.name === name)
+    if (!section) return null
+    found = { name: section.name, nameStart: from + section.nameStart, bodyStart: from + section.bodyStart, bodyEnd: from + section.bodyEnd }
+    from = found.bodyStart
+    to = found.bodyEnd
+  }
+  return found
+}
+
 interface Line {
   start: number
   end: number
@@ -271,7 +285,25 @@ export function parseEntries(text: string, section: Section): Entry[] {
 /** 按节名读取内容；节不存在时返回空集而不是 null，调用方无需分支。 */
 export function readSection(text: string, name: string): SectionContents {
   const section = findSection(text, name)
-  return section ? parseSection(text, section) : { entries: [], unparsed: [] }
+  if (!section) return { entries: [], unparsed: [] }
+  const parsed = parseSection(text, section)
+  const masked = maskWithSpans(text).text
+  const nested: Array<[number, number]> = []
+  let depth = 0
+  let begin = 0
+  let quote = ''
+  for (let index = section.bodyStart; index < section.bodyEnd; index += 1) {
+    const char = masked[index]
+    if (quote) {
+      if (char === quote && masked[index - 1] !== '\\') quote = ''
+      continue
+    }
+    if (char === "'" || char === '"') quote = char
+    else if (char === '{') { if (depth === 0) begin = index; depth += 1 }
+    else if (char === '}') { depth -= 1; if (depth === 0) nested.push([begin, index + 1]) }
+  }
+  const inside = (offset: number) => nested.some(([start, end]) => offset >= start && offset < end)
+  return { entries: parsed.entries.filter((entry) => !inside(entry.lineStart)), unparsed: parsed.unparsed.filter((offset) => !inside(offset)) }
 }
 
 export interface SectionContents {
@@ -572,9 +604,8 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
   return rules
 }
 
-export function parseRoutingRules(text: string): RoutingRule[] {
-  const masked = maskWithSpans(text)
-  const section = scanMasked(masked.text, 0, text.length).find((candidate) => candidate.name === 'routing')
+export function parseRoutingRules(text: string, path: readonly string[] = ['routing']): RoutingRule[] {
+  const section = findPathSection(text, path)
   return section ? parseRoutingRulesInSection(text, section) : []
 }
 
@@ -639,13 +670,18 @@ export function findGroupClash(text: string): { line: number; reason: string } |
 }
 
 /** 向节内追加若干行;节不存在时在文末创建。 */
-export function appendToSection(text: string, sectionName: string, lines: string[], indent = INDENT): string {
-  const section = findSection(text, sectionName)
+export function appendToSection(text: string, sectionName: string | readonly string[], lines: string[], indent = INDENT): string {
+  const path = Array.isArray(sectionName) ? [...sectionName] : [sectionName as string]
+  const section = findPathSection(text, path)
   const newline = lineEnding(text)
   const block = lines.map((line) => indent + line).join(newline)
   if (!section) {
+    if (path.length > 1) {
+      const name = path[path.length - 1]
+      return appendToSection(text, path.slice(0, -1), [`${name} {`, ...lines.map((line) => indent + line), '}'], indent)
+    }
     const trailing = /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
-    return text + (text === '' ? '' : trailing) + sectionName + ' {' + newline + block + newline + '}' + newline
+    return text + (text === '' ? '' : trailing) + path[0] + ' {' + newline + block + newline + '}' + newline
   }
   const before = text.slice(section.bodyStart, section.bodyEnd)
   const insertion = (before === '' || before.endsWith('\n') ? '' : newline) + block + newline
@@ -653,8 +689,9 @@ export function appendToSection(text: string, sectionName: string, lines: string
 }
 
 /** 读取节大括号内的原文，只移除最外层各一个换行，内部缩进与注释不变。 */
-export function readSectionBody(text: string, sectionName: string): string {
-  const section = findSection(text, sectionName)
+export function readSectionBody(text: string, sectionName: string | readonly string[]): string {
+  const path = Array.isArray(sectionName) ? [...sectionName] : [sectionName as string]
+  const section = findPathSection(text, path)
   if (!section) return ''
   let body = text.slice(section.bodyStart, section.bodyEnd)
   if (body.startsWith('\r\n')) body = body.slice(2)
@@ -668,18 +705,20 @@ export function readSectionBody(text: string, sectionName: string): string {
  * 替换单个节的正文；节不存在时在文末创建。
  * 这是用户明确选择“编辑本节原文”后的整节替换，其余顶层节仍逐字节保留。
  */
-export function setSectionBody(text: string, sectionName: string, body: string): string {
+export function setSectionBody(text: string, sectionName: string | readonly string[], body: string): string {
+  const path = Array.isArray(sectionName) ? [...sectionName] : [sectionName as string]
   const newline = lineEnding(text)
   let normalized = body.replace(/\r\n|\r|\n/g, newline)
   if (normalized.startsWith(newline)) normalized = normalized.slice(newline.length)
   if (normalized.endsWith(newline)) normalized = normalized.slice(0, -newline.length)
   const replacement = newline + normalized + (normalized === '' ? '' : newline)
-  const section = findSection(text, sectionName)
+  const section = findPathSection(text, path)
   if (section) return splice(text, section.bodyStart, section.bodyEnd, replacement)
 
   const trailing = text === '' || text.endsWith(newline) ? '' : newline
   const separation = text === '' || /(?:\r?\n)\s*$/.test(text) ? '' : newline
-  return text + trailing + separation + sectionName + ' {' + replacement + '}' + newline
+  if (path.length > 1) return appendToSection(text, path.slice(0, -1), [`${path[path.length - 1]} {`, replacement.slice(1, -1), '}'], INDENT)
+  return text + trailing + separation + path[0] + ' {' + replacement + '}' + newline
 }
 
 /** 只换规则本身，缩进和行尾注释不动。 */
@@ -688,7 +727,7 @@ export function replaceRule(text: string, rule: RoutingRule, next: string): stri
 }
 
 /** 加在最后一条规则后面；`fallback` 总在它后面，看着才对。 */
-export function addRoutingRule(text: string, next: string): string {
+export function addRoutingRule(text: string, next: string, path: readonly string[] = ['routing']): string {
   const rules = parseRoutingRules(text)
   const last = rules.findLast((rule) => !rule.isFallback)
   const near = last ?? rules[0]
@@ -710,9 +749,9 @@ export function copyRule(text: string, rule: RoutingRule): string {
 }
 
 /** 写了几个 `fallback` 就改最后一个，它才生效。 */
-export function setFallback(text: string, outbound: string): string {
-  const rule = parseRoutingRules(text).findLast((item) => item.isFallback)
-  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, 'routing', [`fallback: ${outbound}`])
+export function setFallback(text: string, outbound: string, path: readonly string[] = ['routing']): string {
+  const rule = parseRoutingRules(text, path).findLast((item) => item.isFallback)
+  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, path, [`fallback: ${outbound}`])
 }
 
 /** 在 group 节内新建子分组;group 节不存在时先创建。 */

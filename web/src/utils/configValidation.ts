@@ -3,7 +3,12 @@ function explain(reason: string): string {
   const [, text] = /^token recognition error at: '([^\x00-\x7f]+)/.exec(reason) ?? []
   if (text) return `「${text}」不能直接写在这里。名称只能用英文，其他地方的中文要加引号`
   const [, rule, group] = /(?:failed to parse '(.+)': )?outbound \(group\) "(.+?)" not found/.exec(reason) ?? []
-  return group ? `${rule ? `${rule} 的去向写错了，` : ''}没有「${group}」这个分组` : reason
+  if (group) return `${rule ? `${rule} 的去向写错了，` : ''}没有「${group}」这个分组`
+  let result = reason.replace(/\s*Usage:[\s\S]*$/, '').trim()
+  result = result.replace(/reload serve failed before becoming ready/g, 'dae 重载后没有准备好，通常是 DNS 上游的域名解析不了，或者监听地址用不了')
+  result = result.replace(/upstream\s+["']([^"']+)["']\s+not found/g, '没有「$1」这个上游')
+  result = result.replace(/unknown DNS request type:\s*(\S+)/g, '没有「$1」这种查询类型')
+  return result
 }
 
 export interface ParsedValidationError {

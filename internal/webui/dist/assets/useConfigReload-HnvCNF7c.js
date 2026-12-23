@@ -1,0 +1,1 @@
+import{n as e}from"./useConfigDraft-BfknFG6Y.js";import{d as t}from"./index-CRE3EypI.js";function n(n){let r=n??e(),i=t();return async function(){return r.userDirty.value&&!await i.ask({title:`重新读取配置？`,body:`重新读取磁盘上的配置会丢掉还没保存的 ${r.changes.value}修改。`,confirmLabel:`重新读取`,cancelLabel:`取消`,destructive:!0})?!1:(await r.load(),!0)}}export{n as t};

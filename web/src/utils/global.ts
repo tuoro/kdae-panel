@@ -1,5 +1,5 @@
 import type { DaeOutline } from '../types/api'
-import { appendToSection, quote, readSection, removeLine, replaceLine } from './daeconf'
+import { appendToSection, findSection, quote, readSection, removeLine, replaceLine } from './daeconf'
 
 /** 返回哪里不对，空字符串是通过。`dae validate` 会放过很多写错的值，所以写进草稿前先查一遍。 */
 type Check = (value: string) => string
@@ -13,7 +13,7 @@ export interface GlobalField {
   /** 读不到当前 dae 的默认值时才用；没有默认值的写 placeholder。 */
   defaultValue?: string
   placeholder?: string
-  options?: { value: string; description?: string }[]
+  options?: { value: string; label?: string; description?: string }[]
   check?: Check
   deprecated?: boolean
 }
@@ -211,13 +211,13 @@ function readToggle(value: string): string | null {
   return /^(?:false|f|0|n|no|off)$/i.test(value) ? 'false' : null
 }
 
-export function readGlobal(text: string): GlobalConfig {
-  const { entries, unparsed } = readSection(text, 'global')
+export function readGlobal(text: string, section = 'global', fields: ReadonlyMap<string, GlobalField> = GLOBAL_FIELDS): GlobalConfig {
+  const { entries, unparsed } = readSection(text, section)
   const lineAt = (offset: number) => text.slice(0, offset).split('\n').length
   const items = new Map<string, GlobalItem>()
   const others = unparsed.map((offset) => ({ name: `第 ${lineAt(offset)} 行`, line: lineAt(offset) }))
   for (const { tag, value, editable, lineStart } of entries) {
-    const field = GLOBAL_FIELDS.get(tag ?? '')
+    const field = fields.get(tag ?? '')
     const known = field && items.get(field.key)
     if (known) known.value = null
     else if (!field) others.push({ name: tag ?? value, line: lineAt(lineStart) })
@@ -227,13 +227,22 @@ export function readGlobal(text: string): GlobalConfig {
 }
 
 /** 改、加或去掉（null）一项，其余原文不动。重复或跨行的写法没法按行改，直接报错。 */
-export function setGlobal(text: string, key: string, value: string | null): string {
-  const { entries } = readSection(text, 'global')
+export function setGlobal(text: string, key: string, value: string | null, section = 'global', fields: ReadonlyMap<string, GlobalField> = GLOBAL_FIELDS): string {
+  if (!fields.has(key)) throw new Error(`未知的 ${section} 字段：${key}`)
+  const { entries } = readSection(text, section)
   const [entry, ...repeats] = entries.filter((item) => item.tag === key)
   if (repeats.length || entry?.editable === false) throw new Error(`${key} 重复或跨行了，请到配置文件里改`)
   if (value === null) return entry ? removeLine(text, entry.lineStart, entry.lineEnd) : text
   const line = `${key}: ${BARE_VALUE.test(value) ? value : quote(value)}`
   if (entry) return replaceLine(text, entry.lineStart, entry.lineEnd, line)
-  const indent = entries.map((item) => /^[ \t]*/.exec(text.slice(item.lineStart))?.[0]).find(Boolean)
-  return appendToSection(text, 'global', [line], indent)
+  const indent = entries.map((item) => /^[ \t]*/.exec(text.slice(item.lineStart))?.[0]).find(Boolean) ?? '  '
+  const target = findSection(text, section)
+  if (!target) return appendToSection(text, [section], [line], indent)
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  if (entries.length) {
+    const last = entries[entries.length - 1]!
+    if (text[last.lineEnd] === '\n') return text.slice(0, last.lineEnd + 1) + indent + line + newline + text.slice(last.lineEnd + 1)
+    return text.slice(0, last.lineEnd) + newline + indent + line + text.slice(last.lineEnd)
+  }
+  return text.slice(0, target.bodyStart) + newline + indent + line + text.slice(target.bodyStart)
 }
