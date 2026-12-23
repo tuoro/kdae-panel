@@ -47,6 +47,17 @@ func validateTraceRequest(input daeapi.TraceRequest) string {
 	return ""
 }
 
+func daeReadRoute[T any](configuration configReader, run func(*http.Request, daeconfig.APISettings) (T, error)) http.HandlerFunc {
+	return daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+		result, err := run(request, settings)
+		if err != nil {
+			return err
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return nil
+	})
+}
+
 func registerDaeFeatureRoutes(router *http.ServeMux, client daeFeatureClient, configuration configReader) {
 	router.HandleFunc("POST /api/v1/dae/trace", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		var payload daeapi.TraceRequest
@@ -54,8 +65,7 @@ func registerDaeFeatureRoutes(router *http.ServeMux, client daeFeatureClient, co
 			return nil
 		}
 		if reason := validateTraceRequest(payload); reason != "" {
-			writeAPIError(writer, http.StatusBadRequest, "invalid_request", reason)
-			return nil
+			return &apiError{http.StatusBadRequest, "invalid_request", reason}
 		}
 		result, err := client.Trace(request.Context(), settings, payload)
 		if err != nil {
@@ -65,13 +75,8 @@ func registerDaeFeatureRoutes(router *http.ServeMux, client daeFeatureClient, co
 		return nil
 	}))
 
-	router.HandleFunc("GET /api/v1/dae/dns/log", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
-		result, err := client.DNSLog(request.Context(), settings, request.URL.Query().Get("after"))
-		if err != nil {
-			return err
-		}
-		writeJSON(writer, http.StatusOK, result)
-		return nil
+	router.HandleFunc("GET /api/v1/dae/dns/log", daeReadRoute(configuration, func(request *http.Request, settings daeconfig.APISettings) (daeapi.DNSLogResponse, error) {
+		return client.DNSLog(request.Context(), settings, request.URL.Query().Get("after"))
 	}))
 
 	router.HandleFunc("POST /api/v1/dae/dns/query", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
@@ -83,8 +88,7 @@ func registerDaeFeatureRoutes(router *http.ServeMux, client daeFeatureClient, co
 			return nil
 		}
 		if strings.TrimSpace(payload.Domain) == "" || strings.ContainsAny(payload.Domain, " \t\r\n") {
-			writeAPIError(writer, http.StatusBadRequest, "invalid_request", "请输入域名")
-			return nil
+			return &apiError{http.StatusBadRequest, "invalid_request", "请输入域名"}
 		}
 		result, err := client.DNSQuery(request.Context(), settings, payload.Domain, payload.Upstream)
 		if err != nil {
@@ -94,21 +98,11 @@ func registerDaeFeatureRoutes(router *http.ServeMux, client daeFeatureClient, co
 		return nil
 	}))
 
-	router.HandleFunc("GET /api/v1/dae/dns/cache", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
-		result, err := client.DNSCache(request.Context(), settings)
-		if err != nil {
-			return err
-		}
-		writeJSON(writer, http.StatusOK, result)
-		return nil
+	router.HandleFunc("GET /api/v1/dae/dns/cache", daeReadRoute(configuration, func(request *http.Request, settings daeconfig.APISettings) (daeapi.DNSCacheResponse, error) {
+		return client.DNSCache(request.Context(), settings)
 	}))
 
-	router.HandleFunc("DELETE /api/v1/dae/dns/cache", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
-		result, err := client.FlushDNSCache(request.Context(), settings)
-		if err != nil {
-			return err
-		}
-		writeJSON(writer, http.StatusOK, result)
-		return nil
+	router.HandleFunc("DELETE /api/v1/dae/dns/cache", daeReadRoute(configuration, func(request *http.Request, settings daeconfig.APISettings) (daeapi.DNSCacheFlushResponse, error) {
+		return client.FlushDNSCache(request.Context(), settings)
 	}))
 }

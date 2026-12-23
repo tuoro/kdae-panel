@@ -459,7 +459,7 @@ X-CSRF-Token: <csrfToken>
 | 错误码 | HTTP | 含义 |
 |---|---|---|
 | `dae_api_disabled` | 409 | dae 配置没有开启 `api` 段 |
-| `dae_api_unreachable` | 503 | 连不上 dae API |
+| `dae_api_unreachable` | 503 | 连不上 dae API 或普通请求 5 秒超时 |
 | `dae_api_unauthorized` | 502 | dae API 拒绝当前密钥 |
 | `dae_api_unsupported` | 502 | 当前 dae 不支持节点分组接口 |
 | `group_changed` | 404/409/422 | 分组、节点或选择状态已变化，刷新后重试 |
@@ -477,7 +477,7 @@ X-CSRF-Token: <csrfToken>
 | `GET` | `/dae/dns/cache` | 读取 DNS 缓存条数 |
 | `DELETE` | `/dae/dns/cache` | 清空 DNS 缓存 |
 
-需要有效的面板会话；`POST`、`DELETE` 还要带 CSRF 头。`api` 段没有开启时返回 `409 dae_api_disabled`。面板沿用同一条 dae HTTP 连接池，普通请求 5 秒超时；`trace` 等 15 秒，`dns/query` 等 10 秒。
+需要有效的面板会话；`POST`、`DELETE` 还要带 CSRF 头。`api` 段没有开启时返回 `409 dae_api_disabled`。面板沿用同一条 dae HTTP 连接池。普通请求 5 秒超时，仍按连不上 dae API 返回 `503 dae_api_unreachable`；`trace` 等 15 秒、`dns/query` 等 10 秒，等满或 dae 返回 `503` 时返回 `504 dae_api_timeout`。
 
 ### 规则测试
 
@@ -500,6 +500,7 @@ X-CSRF-Token: <csrfToken>
 - 有 `address` 时面板传 `resolve: "none"` 和 `dst_ip`，否则传 `resolve: "live"`。只有 IP 没有域名时，把 IP 文字当 `domain` 传给 dae；`dscp` 固定传 0。
 - 面板只转发 `matched`、`indeterminate` 的规则和最后一条 `fallback`（`index` 为 -1），不把 16 个地址乘以几百条规则的原始响应转给浏览器。`text` 是配置原文，`matched` 表示这条规则是否命中；`must_rules` 命中后还会继续匹配，最后一条 `matched` 才算数。
 - `outbound` 没有结论时是空字符串；`missing` 是 dae 报告的缺失输入。`lookups` 是 dae 为 `live` 解析做的 DNS 查询，`upstream` 为空表示没有上游。
+- `live` 解析出的地址去重后超过 16 个，或地址数乘以规则数超过 4096 时，dae 会对整个测试返回 `413`。此时面板不指定上游调用一次 `dns/query` 取全部地址，只取第一个 A 和第一个 AAAA 各做一次 `resolve: "none"` 的测试；`results` 只含测过的地址，`lookups` 保留全部地址，前端据此说明只测了其中几个。
 
 响应示例：
 
@@ -527,7 +528,7 @@ X-CSRF-Token: <csrfToken>
 }
 ```
 
-dae 的 `live` 解析最多等 12 秒，超时返回 `503`；面板把它映射为 `dae_api_timeout`。dae 对 `trace` 限每分钟 30 次，超过返回 `429`，面板映射为 `rate_limited`。域名被 DNS 请求规则拒绝或解析失败时 `results` 为空，`lookups` 保留 dae 报告的状态。
+dae 的 `live` 解析最多等 12 秒，超时返回 `503`；面板把它和等满 15 秒都映射为 `dae_api_timeout`。dae 对 `trace` 限每分钟 30 次，超过返回 `429`，面板映射为 `rate_limited`。域名被 DNS 请求规则拒绝或解析失败时 `results` 为空，`lookups` 保留 dae 报告的状态。
 
 ### DNS 查询日志
 
@@ -576,7 +577,7 @@ dae 的 `live` 解析最多等 12 秒，超时返回 `503`；面板把它映射�
 }
 ```
 
-被请求规则拒绝是 `REJECT`，转发给原 DNS 服务器是 `ASIS_UNAVAILABLE`。整个请求 dae 限时 5 秒、每分钟 60 次；面板等 10 秒。解析测试不写进查询日志。
+被请求规则拒绝是 `REJECT`，转发给原 DNS 服务器是 `ASIS_UNAVAILABLE`。整个请求 dae 限时 5 秒、每分钟 60 次；面板等 10 秒。指定了配置里还不存在的上游时，dae 返回 `422`，面板返回 `422 upstream_not_loaded`。解析测试不写进查询日志。
 
 ### 清空缓存
 
@@ -589,6 +590,8 @@ dae 的 `live` 解析最多等 12 秒，超时返回 `503`；面板把它映射�
 |---|---|---|
 | `dae_api_unsupported` | 502 | 当前 dae 没有这个接口，请升级 |
 | `rate_limited` | 429 | 测试太频繁，请稍后再试 |
-| `dae_api_timeout` | 504 | dae 没有在规定时间内完成，可能是 DNS 上游没有回应 |
+| `upstream_not_loaded` | 422 | dae 还没有用上这个上游，重载后再试 |
+| `dae_api_timeout` | 504 | `trace` 或 `dns/query` 等满，或 dae 返回 503；可能是 DNS 上游没有回应 |
+| `dae_api_unreachable` | 503 | 连不上 dae API，或普通接口 5 秒超时 |
 | `dae_api_error` | 502 | 其他 dae API 错误 |
 | `invalid_request` | 400 | 面板请求参数不合法 |

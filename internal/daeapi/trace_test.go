@@ -3,6 +3,8 @@ package daeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -119,7 +121,7 @@ func TestTraceClipsRulesAndMapsResponse(t *testing.T) {
 				"dst_ip": "2001:db8::1",
 				"decision": "indeterminate",
 				"outbound": null,
-				"missing_inputs": null,
+				"missing_inputs": [],
 				"rules": [
 					{"rule_id":"traffic:0","expression":"mac(00:00:00:00:00:00) -> direct","result":"indeterminate"},
 					{"rule_id":"traffic:fallback","expression":"fallback: direct","result":"matched"}
@@ -128,7 +130,7 @@ func TestTraceClipsRulesAndMapsResponse(t *testing.T) {
 		],
 		"dns": [
 			{"qtype":"A","status":"NOERROR","upstream":"udp://192.0.2.53:53","addresses":["192.0.2.1"]},
-			{"qtype":"AAAA","status":"NXDOMAIN","upstream":null,"addresses":null}
+			{"qtype":"AAAA","status":"NXDOMAIN","upstream":null,"addresses":[]}
 		]
 	}`
 	server := &traceServer{respond: response}
@@ -174,11 +176,8 @@ func TestTraceClipsRulesAndMapsResponse(t *testing.T) {
 }
 
 func TestTraceTimeoutLongerThanFiveSeconds(t *testing.T) {
-	if timeoutFor("/api/v1/routing/trace") <= 12*time.Second || timeoutFor("/api/v1/dns/query") <= 5*time.Second {
-		t.Fatal("trace 和 dns/query 的超时不够长")
-	}
-	if timeoutFor("/api/v1/connections") != 5*time.Second {
-		t.Fatalf("其他接口应保持 5 秒: %v", timeoutFor("/api/v1/connections"))
+	if traceTimeout <= 12*time.Second || dnsQueryTimeout <= 5*time.Second || requestTimeout != 5*time.Second {
+		t.Fatal("超时设置不对")
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -214,5 +213,143 @@ func TestTraceTimeoutLongerThanFiveSeconds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("超过 5 秒的请求不应被截断: %v", err)
 		}
+	}
+}
+
+func TestTraceLive413FallsBackToFirstAAndAAAA(t *testing.T) {
+	var mu sync.Mutex
+	var traceBodies, queryBodies []map[string]any
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body := map[string]any{}
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		switch request.URL.Path {
+		case "/api/v1/routing/trace":
+			mu.Lock()
+			traceBodies = append(traceBodies, body)
+			mu.Unlock()
+			if body["resolve"] == "live" {
+				writer.WriteHeader(http.StatusRequestEntityTooLarge)
+				_, _ = writer.Write([]byte(`{"error":{"code":"too_many_addresses"}}`))
+				return
+			}
+			input, _ := body["input"].(map[string]any)
+			dst, _ := input["dst_ip"].(string)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(writer, `{"evaluations":[{"dst_ip":%q,"outbound":"media","missing_inputs":[],
+				"rules":[{"rule_id":"traffic:0","expression":"domain(example.com) -> media","result":"matched"},
+				{"rule_id":"traffic:fallback","expression":"fallback: direct","result":"skipped"}]}],"dns":[]}`, dst)
+		case "/api/v1/dns/query":
+			mu.Lock()
+			queryBodies = append(queryBodies, body)
+			mu.Unlock()
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"results":[
+				{"type":"A","status":"NOERROR","upstream":"udp://192.0.2.53:53","elapsed_ms":1,"answers":[
+					{"name":"example.com.","type":"CNAME","ttl":60,"data":"alias.example.com"},
+					{"name":"alias.example.com.","type":"A","ttl":60,"data":"192.0.2.1"},
+					{"name":"alias.example.com.","type":"A","ttl":60,"data":"192.0.2.2"}
+				]},
+				{"type":"AAAA","status":"NOERROR","upstream":"udp://192.0.2.53:53","elapsed_ms":2,"answers":[
+					{"name":"example.com.","type":"AAAA","ttl":60,"data":"2001:db8::1"},
+					{"name":"example.com.","type":"AAAA","ttl":60,"data":"2001:db8::2"}
+				]}
+			]}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	})
+	settings := start(t, handler)
+	response, err := New().Trace(context.Background(), settings, TraceRequest{
+		Network: "tcp", Domain: "example.com", Port: 443, Client: "192.0.2.10", ClientPort: 1234,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Results) != 2 || response.Results[0].Address != "192.0.2.1" || response.Results[1].Address != "2001:db8::1" {
+		t.Fatalf("只应测第一个 A 和第一个 AAAA: %+v", response.Results)
+	}
+	if len(response.Lookups) != 2 ||
+		!reflect.DeepEqual(response.Lookups[0], TraceLookup{Type: "A", Status: "NOERROR", Upstream: "udp://192.0.2.53:53", Addresses: []string{"192.0.2.1", "192.0.2.2"}}) ||
+		!reflect.DeepEqual(response.Lookups[1], TraceLookup{Type: "AAAA", Status: "NOERROR", Upstream: "udp://192.0.2.53:53", Addresses: []string{"2001:db8::1", "2001:db8::2"}}) {
+		t.Fatalf("lookups 应保留全部地址: %+v", response.Lookups)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(queryBodies) != 1 {
+		t.Fatalf("应调用一次 DNSQuery: %d", len(queryBodies))
+	}
+	if queryBodies[0]["domain"] != "example.com" || queryBodies[0]["cache_mode"] != "bypass" ||
+		!reflect.DeepEqual(queryBodies[0]["type"], []any{"A", "AAAA"}) {
+		t.Fatalf("DNSQuery 请求不对: %v", queryBodies[0])
+	}
+	if _, exists := queryBodies[0]["upstream"]; exists {
+		t.Fatalf("DNSQuery 不应指定上游: %v", queryBodies[0])
+	}
+	if len(traceBodies) != 3 {
+		t.Fatalf("应有一次 live 和两次 none: %d", len(traceBodies))
+	}
+	if traceBodies[0]["resolve"] != "live" {
+		t.Fatalf("第一次应 live: %v", traceBodies[0])
+	}
+	for index, want := range []string{"192.0.2.1", "2001:db8::1"} {
+		body := traceBodies[index+1]
+		input, _ := body["input"].(map[string]any)
+		if body["resolve"] != "none" || input["dst_ip"] != want || input["domain"] != "example.com" ||
+			input["network"] != "tcp" || input["dst_port"] != float64(443) || input["src_ip"] != "192.0.2.10" ||
+			input["src_port"] != float64(1234) {
+			t.Fatalf("第 %d 次 none 请求不对: %v", index+2, body)
+		}
+		if value, exists := input["pname"]; !exists || value != "" {
+			t.Fatalf("pname 应保留空字符串: %v", input)
+		}
+	}
+}
+
+func TestTraceNone413DoesNotRetry(t *testing.T) {
+	server := &traceServer{status: http.StatusRequestEntityTooLarge}
+	settings := start(t, server)
+	_, err := New().Trace(context.Background(), settings, TraceRequest{Network: "tcp", Address: "192.0.2.1", Port: 443})
+	if status, _ := StatusOf(err); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("none 收到 413 不应重试: %v", err)
+	}
+}
+
+func TestResolveTimeoutAndCancel(t *testing.T) {
+	slow := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		_, _ = writer.Write([]byte(`{}`))
+	})
+	settings := start(t, slow)
+	var target struct{}
+	if err := New().resolve(context.Background(), settings, 20*time.Millisecond, "/api/v1/routing/trace", struct{}{}, &target); !errors.Is(err, ErrResolveTimeout) {
+		t.Fatalf("等满应返回 ErrResolveTimeout: %v", err)
+	}
+
+	unavailable := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = writer.Write([]byte(`{"error":{"code":"dns_timeout"}}`))
+	})
+	settings = start(t, unavailable)
+	if err := New().resolve(context.Background(), settings, time.Second, "/api/v1/dns/query", struct{}{}, &target); !errors.Is(err, ErrResolveTimeout) {
+		t.Fatalf("503 应返回 ErrResolveTimeout: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := New().resolve(ctx, settings, time.Second, "/api/v1/dns/query", struct{}{}, &target); !errors.Is(err, context.Canceled) || errors.Is(err, ErrResolveTimeout) {
+		t.Fatalf("用户取消应保持 context.Canceled: %v", err)
+	}
+}
+
+func TestResolveEndpoints503ReturnResolveTimeout(t *testing.T) {
+	server := &traceServer{status: http.StatusServiceUnavailable}
+	settings := start(t, server)
+	client := New()
+	if _, err := client.Trace(context.Background(), settings, TraceRequest{Network: "tcp", Domain: "example.com", Port: 443}); !errors.Is(err, ErrResolveTimeout) {
+		t.Fatalf("trace 503 应返回 ErrResolveTimeout: %v", err)
+	}
+	if _, err := client.DNSQuery(context.Background(), settings, "example.com", ""); !errors.Is(err, ErrResolveTimeout) {
+		t.Fatalf("dns/query 503 应返回 ErrResolveTimeout: %v", err)
 	}
 }

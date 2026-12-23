@@ -1,25 +1,13 @@
 import { parseRoutingRules } from './daeconf'
 import { parseOutbound } from './rules'
 import { isIP } from './settings'
+import type { TraceResult, TraceRule } from '../types/api'
 
 /** 输入框里的域名、网址或 IP。http:// 默认 80，其余 443。 */
 export interface ParsedTarget {
   domain?: string
   address?: string
   port: number
-}
-
-export interface TraceRule {
-  index: number
-  text: string
-  matched: boolean
-}
-
-export interface TraceResult {
-  address: string
-  outbound: string
-  missing: string[]
-  rules: TraceRule[]
 }
 
 /** 一种可能的去向。index 为 -1 是「其余流量」。 */
@@ -38,25 +26,16 @@ export interface TraceOutcome {
 export function parseTarget(text: string): ParsedTarget | null {
   const value = text.trim()
   if (!value || /\s/.test(value)) return null
-
   let url: URL
   try {
-    if (value.includes('://')) {
-      url = new URL(value)
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    } else {
-      if (isIP(value)) return { address: value, port: 443 }
-      if (value.startsWith('[') && value.endsWith(']') && isIP(value.slice(1, -1))) {
-        return { address: value.slice(1, -1), port: 443 }
-      }
-      url = new URL(`https://${value}`)
-    }
+    const input = isIP(value) && value.includes(':') ? `[${value}]` : value
+    url = new URL(value.includes('://') ? value : `https://${input}`)
   } catch {
     return null
   }
-  if (!url.hostname) return null
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
   const port = url.port ? Number(url.port) : url.protocol === 'http:' ? 80 : 443
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (!port) return null
   const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
   return isIP(host) ? { address: host, port } : { domain: host, port }
 }

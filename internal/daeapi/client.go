@@ -89,6 +89,9 @@ func New() *Client {
 // ErrUnreachable 表示连不上 dae API 或连接中断。
 var ErrUnreachable = errors.New("dae API 不可达")
 
+// ErrResolveTimeout 表示等 dae 查 DNS 的请求超时，或 dae 报 503。
+var ErrResolveTimeout = errors.New("dae DNS 查询超时")
+
 // statusError 保留状态码，供翻页逻辑识别游标失效。
 type statusError struct {
 	status int
@@ -131,19 +134,30 @@ func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path s
 	return c.do(ctx, settings, http.MethodGet, path, query, nil, target)
 }
 
-func timeoutFor(path string) time.Duration {
-	switch path {
-	case "/api/v1/routing/trace":
-		return traceTimeout
-	case "/api/v1/dns/query":
-		return dnsQueryTimeout
-	default:
-		return requestTimeout
-	}
+func (c *Client) do(ctx context.Context, settings daeconfig.APISettings, method, path string, query url.Values, input, target any) error {
+	return c.request(ctx, settings, requestTimeout, method, path, query, input, target)
 }
 
-func (c *Client) do(ctx context.Context, settings daeconfig.APISettings, method, path string, query url.Values, input, target any) error {
-	ctx, cancel := context.WithTimeout(ctx, timeoutFor(path))
+// resolve 发一个要 dae 去查 DNS 的请求：等得比 dae 自己的时限久，超时单独报。
+func (c *Client) resolve(ctx context.Context, settings daeconfig.APISettings, timeout time.Duration, path string, input, target any) error {
+	err := c.request(ctx, settings, timeout, http.MethodPost, path, nil, input, target)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ErrResolveTimeout
+	}
+	if status, _ := StatusOf(err); status == http.StatusServiceUnavailable {
+		return ErrResolveTimeout
+	}
+	return err
+}
+
+func (c *Client) request(ctx context.Context, settings daeconfig.APISettings, timeout time.Duration, method, path string, query url.Values, input, target any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	base, err := baseURL(settings.Listen)
 	if err != nil {

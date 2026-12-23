@@ -2,10 +2,10 @@ package daeapi
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,34 +56,27 @@ type DNSCacheFlushResponse struct {
 	Deleted int `json:"deleted"`
 }
 
-type daeDNSAnswer struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-	TTL  int    `json:"ttl"`
-	Data string `json:"data"`
-}
-
 type daeDNSRecord struct {
-	ID         string  `json:"id"`
-	ObservedAt string  `json:"observed_at"`
-	Src        *string `json:"src"`
+	ID         string `json:"id"`
+	ObservedAt string `json:"observed_at"`
+	Src        string `json:"src"`
 	Question   struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
 	} `json:"question"`
-	Status    string         `json:"status"`
-	Cached    bool           `json:"cached"`
-	Upstream  *string        `json:"upstream"`
-	ElapsedMS float64        `json:"elapsed_ms"`
-	Answers   []daeDNSAnswer `json:"answers"`
+	Status    string      `json:"status"`
+	Cached    bool        `json:"cached"`
+	Upstream  string      `json:"upstream"`
+	ElapsedMS float64     `json:"elapsed_ms"`
+	Answers   []DNSAnswer `json:"answers"`
 }
 
-func dnsAnswers(answers []daeDNSAnswer) []DNSAnswer {
-	result := make([]DNSAnswer, 0, len(answers))
-	for _, answer := range answers {
-		result = append(result, DNSAnswer{Type: answer.Type, TTL: answer.TTL, Data: answer.Data})
-	}
-	return result
+type daeDNSQueryResult struct {
+	Type      string      `json:"type"`
+	Status    string      `json:"status"`
+	Upstream  string      `json:"upstream"`
+	ElapsedMS float64     `json:"elapsed_ms"`
+	Answers   []DNSAnswer `json:"answers"`
 }
 
 func dnsLogID(record daeDNSRecord) string {
@@ -113,60 +106,48 @@ func mapDNSLog(records []daeDNSRecord) []DNSLogRecord {
 			Client:    dnsLogClient(record.Src),
 			Status:    record.Status,
 			Cached:    record.Cached,
-			Upstream:  value(record.Upstream),
+			Upstream:  record.Upstream,
 			ElapsedMS: record.ElapsedMS,
-			Answers:   dnsAnswers(record.Answers),
+			Answers:   record.Answers,
 		})
 	}
 	return result
 }
 
-func dnsLogClient(src *string) string {
-	if src == nil {
+func dnsLogClient(src string) string {
+	if src == "" {
 		return ""
 	}
-	if address, err := netip.ParseAddrPort(*src); err == nil {
+	if address, err := netip.ParseAddrPort(src); err == nil {
 		return address.Addr().Unmap().String()
 	}
-	if address, err := netip.ParseAddr(*src); err == nil {
+	if address, err := netip.ParseAddr(src); err == nil {
 		return address.Unmap().String()
 	}
 	return ""
 }
 
-func dnsLogCursorIndex(records []daeDNSRecord, after string) int {
-	for index, record := range records {
-		if dnsLogID(record) == after {
-			return index
-		}
-	}
-	return -1
-}
-
 // DNSLog 读取查询日志。dae 的历史环满后游标很快失效，所以只读一页，不翻页。
 func (c *Client) DNSLog(ctx context.Context, settings daeconfig.APISettings, after string) (DNSLogResponse, error) {
+	limits := []int{shortPage, fullPage}
 	if after == "" {
-		records, _, err := c.readDNSLog(ctx, settings, fullPage)
+		limits = limits[1:]
+	}
+	var records []daeDNSRecord
+	for _, limit := range limits {
+		page, total, err := c.readDNSLog(ctx, settings, limit)
 		if err != nil {
 			return DNSLogResponse{}, err
 		}
-		return DNSLogResponse{Reset: true, Records: mapDNSLog(records)}, nil
-	}
-
-	records, total, err := c.readDNSLog(ctx, settings, shortPage)
-	if err != nil {
-		return DNSLogResponse{}, err
-	}
-	if index := dnsLogCursorIndex(records, after); index >= 0 {
-		return DNSLogResponse{Reset: false, Records: mapDNSLog(records[:index])}, nil
-	}
-	if total > len(records) {
-		records, _, err = c.readDNSLog(ctx, settings, fullPage)
-		if err != nil {
-			return DNSLogResponse{}, err
+		records = page
+		if after == "" {
+			return DNSLogResponse{Reset: true, Records: mapDNSLog(records)}, nil
 		}
-		if index := dnsLogCursorIndex(records, after); index >= 0 {
+		if index := slices.IndexFunc(records, func(record daeDNSRecord) bool { return dnsLogID(record) == after }); index >= 0 {
 			return DNSLogResponse{Reset: false, Records: mapDNSLog(records[:index])}, nil
+		}
+		if total <= len(records) {
+			break
 		}
 	}
 	return DNSLogResponse{Reset: true, Records: mapDNSLog(records)}, nil
@@ -182,23 +163,14 @@ func (c *Client) DNSQuery(ctx context.Context, settings daeconfig.APISettings, d
 		Domain: domain, Type: []string{"A", "AAAA"}, CacheMode: "bypass", Upstream: upstream,
 	}
 	var raw struct {
-		Results []struct {
-			Type      string         `json:"type"`
-			Status    string         `json:"status"`
-			Upstream  *string        `json:"upstream"`
-			ElapsedMS float64        `json:"elapsed_ms"`
-			Answers   []daeDNSAnswer `json:"answers"`
-		} `json:"results"`
+		Results []daeDNSQueryResult `json:"results"`
 	}
-	if err := c.do(ctx, settings, http.MethodPost, "/api/v1/dns/query", nil, payload, &raw); err != nil {
+	if err := c.resolve(ctx, settings, dnsQueryTimeout, "/api/v1/dns/query", payload, &raw); err != nil {
 		return DNSQueryResponse{}, err
 	}
-	response := DNSQueryResponse{Results: make([]DNSQueryResult, 0, len(raw.Results))}
-	for _, result := range raw.Results {
-		response.Results = append(response.Results, DNSQueryResult{
-			Type: result.Type, Status: result.Status, Upstream: value(result.Upstream),
-			ElapsedMS: result.ElapsedMS, Answers: dnsAnswers(result.Answers),
-		})
+	response := DNSQueryResponse{Results: make([]DNSQueryResult, len(raw.Results))}
+	for index, result := range raw.Results {
+		response.Results[index] = DNSQueryResult(result)
 	}
 	return response, nil
 }
@@ -206,18 +178,14 @@ func (c *Client) DNSQuery(ctx context.Context, settings daeconfig.APISettings, d
 func (c *Client) DNSCache(ctx context.Context, settings daeconfig.APISettings) (DNSCacheResponse, error) {
 	var raw struct {
 		Usage struct {
-			Entries string `json:"entries"`
+			Entries int `json:"entries,string"`
 		} `json:"usage"`
 	}
 	query := url.Values{"limit": {"1"}}
 	if err := c.get(ctx, settings, "/api/v1/dns/cache", query, &raw); err != nil {
 		return DNSCacheResponse{}, err
 	}
-	entries, err := strconv.Atoi(raw.Usage.Entries)
-	if err != nil {
-		return DNSCacheResponse{}, fmt.Errorf("解析 dae DNS 缓存条数: %w", err)
-	}
-	return DNSCacheResponse{Entries: entries}, nil
+	return DNSCacheResponse{Entries: raw.Usage.Entries}, nil
 }
 
 func (c *Client) FlushDNSCache(ctx context.Context, settings daeconfig.APISettings) (DNSCacheFlushResponse, error) {

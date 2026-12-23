@@ -557,3 +557,82 @@ export interface TrafficResponse {
   rate: TrafficRate | null
   outbounds: TrafficOutbound[]
 }
+
+export interface TraceRequest {
+  network: string
+  domain: string
+  address: string
+  port: number
+  client: string
+  clientPort: number
+  process: string
+}
+
+export interface TraceRule {
+  index: number
+  text: string
+  matched: boolean
+}
+
+export interface TraceResult {
+  address: string
+  outbound: string
+  missing: string[]
+  rules: TraceRule[]
+}
+
+export interface TraceLookup {
+  type: string
+  status: string
+  upstream: string
+  addresses: string[]
+}
+
+export interface TraceResponse {
+  results: TraceResult[]
+  lookups: TraceLookup[]
+}
+
+export interface DNSAnswer {
+  type: string
+  ttl: number
+  data: string
+}
+
+export interface DNSRecord {
+  id: string
+  at: string
+  name: string
+  type: string
+  client: string
+  status: string
+  cached: boolean
+  upstream: string
+  elapsedMs: number
+  answers: DNSAnswer[]
+}
+
+export interface DNSLogResponse {
+  reset: boolean
+  records: DNSRecord[]
+}
+
+export interface DNSQueryResult {
+  type: string
+  status: string
+  upstream: string
+  elapsedMs: number
+  answers: DNSAnswer[]
+}
+
+export interface DNSQueryResponse {
+  results: DNSQueryResult[]
+}
+
+export interface DNSCacheResponse {
+  entries: number
+}
+
+export interface DNSCacheFlushResponse {
+  deleted: number
+}

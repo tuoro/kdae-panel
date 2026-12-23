@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dnsResult, dnsSource, upstreamURL, type DNSRecord } from './dnsLog'
+import type { DNSRecord } from '../types/api'
+import { dnsResult, dnsSource } from './dnsLog'
 
 const record = (overrides: Partial<DNSRecord> = {}): DNSRecord => ({
   id: '2026-12-23T23:15:56Z:dl_1',
@@ -13,34 +14,6 @@ const record = (overrides: Partial<DNSRecord> = {}): DNSRecord => ({
   elapsedMs: 10,
   answers: [],
   ...overrides,
-})
-
-describe('upstreamURL', () => {
-  it.each([
-    ['udp://192.0.2.53', 'udp://192.0.2.53:53'],
-    ['udp://192.0.2.53:5353', 'udp://192.0.2.53:5353'],
-    ['tcp://dns.example.com', 'tcp://dns.example.com:53'],
-    ['tcp+udp://dns.example.com', 'tcp+udp://dns.example.com:53'],
-    ['udp+tcp://dns.example.com', 'tcp+udp://dns.example.com:53'],
-    ['tls://dns.example.com', 'tls://dns.example.com:853'],
-    ['quic://dns.example.com', 'quic://dns.example.com:853'],
-    ['https://dns.example.com', 'https://dns.example.com:443/dns-query'],
-    ['https://dns.example.com/', 'https://dns.example.com:443/dns-query'],
-    ['https://dns.example.com/dns-query', 'https://dns.example.com:443/dns-query'],
-    ['https://dns.example.com/custom?a=b', 'https://dns.example.com:443/custom?a=b'],
-    ['http3://dns.example.com', 'h3://dns.example.com:443/dns-query'],
-    ['h3://dns.example.com:8443/custom?x=1', 'h3://dns.example.com:8443/custom?x=1'],
-    ['udp://[2001:db8::1]', 'udp://[2001:db8::1]:53'],
-    ['tls://[2001:db8::1]:8853', 'tls://[2001:db8::1]:8853'],
-    ['udp://dns.example.com/path', 'udp://dns.example.com:53'],
-    ['HTTPS://DNS.EXAMPLE.COM', 'https://dns.example.com:443/dns-query'],
-  ])('%s', (value, expected) => {
-    expect(upstreamURL(value)).toBe(expected)
-  })
-
-  it('看不懂的值原样返回', () => {
-    expect(upstreamURL('dns.example.com')).toBe('dns.example.com')
-  })
 })
 
 describe('dnsResult', () => {

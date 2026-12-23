@@ -23,7 +23,7 @@ func mapDaeError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, daeapi.ErrResolveTimeout) {
 		return daeTimeoutError()
 	}
 	status, code := daeapi.StatusOf(err)
@@ -41,8 +41,8 @@ func mapDaeError(err error) error {
 		return &apiError{http.StatusBadGateway, "dae_api_unsupported", "当前 dae 不支持这个功能，请升级"}
 	case http.StatusTooManyRequests:
 		return &apiError{http.StatusTooManyRequests, "rate_limited", "测试太频繁，请稍后再试"}
-	case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return daeTimeoutError()
+	case http.StatusUnprocessableEntity:
+		return &apiError{http.StatusUnprocessableEntity, "upstream_not_loaded", "dae 还没有用上这个上游，重载后再试"}
 	}
 	return &apiError{http.StatusBadGateway, "dae_api_error", "dae API 返回错误，请稍后重试"}
 }
@@ -104,7 +104,12 @@ func daeRouteHandlerWith(configuration configReader, mapError func(error) error,
 			return
 		}
 		if err := run(writer, request, location.Settings); err != nil {
-			writeDaeRouteError(writer, mapError(err))
+			var known *apiError
+			if errors.As(err, &known) {
+				writeDaeRouteError(writer, err)
+			} else {
+				writeDaeRouteError(writer, mapError(err))
+			}
 		}
 	}
 }

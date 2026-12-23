@@ -65,26 +65,30 @@ type daeTraceInput struct {
 	DSCP  int    `json:"dscp"`
 }
 
-type daeTraceResponse struct {
-	Evaluations []struct {
-		DstIP         string   `json:"dst_ip"`
-		Outbound      *string  `json:"outbound"`
-		MissingInputs []string `json:"missing_inputs"`
-		Rules         []struct {
-			RuleID     string `json:"rule_id"`
-			Expression string `json:"expression"`
-			Result     string `json:"result"`
-		} `json:"rules"`
-	} `json:"evaluations"`
-	DNS []struct {
-		QType     string   `json:"qtype"`
-		Status    string   `json:"status"`
-		Upstream  *string  `json:"upstream"`
-		Addresses []string `json:"addresses"`
-	} `json:"dns"`
+type daeTraceRule struct {
+	RuleID     string `json:"rule_id"`
+	Expression string `json:"expression"`
+	Result     string `json:"result"`
 }
 
-func (c *Client) Trace(ctx context.Context, settings daeconfig.APISettings, input TraceRequest) (TraceResponse, error) {
+type daeTraceLookup struct {
+	Type      string   `json:"qtype"`
+	Status    string   `json:"status"`
+	Upstream  string   `json:"upstream"`
+	Addresses []string `json:"addresses"`
+}
+
+type daeTraceResponse struct {
+	Evaluations []struct {
+		DstIP         string         `json:"dst_ip"`
+		Outbound      string         `json:"outbound"`
+		MissingInputs []string       `json:"missing_inputs"`
+		Rules         []daeTraceRule `json:"rules"`
+	} `json:"evaluations"`
+	DNS []daeTraceLookup `json:"dns"`
+}
+
+func tracePayload(input TraceRequest) daeTraceRequest {
 	payload := daeTraceRequest{
 		Resolve: "live",
 		Input: daeTraceInput{
@@ -108,20 +112,75 @@ func (c *Client) Trace(ctx context.Context, settings daeconfig.APISettings, inpu
 	if payload.Input.Domain == "" {
 		payload.Input.Domain = input.Address
 	}
+	return payload
+}
 
+func (c *Client) Trace(ctx context.Context, settings daeconfig.APISettings, input TraceRequest) (TraceResponse, error) {
+	payload := tracePayload(input)
+	response, err := c.trace(ctx, settings, payload)
+	if err != nil && payload.Resolve == "live" {
+		if status, _ := StatusOf(err); status == http.StatusRequestEntityTooLarge {
+			return c.traceResolved(ctx, settings, input)
+		}
+	}
+	return response, err
+}
+
+func (c *Client) trace(ctx context.Context, settings daeconfig.APISettings, payload daeTraceRequest) (TraceResponse, error) {
 	var raw daeTraceResponse
-	if err := c.do(ctx, settings, http.MethodPost, "/api/v1/routing/trace", nil, payload, &raw); err != nil {
+	if err := c.resolve(ctx, settings, traceTimeout, "/api/v1/routing/trace", payload, &raw); err != nil {
+		return TraceResponse{}, err
+	}
+	return traceResponse(raw), nil
+}
+
+// traceResolved 在 live 解析出的地址太多、dae 拒绝整个测试时，只取第一个 A 和第一个 AAAA 各测一次。
+func (c *Client) traceResolved(ctx context.Context, settings daeconfig.APISettings, input TraceRequest) (TraceResponse, error) {
+	query, err := c.DNSQuery(ctx, settings, input.Domain, "")
+	if err != nil {
 		return TraceResponse{}, err
 	}
 	response := TraceResponse{
+		Results: make([]TraceResult, 0),
+		Lookups: make([]TraceLookup, len(query.Results)),
+	}
+	tested := map[string]bool{}
+	for index, result := range query.Results {
+		addresses := make([]string, 0, len(result.Answers))
+		for _, answer := range result.Answers {
+			if strings.EqualFold(answer.Type, result.Type) {
+				addresses = append(addresses, answer.Data)
+			}
+		}
+		response.Lookups[index] = TraceLookup{
+			Type: result.Type, Status: result.Status, Upstream: result.Upstream, Addresses: addresses,
+		}
+		qtype := strings.ToUpper(result.Type)
+		if (qtype != "A" && qtype != "AAAA") || tested[qtype] || len(addresses) == 0 {
+			continue
+		}
+		tested[qtype] = true
+		resolved := input
+		resolved.Address = addresses[0]
+		trace, err := c.trace(ctx, settings, tracePayload(resolved))
+		if err != nil {
+			return TraceResponse{}, err
+		}
+		response.Results = append(response.Results, trace.Results...)
+	}
+	return response, nil
+}
+
+func traceResponse(raw daeTraceResponse) TraceResponse {
+	response := TraceResponse{
 		Results: make([]TraceResult, 0, len(raw.Evaluations)),
-		Lookups: make([]TraceLookup, 0, len(raw.DNS)),
+		Lookups: make([]TraceLookup, len(raw.DNS)),
 	}
 	for _, evaluation := range raw.Evaluations {
 		result := TraceResult{
 			Address:  evaluation.DstIP,
-			Outbound: value(evaluation.Outbound),
-			Missing:  append([]string{}, evaluation.MissingInputs...),
+			Outbound: evaluation.Outbound,
+			Missing:  evaluation.MissingInputs,
 			Rules:    make([]TraceRule, 0, len(evaluation.Rules)),
 		}
 		for _, rule := range evaluation.Rules {
@@ -135,13 +194,10 @@ func (c *Client) Trace(ctx context.Context, settings daeconfig.APISettings, inpu
 		}
 		response.Results = append(response.Results, result)
 	}
-	for _, lookup := range raw.DNS {
-		response.Lookups = append(response.Lookups, TraceLookup{
-			Type: lookup.QType, Status: lookup.Status, Upstream: value(lookup.Upstream),
-			Addresses: append([]string{}, lookup.Addresses...),
-		})
+	for index, lookup := range raw.DNS {
+		response.Lookups[index] = TraceLookup(lookup)
 	}
-	return response, nil
+	return response
 }
 
 func traceRuleIndex(id string) (int, bool) {

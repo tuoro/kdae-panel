@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tuoro/kdae-panel/internal/daeapi"
 )
@@ -319,6 +320,7 @@ func TestDaeFeatureErrors(t *testing.T) {
 		{"接口不存在", http.StatusNotFound, "/api/v1/dae/trace", http.MethodPost, `{"network":"tcp","domain":"example.com","port":443}`, http.StatusBadGateway, "dae_api_unsupported", "当前 dae 不支持这个功能，请升级"},
 		{"太频繁", http.StatusTooManyRequests, "/api/v1/dae/dns/query", http.MethodPost, `{"domain":"example.com"}`, http.StatusTooManyRequests, "rate_limited", "测试太频繁，请稍后再试"},
 		{"上游超时", http.StatusServiceUnavailable, "/api/v1/dae/trace", http.MethodPost, `{"network":"tcp","domain":"example.com","port":443}`, http.StatusGatewayTimeout, "dae_api_timeout", "dae 没有在规定时间内完成，可能是 DNS 上游没有回应"},
+		{"上游没重载", http.StatusUnprocessableEntity, "/api/v1/dae/dns/query", http.MethodPost, `{"domain":"example.com","upstream":"googledns"}`, http.StatusUnprocessableEntity, "upstream_not_loaded", "dae 还没有用上这个上游，重载后再试"},
 		{"其他错误", http.StatusInternalServerError, "/api/v1/dae/trace", http.MethodPost, `{"network":"tcp","domain":"example.com","port":443}`, http.StatusBadGateway, "dae_api_error", "dae API 返回错误，请稍后重试"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -340,9 +342,14 @@ func TestDaeFeatureErrors(t *testing.T) {
 func TestDaeFeatureErrorsDeadlineAndDisabled(t *testing.T) {
 	mapped := mapDaeError(fmt.Errorf("%w: %w", daeapi.ErrUnreachable, context.DeadlineExceeded))
 	failure, ok := mapped.(*apiError)
-	if !ok || failure.status != http.StatusGatewayTimeout || failure.code != "dae_api_timeout" ||
-		failure.message != "dae 没有在规定时间内完成，可能是 DNS 上游没有回应" {
-		t.Fatalf("超时映射不对: %#v", mapped)
+	if !ok || failure.status != http.StatusServiceUnavailable || failure.code != "dae_api_unreachable" ||
+		failure.message != "连不上 dae API；请确认 dae 正在运行，且 api.listen 可从面板访问" {
+		t.Fatalf("普通接口 5 秒超时应保持 dae_api_unreachable: %#v", mapped)
+	}
+	resolveFailure, ok := mapDaeError(daeapi.ErrResolveTimeout).(*apiError)
+	if !ok || resolveFailure.status != http.StatusGatewayTimeout || resolveFailure.code != "dae_api_timeout" ||
+		resolveFailure.message != "dae 没有在规定时间内完成，可能是 DNS 上游没有回应" {
+		t.Fatalf("resolve 超时映射不对: %#v", resolveFailure)
 	}
 	if !errors.Is(mapDaeError(fmt.Errorf("%w: %w", daeapi.ErrUnreachable, context.Canceled)), context.Canceled) {
 		t.Fatalf("取消应保持 context.Canceled")
@@ -361,5 +368,30 @@ func TestDaeFeatureErrorsDeadlineAndDisabled(t *testing.T) {
 		if recorder.Code != http.StatusConflict || errorCode(t, recorder) != "dae_api_disabled" {
 			t.Fatalf("%s %s status=%d body=%s", route.method, route.path, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+func TestNodeGroupsKeepOld503Error(t *testing.T) {
+	fake := newFakeNodeGroupsDae()
+	groupsFixture(fake)
+	fake.groupsStatus = http.StatusServiceUnavailable
+	handler, _ := newNodeGroupsRouter(t, fake, true)
+	recorder := requestNodeGroups(handler, http.MethodGet, "/api/v1/dae/groups", "")
+	if recorder.Code != http.StatusBadGateway || errorCode(t, recorder) != "dae_api_error" || errorMessage(t, recorder) != "dae API 返回错误，请稍后重试" {
+		t.Fatalf("分组 503 应保持 dae_api_error: status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestNodeGroupsKeepOldTimeoutError(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		time.Sleep(5200 * time.Millisecond)
+		writeFakeDaeError(writer, http.StatusOK, "resource_not_found")
+	}))
+	defer slow.Close()
+	router := http.NewServeMux()
+	registerNodeGroupRoutes(router, daeapi.New(), &mutableConfiguration{content: nodeGroupsConfig(slow.URL, true)})
+	recorder := requestNodeGroups(router, http.MethodGet, "/api/v1/dae/groups", "")
+	if recorder.Code != http.StatusServiceUnavailable || errorCode(t, recorder) != "dae_api_unreachable" || errorMessage(t, recorder) != "连不上 dae API；请确认 dae 正在运行，且 api.listen 可从面板访问" {
+		t.Fatalf("分组 5 秒超时应保持 dae_api_unreachable: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }

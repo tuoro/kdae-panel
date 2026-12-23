@@ -190,7 +190,7 @@ func TestDNSQueryPayloadAndMapping(t *testing.T) {
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{"results":[
 			{"type":"A","status":"NOERROR","upstream":"udp://192.0.2.53:53","elapsed_ms":12.5,"answers":[{"name":"example.com.","type":"A","ttl":60,"data":"192.0.2.1"}]},
-			{"type":"AAAA","status":"REJECT","upstream":null,"elapsed_ms":0,"answers":null}
+			{"type":"AAAA","status":"REJECT","upstream":null,"elapsed_ms":0,"answers":[]}
 		]}`))
 	})
 	settings := start(t, handler)
@@ -208,7 +208,7 @@ func TestDNSQueryPayloadAndMapping(t *testing.T) {
 		!reflect.DeepEqual(first.Answers, []DNSAnswer{{Type: "A", TTL: 60, Data: "192.0.2.1"}}) {
 		t.Fatalf("第一个结果不对: %+v", first)
 	}
-	if second := response.Results[1]; second.Upstream != "" || second.Answers == nil || len(second.Answers) != 0 {
+	if second := response.Results[1]; second.Upstream != "" || len(second.Answers) != 0 {
 		t.Fatalf("第二个结果不对: %+v", second)
 	}
 

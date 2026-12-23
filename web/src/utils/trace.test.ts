@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseTarget, traceOutcomes, type TraceResult, type TraceRule } from './trace'
+import type { TraceResult, TraceRule } from '../types/api'
+import { parseTarget, traceOutcomes } from './trace'
 
 const rule = (index: number, text: string, matched = false): TraceRule => ({ index, text, matched })
 const result = (address: string, outbound: string, rules: TraceRule[], missing: string[] = []): TraceResult => ({ address, outbound, missing, rules })
