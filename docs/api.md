@@ -209,6 +209,8 @@ X-CSRF-Token: <csrfToken>
 
 `source` 可以是 `loyalsoldier`、`v2fly` 或 `custom:<id>`，未知来源返回 `400 invalid_geo_source`。Geo 任务同一时刻只能有一个，重复提交返回 `409 geo_update_in_progress`。
 
+保存自定义来源时，如果能确定是哪个字段不对，`error.details.field` 给出它的名字（例如 `geositeUrl`）。
+
 `GET` 响应中：
 
 - `status.sources`：可选来源；`status.searchPath`：dae 的查找顺序；
