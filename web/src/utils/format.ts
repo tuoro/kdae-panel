@@ -67,3 +67,20 @@ export function formatDateTime(value?: string): string {
 export function shortHash(value?: string): string {
   return value ? value.slice(0, 12) : '—'
 }
+
+/** 保存时间和备份列表用：今天/昨天显示相对日期，其余显示月-日（跨年带年份）。 */
+export function formatRecentTime(value?: string, now = Date.now()): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || !Number.isFinite(now)) return '—'
+  const pad = (part: number) => String(part).padStart(2, '0')
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const today = new Date(now)
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const days = Math.round((start - day) / 86400000)
+  if (days === 0) return `今天 ${time}`
+  if (days === 1) return `昨天 ${time}`
+  if (date.getFullYear() === today.getFullYear()) return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
+}

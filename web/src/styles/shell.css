@@ -79,8 +79,8 @@
   .desktop-nav a { min-width: 0; height: var(--h-md); display: flex; align-items: center; justify-content: flex-start; gap: var(--s-2); padding: 0 var(--s-3); color: var(--l-ink-2); border-radius: var(--r-2); font-size: var(--t-3); font-weight: var(--w-medium); text-decoration: none; transition: background-color var(--m-quick) var(--ease-spring), color var(--m-quick) var(--ease-spring); }
   .desktop-nav a svg { flex: 0 0 auto; color: var(--l-ink-3); }
   .desktop-nav a:hover { color: var(--l-ink); background: var(--l-sunk); }
-  .desktop-nav a.router-link-exact-active { color: var(--l-ink); background: var(--l-surface); box-shadow: var(--shadow-raise); }
-  .desktop-nav a.router-link-exact-active svg { color: var(--accent); }
+  .desktop-nav a[aria-current] { color: var(--l-ink); background: var(--l-surface); box-shadow: var(--shadow-raise); }
+  .desktop-nav a[aria-current] svg { color: var(--accent); }
   .app-header__actions { position: relative; margin-top: auto; justify-content: space-between; padding-top: var(--s-3); border-top: 1px solid var(--l-hair); }
   .app-sidebar__version { min-width: 0; display: block; padding-left: var(--s-3); overflow: hidden; color: var(--l-ink-3); font-size: var(--t-1); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
   .app-popover { top: auto; right: auto; bottom: var(--s-4); left: calc(var(--frame-inset) + var(--side-w) + var(--s-2)); }

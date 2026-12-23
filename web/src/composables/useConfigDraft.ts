@@ -1,4 +1,4 @@
-import { computed, inject, ref, type InjectionKey } from 'vue'
+import { computed, inject, ref, watch, type InjectionKey } from 'vue'
 import { APIError, getJSON, postJSON, putJSON } from '../api/client'
 import type {
   ConfigDocument,
@@ -7,40 +7,50 @@ import type {
   ManagedSubscriptionDefinition,
   ManagedSubscriptionsResponse,
 } from '../types/api'
-import { readSection } from '../utils/daeconf'
+import { findSection, readSection } from '../utils/daeconf'
+import { parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
 import { managedDefinitions } from '../utils/managedSubscriptions'
+import { lineDiff } from '../utils/lineDiff'
 
-export interface ConfigDraftNotify {
-  success: (message: string) => void
-  error: (message: string) => void
-  missingDraft: () => void
-  conflict: () => void
-}
+export type DraftStatus =
+  | { kind: 'idle' | 'validating' | 'saving' | 'valid' | 'conflict' }
+  | { kind: 'rejected'; reason: string; line?: number }
+  | { kind: 'failed'; title: string; reason: string }
+  | { kind: 'saved'; text: string }
 
-export function useConfigDraft(notify: ConfigDraftNotify) {
+export function useConfigDraft() {
   const loading = ref(true)
-  const validating = ref(false)
-  const saving = ref(false)
+  const loadError = ref('')
+  const status = ref<DraftStatus>({ kind: 'idle' })
   const document = ref<ConfigDocument | null>(null)
   const content = ref('')
   const openedContent = ref('')
   const managedSubscriptions = ref<ManagedSubscription[] | null>(null)
   const managedError = ref('')
-  const validationMessage = ref('')
-  const validationError = ref('')
   let loadGeneration = 0
   let inFlight: Promise<boolean> | null = null
 
   const originalContent = computed(() => document.value?.content ?? '')
   const dirty = computed(() => content.value !== originalContent.value)
+  const diff = computed(() => lineDiff(originalContent.value, content.value))
+  const changes = computed(() => diff.value ? `${diff.value.changes} 处` : '多处')
   const userDirty = computed(() => content.value !== openedContent.value)
-  const dnsDraftAdded = computed(() => openedContent.value !== originalContent.value)
+  const dnsDraftAdded = computed(() => {
+    const disk = document.value?.content
+    return disk !== undefined && !findSection(disk, 'dns') && Boolean(findSection(content.value, 'dns'))
+  })
   const unparsedLines = computed(
     () => readSection(content.value, 'global').unparsedLines
       + readSection(content.value, 'node').unparsedLines
       + readSection(content.value, 'subscription').unparsedLines,
   )
+
+  watch(content, () => {
+    if (status.value.kind !== 'validating' && status.value.kind !== 'saving') {
+      status.value = { kind: 'idle' }
+    }
+  }, { flush: 'sync' })
 
   async function loadManaged(generation: number): Promise<void> {
     try {
@@ -58,8 +68,8 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
   async function load(): Promise<void> {
     const generation = ++loadGeneration
     loading.value = true
-    validationMessage.value = ''
-    validationError.value = ''
+    loadError.value = ''
+    status.value = { kind: 'idle' }
     managedSubscriptions.value = null
     managedError.value = ''
     void loadManaged(generation)
@@ -67,50 +77,58 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
       const loaded = await getJSON<ConfigDocument>('/api/v1/config')
       if (generation !== loadGeneration) return
       document.value = loaded
-      openedContent.value = withDefaultDNS(loaded.content)
-      content.value = openedContent.value
+      const opened = withDefaultDNS(loaded.content)
+      openedContent.value = opened
+      content.value = opened
     } catch (error) {
       if (generation !== loadGeneration) return
       if (error instanceof APIError && error.status === 404) {
         document.value = null
         openedContent.value = defaultConfiguration()
         content.value = openedContent.value
-        notify.missingDraft()
       } else {
-        notify.error(error instanceof Error ? error.message : '读取配置失败')
+        loadError.value = error instanceof Error ? error.message : '读取配置失败'
       }
     } finally {
       if (generation === loadGeneration) loading.value = false
     }
   }
 
-  async function validate(): Promise<void> {
-    validating.value = true
-    validationMessage.value = ''
-    validationError.value = ''
+  async function validate(): Promise<boolean> {
+    if (loading.value || loadError.value) return false
+    const candidate = content.value
+    status.value = { kind: 'validating' }
     try {
-      await postJSON('/api/v1/config/validate', { content: content.value })
-      validationMessage.value = '当前配置已通过安装版本的 dae 校验'
-      notify.success('配置校验通过')
+      await postJSON('/api/v1/config/validate', { content: candidate })
+      if (content.value !== candidate) {
+        status.value = { kind: 'idle' }
+        return false
+      }
+      status.value = { kind: 'valid' }
+      return true
     } catch (error) {
-      validationError.value = error instanceof Error ? error.message : '配置校验失败'
-    } finally {
-      validating.value = false
+      if (content.value !== candidate) {
+        status.value = { kind: 'idle' }
+      } else if (error instanceof APIError && error.status === 422) {
+        status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
+      } else {
+        status.value = { kind: 'failed', title: '校验失败', reason: error instanceof Error ? error.message : '校验配置失败' }
+      }
+      return false
     }
   }
 
   async function executeSave(apply: boolean): Promise<boolean> {
-    validationMessage.value = ''
-    validationError.value = ''
-    // 提交的是点击那一刻的快照。请求在途时用户可能继续编辑，
-    // 成功后只把快照记为已保存，dirty 会如实保留其后的新改动。
     const payload: {
-      content: string; expectedHash: string; apply: boolean
+      content: string
+      expectedHash: string
+      apply: boolean
       managedSubscriptions?: ManagedSubscriptionDefinition[]
     } = { content: content.value, expectedHash: document.value?.hash || '', apply }
     if (managedSubscriptions.value !== null) {
       payload.managedSubscriptions = managedDefinitions(payload.content, managedSubscriptions.value)
     }
+    status.value = { kind: 'saving' }
     try {
       const result = await putJSON<ConfigSaveResult>('/api/v1/config', payload)
       openedContent.value = payload.content
@@ -122,18 +140,20 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
         mode: document.value?.mode || '-rw-------',
         modifiedAt: result.savedAt,
       }
-      validationMessage.value = !apply
-        ? '配置已保存，尚未应用到运行进程'
+      const text = !apply
+        ? '已保存，还没重载'
         : result.deferred
-          ? '配置已保存；dae 当前未运行，下次启动时生效'
-          : '配置已保存并完成无损重载'
-      notify.success(validationMessage.value)
+          ? '已保存，dae 启动后生效'
+          : '已保存并重载'
+      status.value = content.value === payload.content ? { kind: 'saved', text } : { kind: 'idle' }
       return true
     } catch (error) {
       if (error instanceof APIError && error.status === 409) {
-        notify.conflict()
+        status.value = { kind: 'conflict' }
+      } else if (error instanceof APIError && error.status === 422) {
+        status.value = { kind: 'rejected', ...parseDaeValidationError(error.message) }
       } else {
-        validationError.value = error instanceof Error ? error.message : '保存配置失败'
+        status.value = { kind: 'failed', title: '没有保存成功', reason: error instanceof Error ? error.message : '保存配置失败' }
       }
       return false
     }
@@ -141,12 +161,18 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
 
   function save(apply: boolean): Promise<boolean> {
     if (inFlight) return inFlight
-    if (loading.value) return Promise.resolve(false)
-    saving.value = true
-    return (inFlight = executeSave(apply).finally(() => {
-      inFlight = null
-      saving.value = false
-    }))
+    if (loading.value || loadError.value) return Promise.resolve(false)
+    return (inFlight = executeSave(apply).finally(() => { inFlight = null }))
+  }
+
+  function discard(): void {
+    if (status.value.kind === 'validating' || status.value.kind === 'saving') return
+    content.value = openedContent.value
+    status.value = { kind: 'idle' }
+  }
+
+  function dismissSaved(): void {
+    if (status.value.kind === 'saved') status.value = { kind: 'idle' }
   }
 
   function waitForSave(): Promise<boolean> {
@@ -154,10 +180,10 @@ export function useConfigDraft(notify: ConfigDraftNotify) {
   }
 
   return {
-    loading, validating, saving, document, content,
+    loading, loadError, status, document, content, openedContent,
     managedSubscriptions, managedError,
-    validationMessage, validationError, dnsDraftAdded, dirty, userDirty, unparsedLines,
-    load, validate, save, waitForSave,
+    dnsDraftAdded, dirty, userDirty, unparsedLines, diff, changes,
+    load, validate, save, discard, dismissSaved, waitForSave,
   }
 }
 

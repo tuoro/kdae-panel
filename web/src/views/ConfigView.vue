@@ -1,36 +1,26 @@
 <script setup lang="ts">
-import { NCard, NInput, NSpace, NSpin, NTag, NText } from 'naive-ui'
+import { computed } from 'vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiSkeleton from '../components/ui/UiSkeleton.vue'
+import RawEditor from '../components/config/RawEditor.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
-import { formatBytes, formatDateTime, shortHash } from '../utils/format'
+import { useConfigReload } from '../composables/useConfigReload'
 
-const { loading, content, document, dirty } = injectConfigDraft()
+const { loading, content, status } = injectConfigDraft()
+const errorLine = computed(() => status.value.kind === 'rejected' ? status.value.line : undefined)
+const reloadConfig = useConfigReload()
 </script>
 
 <template>
-  <NCard class="editor-card" content-style="padding: 0;">
-    <div class="editor-meta">
-      <div class="editor-path">
-        <span class="status-dot" :class="{ changed: dirty }" />
-        <span class="mono">{{ document?.path || '/etc/dae/config.dae' }}</span>
-        <NTag v-if="dirty" size="small" type="warning" :bordered="false">未保存</NTag>
-      </div>
-      <NSpace size="small" wrap>
-        <NText depth="3">{{ formatBytes(document?.size) }}</NText>
-        <NText depth="3">权限 {{ document?.mode || '—' }}</NText>
-        <NText depth="3">SHA {{ shortHash(document?.hash) }}</NText>
-        <NText depth="3">{{ formatDateTime(document?.modifiedAt) }}</NText>
-      </NSpace>
-    </div>
-    <NSpin :show="loading">
-      <NInput
-        v-model:value="content"
-        type="textarea"
-        class="config-editor"
-        placeholder="global {&#10;  ...&#10;}&#10;&#10;dns {&#10;  upstream {&#10;    ...&#10;  }&#10;}&#10;&#10;routing {&#10;  fallback: direct&#10;}"
-        :autosize="false"
-        :rows="30"
-        spellcheck="false"
-      />
-    </NSpin>
-  </NCard>
+  <div class="cf">
+    <UiCard v-if="loading" flush class="cf-card">
+      <UiSkeleton :lines="10" label="正在读取配置" />
+    </UiCard>
+    <UiCard v-else flush class="cf-editor-card">
+      <RawEditor v-model="content" aria-label="配置原文" :error-line="errorLine" />
+    </UiCard>
+    <Teleport defer to="#config-file-actions">
+      <button class="ui-btn ui-btn--secondary" type="button" :disabled="loading" @click="reloadConfig">重新读取</button>
+    </Teleport>
+  </div>
 </template>

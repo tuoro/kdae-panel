@@ -15,6 +15,7 @@ import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
 import UiNumber from '../components/ui/UiNumber.vue'
 import UiChip from '../components/ui/UiChip.vue'
 import UiSheet from '../components/ui/UiSheet.vue'
+import UiSaveBar from '../components/ui/UiSaveBar.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
@@ -220,6 +221,30 @@ async function openConfirm() {
         <p class="ui-kit__hint ui-kit__sheet">面板内容放在这里；连接详情使用同一个无标题面板。</p>
       </UiSheet>
     </section>
+    <section class="ui-kit__section">
+      <h2>保存栏</h2>
+      <div class="ui-kit__savebars">
+        <UiSaveBar :open="true">
+          <template #status><span class="ui-kit__save-dot" aria-hidden="true" /><button class="cf-save-count" type="button">已修改 1 处</button></template>
+          <template #actions>
+            <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">放弃修改</button>
+            <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">校验</button>
+            <button class="ui-btn ui-btn--primary ui-btn--sm" type="button">保存并重载</button>
+          </template>
+        </UiSaveBar>
+        <UiSaveBar :open="true">
+          <template #status><span>正在保存</span></template>
+          <template #actions><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
+        </UiSaveBar>
+        <UiSaveBar :open="true">
+          <template #status><span class="ui-kit__save-error">没有通过 dae 的校验</span><span class="ui-kit__hint">第 21 行：token recognition error at: '='</span></template>
+          <template #actions><button class="ui-btn ui-btn--secondary ui-btn--sm" type="button">去看看</button><button class="ui-btn ui-btn--primary ui-btn--sm" type="button" disabled>保存并重载</button></template>
+        </UiSaveBar>
+        <UiSaveBar :open="true">
+          <template #status><Check :size="16" aria-hidden="true" /><span>已保存并重载</span></template>
+        </UiSaveBar>
+      </div>
+    </section>
   </main>
 </template>
 <style scoped>
@@ -235,6 +260,9 @@ async function openConfirm() {
 .ui-kit__field > label { color: var(--l-ink-2); font-size: var(--t-2); font-weight: var(--w-medium); }
 .ui-kit__stack { display: grid; gap: var(--s-4); }
 .ui-kit__hint { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); }
+.ui-kit__savebars { display: grid; gap: var(--s-3); }
+.ui-kit__save-dot { width: var(--size-dot); height: var(--size-dot); flex: 0 0 auto; border-radius: var(--r-full); background: var(--l-ink-2); }
+.ui-kit__save-error { color: var(--err-l); font-weight: var(--w-medium); }
 .ui-kit__sheet { padding: var(--s-4); }
 @media (max-width: 640px) {
   .ui-kit { padding: var(--s-4); }

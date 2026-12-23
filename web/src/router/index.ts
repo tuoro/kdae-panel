@@ -3,7 +3,8 @@ import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  // 换页回到顶部；带行号的地址由编辑器自己滚过去
+  scrollBehavior: (to, from) => to.path !== from.path && !to.hash && { top: 0 },
   routes: [
     ...(import.meta.env.DEV ? [{ path: '/ui', name: 'ui-kit', component: () => import('../views/UiKitView.vue'), meta: { public: true, title: '组件清单' } }] : []),
     {
@@ -30,11 +31,19 @@ const router = createRouter({
           component: () => import('../components/ConfigWorkspace.vue'),
           children: [
             { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
-            { path: 'config', name: 'config', component: () => import('../views/ConfigView.vue') },
+            {
+              path: 'config',
+              component: () => import('../views/ConfigFileLayout.vue'),
+              children: [
+                { path: '', name: 'config', component: () => import('../views/ConfigView.vue') },
+                { path: 'backups', name: 'config-backups', component: () => import('../views/BackupsView.vue') },
+                { path: 'fields', name: 'config-fields', component: () => import('../views/SchemaView.vue') },
+              ],
+            },
           ],
         },
-        { path: 'backups', name: 'backups', component: () => import('../views/BackupsView.vue') },
-        { path: 'schema', name: 'schema', component: () => import('../views/SchemaView.vue') },
+        { path: 'backups', redirect: (to) => ({ path: '/config/backups', query: to.query, hash: to.hash }) },
+        { path: 'schema', redirect: (to) => ({ path: '/config/fields', query: to.query, hash: to.hash }) },
         { path: 'versions', name: 'versions', component: () => import('../views/VersionsView.vue') },
         { path: 'geo', name: 'geo', component: () => import('../views/GeoView.vue') },
         { path: 'diagnostics', name: 'diagnostics', component: () => import('../views/DiagnosticsView.vue') },

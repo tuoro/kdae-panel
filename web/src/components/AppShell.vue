@@ -2,7 +2,7 @@
 /* 来源仓库：tuoro/kixdns-panel（web/src/components/AppShell.vue、web/src/styles.css），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    外壳：桌面侧栏与限宽内容列，手机顶栏/底栏与 UiTabs 子页签；头部弹层使用原生 popover，只保留面板更新一种通知。 */
 import {
-  Archive, ArrowRightLeft, Bell, BookOpen, Cpu, FileText, Globe,
+  ArrowRightLeft, Bell, Cpu, FileText, Globe,
   LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
@@ -32,8 +32,6 @@ const mainItems: NavItem[] = [
 const configItems: NavItem[] = [
   { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
   { to: '/config', label: '配置文件', icon: FileText },
-  { to: '/backups', label: '配置备份', icon: Archive },
-  { to: '/schema', label: '配置参考', icon: BookOpen },
 ]
 const observeItems: NavItem[] = [
   { to: '/logs', label: '日志', icon: ScrollText },
@@ -62,14 +60,16 @@ const mobileNav: Array<{ to: string; label: string; icon: Component; section: st
   })),
 ]
 const allItems = navGroups.flatMap((group) => group.items)
-const currentNavItem = computed(() => allItems.find((item) => item.to === route.path) ?? null)
-const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => item.to === route.path)) ?? null)
+// 子页面（如 /config/backups）算在它的上级里
+const currentNavItem = computed(() => allItems.find((item) => route.path === item.to || route.path.startsWith(`${item.to}/`)) ?? null)
+const currentTo = computed(() => currentNavItem.value?.to ?? '')
+const activeSection = computed(() => mobileSectionGroups.find((group) => group.items.some((item) => item.to === currentTo.value)) ?? null)
 const sectionTabItems = computed<UiTabItem[]>(() => activeSection.value?.items.map((item) => ({ value: item.to, label: item.label })) ?? [])
 const username = computed(() => auth.user?.username || '')
 const initial = computed(() => username.value.slice(0, 1).toUpperCase())
 
 function isMobileCurrent(item: (typeof mobileNav)[number]): boolean {
-  return item.section ? activeSection.value?.label === item.section : route.path === item.to
+  return item.section ? activeSection.value?.label === item.section : item.to === currentTo.value
 }
 
 const signingOut = ref(false)
@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
       <nav class="desktop-nav" aria-label="主导航">
         <template v-for="group in navGroups" :key="group.label || 'main'">
           <span v-if="group.label" class="nav-label">{{ group.label }}</span>
-          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to">
+          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" :aria-current="item.to === currentTo ? 'page' : undefined">
             <component :is="item.icon" :size="16" aria-hidden="true" /><span>{{ item.label }}</span>
           </RouterLink>
         </template>
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
 
     <div class="workspace">
       <div v-if="activeSection" class="shell-section-tabs">
-        <UiTabs :model-value="route.path" :items="sectionTabItems" :label="`${activeSection.label}子页面`" @update:model-value="(value) => void router.push(value)" />
+        <UiTabs :model-value="currentTo" :items="sectionTabItems" :label="`${activeSection.label}子页面`" @update:model-value="(value) => void router.push(value)" />
       </div>
       <main id="main-content" class="workspace__main" tabindex="-1">
         <RouterView />
