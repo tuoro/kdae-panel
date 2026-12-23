@@ -89,11 +89,8 @@
   .cn--live .cn-down:not(.cn-0), .cn--live .cn-down.cn-0 ~ .cn-duration, .cn--done .cn-duration, .cn--log .cn-proto { display: block; grid-area: 2 / 3; padding-left: var(--s-3); color: var(--l-ink-3); text-align: right; }
   .cn-detail { padding: var(--s-4) var(--s-4) var(--s-3); }
   .cn-detail__facts { grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: var(--r-2); background: var(--l-canvas); overflow: hidden; }
-  .cn-detail__facts.is-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cn-detail__fact { border-radius: 0; background: none; }
   .cn-detail__fact + .cn-detail__fact { border-top: 1px solid var(--l-hair); }
-  .cn-detail__facts.is-4 .cn-detail__fact:nth-child(2) { border-top: 0; }
-  .cn-detail__facts.is-4 .cn-detail__fact:nth-child(even) { border-left: 1px solid var(--l-hair); }
   .cn-acts { flex-wrap: wrap; gap: var(--s-3); padding: var(--s-3) 0 0; margin-left: 0; }
   .cn-acts .ui-btn { flex: 1 1 40%; margin: 0; }
   .cn-acts .ui-btn--text { border-color: var(--l-line-strong); color: var(--l-ink); background: var(--l-surface); box-shadow: var(--shadow-xs); }

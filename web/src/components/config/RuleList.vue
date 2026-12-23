@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { ArrowDownToLine } from '@lucide/vue'
 import UiSelect from '../ui/UiSelect.vue'
 import type { Rules } from '../../composables/useRules'
-import { outboundNotes, ruleParts, targetLabel, targetsWith } from '../../utils/rules'
+import { outboundNotes, targetLabel, targetsWith } from '../../utils/rules'
 
 const props = defineProps<{
   rules: Rules
@@ -20,7 +20,7 @@ const restOptions = computed(() => targetsWith(props.rules.set, props.rules.fall
   <button v-for="{ index, raw, conditions, outbound, changed } in list" :key="index" class="cf-row" :class="{ on: index === rules.row?.index, hit: index === hit }" type="button" @click="rules.edit(index)">
     <span class="cf-num">{{ index + 1 }}</span>
     <span class="cf-main">
-      <span v-if="outbound"><template v-for="(part, at) in ruleParts({ raw, outbound, conditions })" :key="at"><b v-if="part.strong">{{ part.text }}</b><template v-else>{{ part.text }}</template></template></span>
+      <span v-if="outbound"><template v-for="(condition, at) in conditions" :key="at"><i v-if="at"> 且 </i>{{ condition.label }} <b>{{ condition.value }}</b></template></span>
       <code v-else>{{ raw }}</code>
       <i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="已修改，还没保存" />
     </span>

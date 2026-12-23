@@ -34,18 +34,23 @@ export function dnsResult(record: Pick<DNSRecord, 'type' | 'status' | 'cached' |
   }
 }
 
-export function dnsSource(record: Pick<DNSRecord, 'status' | 'cached' | 'upstream' | 'answers'>, names: ReadonlyMap<string, string>): string {
-  if (record.cached) return '缓存'
-  if (rejected(record)) return '规则'
-  if (!record.upstream) return '—'
-  if (record.upstream === 'asis') return '原 DNS 服务器'
-  const name = names.get(record.upstream)
+export function upstreamLabel(upstream: string, names: ReadonlyMap<string, string>): string {
+  if (!upstream) return ''
+  if (upstream === 'asis') return '原 DNS 服务器'
+  const name = names.get(upstream)
   if (name) return name
   try {
-    const host = new URL(record.upstream).hostname
+    const host = new URL(upstream).hostname
     if (host) return host.replace(/^\[(.*)\]$/, '$1')
   } catch {
     // 不是完整 URL 就原样显示。
   }
-  return record.upstream
+  return upstream
+}
+
+export function dnsSource(record: Pick<DNSRecord, 'status' | 'cached' | 'upstream' | 'answers'>, names: ReadonlyMap<string, string>): string {
+  if (record.cached) return '缓存'
+  if (rejected(record)) return '规则'
+  if (!record.upstream) return '—'
+  return upstreamLabel(record.upstream, names)
 }

@@ -192,29 +192,6 @@ export function readForm(rule: RoutingRule | null, raw: string, { kinds, flags }
 }
 
 /** 列表里的中文写法；值多了写前三个和总数。 */
-export interface RulePart {
-  text: string
-  strong?: boolean
-}
-
-/** 列表和规则测试共用的条件写法；表单读不懂的规则退回原文。 */
-export function ruleParts(row: {
-  raw: string
-  outbound?: Outbound
-  conditions: readonly { label: string; value: string }[]
-}): RulePart[] {
-  if (!row.outbound) return [{ text: row.raw }]
-  const parts: RulePart[] = []
-  row.conditions.forEach(({ label, value }, index) => {
-    if (index) parts.push({ text: ' 且 ' })
-    parts.push({ text: `${label} ` })
-    parts.push({ text: value, strong: true })
-  })
-  return parts
-}
-
-export const ruleText = (row: Parameters<typeof ruleParts>[0]): string => ruleParts(row).map(({ text }) => text).join('')
-
 export function describeConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): { label: string; value: string }[] {
   return conditions.map(({ name, not, values }) => {
     const kind = kinds.find((item) => item.name === name)!

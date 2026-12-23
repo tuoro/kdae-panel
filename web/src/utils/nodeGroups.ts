@@ -1,6 +1,5 @@
-import type { NativeAPIPrompt } from '../composables/useNativeAPI'
-import type { ConnectionsResponse, DaeGroup, DaeNode, DaeNodeHealth, DaeProbeResult } from '../types/api'
-import { apiNotice, type APINoticeOptions } from './apiNotice'
+import type { DaeGroup, DaeNode, DaeNodeHealth, DaeProbeResult } from '../types/api'
+import type { APINoticeOptions } from './apiNotice'
 
 export type NodeSortMode = 'name' | 'latency'
 
@@ -140,13 +139,4 @@ export const nodesNoticeOptions: APINoticeOptions = {
   unsupported: `当前 dae 不支持节点接口，${nodesWithout}`,
   failed: '读取节点失败',
   checking: '正在检查 dae 的节点接口…',
-}
-
-/** 读不到 dae 的节点接口时，标签页下面的那句话；要不要给「开启 API」或「重试」。connections 没读到以前是 undefined，读取失败是 null。 */
-export function nodesNotice(
-  problem: { code: string; message: string } | null,
-  connections: ConnectionsResponse | null | undefined,
-  prompt: NativeAPIPrompt,
-): { text: string; action?: 'enable' | 'retry' } | null {
-  return apiNotice(problem, connections, prompt, nodesNoticeOptions)
 }

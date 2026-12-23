@@ -7,13 +7,14 @@ import {
   isRandomGroup,
   latencyText,
   mergeHealthNodes,
-  nodesNotice,
+  nodesNoticeOptions,
   reconcileOrder,
   sortNodeIds,
   unavailableCount,
   visibleNodeIds,
 } from './nodeGroups'
 import type { NativeAPIPrompt } from '../composables/useNativeAPI'
+import { apiNotice } from './apiNotice'
 
 function node(id: string, name: string, tcp: DaeNode['tcp'] = null): DaeNode {
   return { id, name, protocol: 'shadowsocks', subscription: 'sub', tcp, udp: null }
@@ -125,9 +126,9 @@ describe('分组摘要与顺序', () => {
 describe('读不到节点接口时的那句话', () => {
   const connections = (enabled: boolean, supported: boolean, serviceRunning = true) =>
     ({ serviceRunning, source: 'log', nativeApi: { supported, enabled, reachable: false } }) as ConnectionsResponse
-  const notice = (code: string, ...rest: [ConnectionsResponse | null | undefined, NativeAPIPrompt?]) => nodesNotice({ code, message: '原因' }, rest[0], rest[1] ?? 'none')
+  const notice = (code: string, ...rest: [ConnectionsResponse | null | undefined, NativeAPIPrompt?]) => apiNotice({ code, message: '原因' }, rest[0], rest[1] ?? 'none', nodesNoticeOptions)
 
-  it('没问题就没有', () => expect(nodesNotice(null, undefined, 'none')).toBeNull())
+  it('没问题就没有', () => expect(apiNotice(null, undefined, 'none', nodesNoticeOptions)).toBeNull())
 
   it('这个版本没有接口：不给按钮', () => {
     const text = '当前 dae 不支持节点接口，无法查看延迟、切换和测速，但仍可编辑。'

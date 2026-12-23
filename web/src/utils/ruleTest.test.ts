@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DaeGroupsResponse, TraceResponse, TraceResult, TraceRule } from '../types/api'
 import { routingRules } from './routing'
-import { findRuleIndex, ruleTestHighlight, ruleTestView, type RuleDraftRow } from './ruleTest'
+import { clientInputVisible, findRuleIndex, ruleTestHighlight, ruleTestView, type RuleDraftRow, type RuleTestView } from './ruleTest'
 
 const set = routingRules(['media', 'ai', 'proxy'])
 const rule = (index: number, text: string, matched = false): TraceRule => ({ index, text, matched })
@@ -23,52 +23,57 @@ const groups = (): DaeGroupsResponse => ({
 const conclusion = (outbound: string, rules: TraceRule[], lookups = [lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2'])]) => trace([
   result('192.0.2.1', outbound, rules),
 ], lookups)
+const asConclusion = (view: RuleTestView) => {
+  expect(view.kind).toBe('conclusion')
+  if (view.kind !== 'conclusion') throw new Error('不是 conclusion')
+  return view
+}
+const asOutcomes = (view: RuleTestView) => {
+  expect(view.kind).toBe('outcomes')
+  if (view.kind !== 'outcomes') throw new Error('不是 outcomes')
+  return view
+}
 
 describe('ruleTestView', () => {
   it('一种去向：内置、分组节点和随机分组', () => {
     const mediaRules = [rule(4, 'domain(geosite:netflix) -> media', true), rule(-1, 'fallback: direct')]
-    const media = ruleTestView(trace([
+    const media = asConclusion(ruleTestView(trace([
       result('192.0.2.1', 'media', mediaRules),
       result('192.0.2.2', 'media', mediaRules),
-    ], [lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2'])]), groups(), set, target, upstreams)
-    expect(media.kind).toBe('conclusion')
+    ], [lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2'])]), groups(), set, target, upstreams))
     expect(media.go).toEqual({ label: 'media', node: '日本 01 · 62 ms' })
     expect(media.hit).toMatchObject({ label: '第 5 条', detail: '域名 geosite:netflix' })
     expect(media.parse).toEqual({ text: '192.0.2.1 等 2 个地址', detail: '来自上游 googledns' })
-    expect(media.showHint).toBe(true)
 
-    const direct = ruleTestView(conclusion('direct', [rule(0, 'dip(geoip:cn) -> direct', true)]), groups(), set, target, upstreams)
+    const direct = asConclusion(ruleTestView(conclusion('direct', [rule(0, 'dip(geoip:cn) -> direct', true)]), groups(), set, target, upstreams))
     expect(direct.go).toEqual({ label: '直连' })
-    expect(ruleTestView(conclusion('proxy', [rule(0, 'domain(example.com) -> proxy', true)]), groups(), set, target, upstreams).go).toEqual({ label: 'proxy' })
+    expect(asConclusion(ruleTestView(conclusion('proxy', [rule(0, 'domain(example.com) -> proxy', true)]), groups(), set, target, upstreams)).go).toEqual({ label: 'proxy' })
   })
 
   it('只有一个 candidate 就是有结论，不管 missing 里还有什么', () => {
-    const view = ruleTestView(trace([
+    const view = asConclusion(ruleTestView(trace([
       result('192.0.2.1', 'media', [rule(4, 'domain(example.com) -> media', true)], ['src_ip', 'src_mac']),
-    ]), groups(), set, target, upstreams)
-    expect(view.kind).toBe('conclusion')
-    expect(view.showClient).toBe(false)
-    expect(view.rows).toEqual([])
+    ]), groups(), set, target, upstreams))
+    expect(view.go.label).toBe('media')
   })
 
   it('命中其余流量时写「其余流量」和「前面的规则都不符合」', () => {
-    const view = ruleTestView(conclusion('direct', [rule(-1, 'fallback: direct', true)], []), groups(), set, { address: '192.0.2.1', port: 443 }, upstreams)
+    const view = asConclusion(ruleTestView(conclusion('direct', [rule(-1, 'fallback: direct', true)], []), groups(), set, { address: '192.0.2.1', port: 443 }, upstreams))
     expect(view.hit).toMatchObject({ label: '其余流量', detail: '前面的规则都不符合' })
     expect(view.parse).toBeNull()
   })
 
   it('表单读不懂的规则写原文', () => {
-    const view = ruleTestView(conclusion('media', [rule(0, 'not a parsable rule -> media', true)]), groups(), set, target, upstreams)
-    expect(view.hit?.detail).toBe('not a parsable rule -> media')
+    const view = asConclusion(ruleTestView(conclusion('media', [rule(0, 'not a parsable rule -> media', true)]), groups(), set, target, upstreams))
+    expect(view.hit.detail).toBe('not a parsable rule -> media')
   })
 
   it('不同地址的去向不同：地址合并、去向和命中说明', () => {
-    const view = ruleTestView(trace([
+    const view = asOutcomes(ruleTestView(trace([
       result('192.0.2.1', 'direct', [rule(7, 'dip(geoip:cn) -> direct', true)]),
       result('192.0.2.2', 'direct', [rule(7, 'dip(geoip:cn) -> direct', true)]),
       result('2001:db8::1', 'proxy', [rule(-1, 'fallback: proxy', true)]),
-    ], [lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2']), lookup('AAAA', 'NOERROR', 'udp://192.0.2.53:53', ['2001:db8::1'])]), groups(), set, target, upstreams)
-    expect(view.kind).toBe('outcomes')
+    ], [lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2']), lookup('AAAA', 'NOERROR', 'udp://192.0.2.53:53', ['2001:db8::1'])]), groups(), set, target, upstreams))
     expect(view.title).toBe('不同地址的去向不同')
     expect(view.rows).toEqual([
       { left: '192.0.2.1 等 2 个', outbound: '直连', detail: '第 8 条 目标地址 geoip:cn' },
@@ -78,21 +83,19 @@ describe('ruleTestView', () => {
   })
 
   it('缺 src_ip：客户端输入框和具体规则号', () => {
-    const view = ruleTestView(trace([
+    const view = asOutcomes(ruleTestView(trace([
       result('192.0.2.1', '', [rule(2, 'sip(192.0.2.0/24) -> media'), rule(-1, 'fallback: direct')], ['src_ip']),
-    ]), groups(), set, target, upstreams)
-    expect(view.kind).toBe('outcomes')
+    ]), groups(), set, target, upstreams))
     expect(view.showClient).toBe(true)
     expect(view.clientRule).toBe(3)
     expect(view.rows).toEqual([])
     expect(view.parse).toBeNull()
-    expect(view.showHint).toBe(false)
   })
 
   it('缺 src_mac：取决于来源设备，列出符合和都不符合', () => {
-    const view = ruleTestView(trace([
+    const view = asOutcomes(ruleTestView(trace([
       result('192.0.2.1', '', [rule(5, "mac('02:42:ac:11:00:02') -> ai"), rule(-1, 'fallback: direct')], ['src_mac']),
-    ]), groups(), set, target, upstreams)
+    ]), groups(), set, target, upstreams))
     expect(view.title).toBe('取决于来源设备')
     expect(view.showClient).toBe(false)
     expect(view.rows).toEqual([
@@ -102,14 +105,22 @@ describe('ruleTestView', () => {
   })
 
   it('两种都有：多地址列表左边带地址，缺 src_mac 仍列出来源设备', () => {
-    const view = ruleTestView(trace([
+    const view = asOutcomes(ruleTestView(trace([
       result('192.0.2.1', '', [rule(5, "mac('02:42:ac:11:00:02') -> ai"), rule(-1, 'fallback: direct')], ['src_mac']),
       result('2001:db8::1', '', [rule(4, 'dip(geoip:cn) -> proxy'), rule(-1, 'fallback: proxy')], ['src_mac']),
-    ]), groups(), set, target, upstreams)
+    ]), groups(), set, target, upstreams))
     expect(view.title).toBe('不同地址的去向不同')
     expect(view.rows[0].left).toBe('192.0.2.1 · 符合第 6 条时')
     expect(view.rows[1].left).toBe('192.0.2.1 · 都不符合时')
     expect(view.rows[2].left).toBe('2001:db8::1 · 符合第 5 条时')
+  })
+
+  it('填过客户端 IP 后即使有结论输入框也保留', () => {
+    const view = asConclusion(ruleTestView(conclusion('media', [rule(4, 'domain(example.com) -> media', true)]), groups(), set, target, upstreams))
+    expect(clientInputVisible(view, '192.0.2.10')).toBe(true)
+    expect(clientInputVisible(view, '')).toBe(false)
+    expect(clientInputVisible(null, '192.0.2.10')).toBe(true)
+    expect(clientInputVisible(null, '')).toBe(false)
   })
 
   it.each([
@@ -119,29 +130,27 @@ describe('ruleTestView', () => {
     [lookup('A', 'TIMEOUT', 'udp://192.0.2.53:53'), '解析失败：上游 googledns 没有回应。没有地址，无法得出去向。', 'error'],
   ])('没有地址：%s', (item, text, tone) => {
     const view = ruleTestView(trace([], [item]), groups(), set, target, upstreams)
-    expect(view.kind).toBe('dns')
-    expect(view.dnsText).toBe(text)
-    expect(view.dnsTone).toBe(tone)
+    expect(view).toEqual({ kind: 'dns', tone, text })
   })
 
   it('A 查到、AAAA 失败和地址太多', () => {
-    const view = ruleTestView(trace([
+    const view = asConclusion(ruleTestView(trace([
       result('192.0.2.1', 'media', [rule(0, 'domain(example.com) -> media', true)]),
     ], [
       lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2']),
       lookup('AAAA', 'TIMEOUT', 'udp://192.0.2.53:53'),
-    ]), groups(), set, target, upstreams)
+    ]), groups(), set, target, upstreams))
     expect(view.parse?.detail).toBe('来自上游 googledns，AAAA 查询：上游没有回应。地址太多，只测了 192.0.2.1')
   })
 
   it('直接输入 IP 时没有解析行', () => {
-    const view = ruleTestView(conclusion('direct', [rule(0, 'dip(geoip:cn) -> direct', true)]), groups(), set, { address: '192.0.2.1', port: 443 }, upstreams)
+    const view = asConclusion(ruleTestView(conclusion('direct', [rule(0, 'dip(geoip:cn) -> direct', true)]), groups(), set, { address: '192.0.2.1', port: 443 }, upstreams))
     expect(view.parse).toBeNull()
   })
 })
 
 describe('ruleTestHighlight', () => {
-  const row = (index: number, raw: string): RuleDraftRow => ({ index, raw, conditions: [] })
+  const row = (index: number, raw: string): RuleDraftRow => ({ index, raw })
   const view = ruleTestView(conclusion('media', [rule(4, 'domain(example.com) -> media', true)]), groups(), set, target, upstreams)
 
   it('原文一致时高亮；有未保存修改时加提示', () => {
@@ -166,6 +175,6 @@ describe('findRuleIndex', () => {
   it('?rule= 找不到时返回 null', () => {
     const rows = [{ index: 0, raw: 'domain(example.com) -> direct' }, { index: 2, raw: 'fallback: direct' }]
     expect(findRuleIndex(rows, 'fallback: direct')).toBe(2)
-    expect(findRuleIndex(rows, 'domain(missing.example) -> direct')).toBeNull()
+    expect(findRuleIndex(rows, 'domain(missing.example.com) -> direct')).toBeNull()
   })
 })

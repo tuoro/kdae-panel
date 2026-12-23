@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { FlaskConical, GitBranch, Plus, Search } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import UiCard from '../components/ui/UiCard.vue'
@@ -12,7 +12,6 @@ import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import EditSplit from '../components/config/EditSplit.vue'
 import RoutingTemplates from '../components/config/RoutingTemplates.vue'
 import PageAction from '../components/config/PageAction.vue'
-import PageNotice from '../components/PageNotice.vue'
 import RuleEditor from '../components/config/RuleEditor.vue'
 import RuleList from '../components/config/RuleList.vue'
 import RuleTest from '../components/config/RuleTest.vue'
@@ -20,6 +19,7 @@ import SectionPlans from '../components/config/SectionPlans.vue'
 import { useAPINotice } from '../composables/useAPINotice'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useEditing } from '../composables/useEditing'
+import { useRuleHitFocus } from '../composables/useRuleHitFocus'
 import { useRuleTest } from '../composables/useRuleTest'
 import { useMobileViewport } from '../composables/useMobileViewport'
 import { useRules } from '../composables/useRules'
@@ -28,7 +28,6 @@ import { upstreamURL } from '../utils/dns'
 import { findRuleIndex, ruleTestHighlight, ruleTestView } from '../utils/ruleTest'
 import { routingRules } from '../utils/routing'
 import { targetLabel } from '../utils/rules'
-import { parseTarget } from '../utils/trace'
 
 const phone = useMobileViewport(640)
 const route = useRoute()
@@ -40,12 +39,14 @@ const set = computed(() => routingRules(groups.value))
 const rules = useRules(set, editing)
 const test = useRuleTest()
 const upstreams = computed(() => new Map(readSection(content.value, 'dns.upstream').entries.flatMap(({ tag, value }) => tag ? [[upstreamURL(value), tag] as const] : [])))
-const parsedTarget = computed(() => parseTarget(test.target.value))
-const view = computed(() => test.result.value ? ruleTestView(test.result.value, test.groups.value, set.value, parsedTarget.value, upstreams.value) : null)
+const view = computed(() => {
+  const result = test.result.value
+  return result ? ruleTestView(result.trace, test.groups.value, set.value, result.target, upstreams.value) : null
+})
 const highlight = computed(() => view.value ? ruleTestHighlight(view.value, rules.rows, rules.fallback, dirty.value) : { index: null, stale: false })
-const port = computed(() => parsedTarget.value?.port ?? 443)
+const port = computed(() => test.result.value?.target.port ?? 443)
 const apiFailure = computed(() => test.failure.value && ['dae_api_disabled', 'dae_api_unreachable', 'dae_api_unsupported'].includes(test.failure.value.code) ? test.failure.value : null)
-const { notice, enableError, actionLabel, enabling, confirmEnable } = useAPINotice(apiFailure, test.run, {
+const api = useAPINotice(apiFailure, test.run, {
   without: '无法测试规则，但仍可编辑。',
   unsupported: '当前 dae 不支持规则测试，请升级。',
   failed: '测试失败',
@@ -81,27 +82,12 @@ const templates = ref(false)
 function startTest(): void {
   void edit('test')
 }
-function closePane(): void {
-  if (key.value === 'test') test.cancel()
-  void edit('')
-}
-watch(key, (value, previous) => { if (previous === 'test' && value !== 'test') test.cancel() })
-watch(() => status.value, (value) => { if (value.kind === 'saved' && value.text === '已保存并重载') test.clear() })
-onBeforeUnmount(() => test.cancel())
-watch([() => highlight.value.index, () => shown.value], async ([index]) => {
-  if (index == null) return
-  if (index >= 0 && !shown.value.some((row) => row.index === index)) query.value = target.value = ''
-  await nextTick()
-  document.querySelector('.cf-row.hit')?.scrollIntoView({ block: 'nearest' })
-}, { flush: 'post' })
-const appliedQuery = ref('')
-watch([() => route.query.rule, () => route.query.test, loading], async () => {
-  if (loading.value) return
+watch(() => status.value.kind, (kind) => { if (kind === 'saved') test.clear() })
+useRuleHitFocus(test.result, computed(() => highlight.value.index), shown, () => { query.value = target.value = '' })
+
+async function applyQuery(): Promise<void> {
   const rule = typeof route.query.rule === 'string' ? route.query.rule : ''
   const requested = typeof route.query.test === 'string' ? route.query.test : ''
-  const signature = `${rule}\u0000${requested}`
-  if (signature === appliedQuery.value) return
-  appliedQuery.value = signature
   if (rule) {
     const found = findRuleIndex(rules.rows, rule)
     ruleMissing.value = found === null
@@ -114,7 +100,14 @@ watch([() => route.query.rule, () => route.query.test, loading], async () => {
     await edit('test')
     if (key.value === 'test') await test.run()
   }
+}
+let queryRead = false
+watch(loading, async (value) => {
+  if (value || queryRead) return
+  queryRead = true
+  await applyQuery()
 }, { immediate: true })
+
 function useTemplate(body: string): void {
   content.value = setSectionBody(content.value, 'routing', body)
   key.value = ''
@@ -137,10 +130,9 @@ function useTemplate(body: string): void {
         </template>
       </template>
     </UiPageHeader>
-    <PageNotice v-if="enableError" :notice="{ tone: 'err', lines: [enableError] }" />
     <p v-if="ruleMissing" class="ed-hint cf-missing" role="status">现在的配置里没有这条规则，可能已经改了或删了。</p>
     <UiCard v-if="loading" flush><UiSkeleton :lines="8" label="正在读取分流规则" /></UiCard>
-    <EditSplit v-else :open="Boolean(rules.editor) || key === 'test'" :label="key === 'test' ? '规则测试' : rules.editor?.title ?? ''" @close="closePane">
+    <EditSplit v-else :open="Boolean(rules.editor) || key === 'test'" :label="key === 'test' ? '规则测试' : rules.editor?.title ?? ''" @close="edit('')">
       <UiCard flush class="cf-card">
         <UiEmpty v-if="!rules.rows.length" :icon="GitBranch" title="还没有规则，所有连接都按「其余流量」走">
           <div class="cf-actions">
@@ -159,7 +151,7 @@ function useTemplate(body: string): void {
         <RuleList :rules="rules" :shown="shown" :hit="highlight.index" />
       </UiCard>
       <template #editor>
-        <RuleTest v-if="key === 'test'" :test="test" :view="view" :stale="highlight.stale" :port="port" :notice="notice" :action-label="actionLabel" :enabling="enabling" :confirm-enable="confirmEnable" @close="closePane" />
+        <RuleTest v-if="key === 'test'" :test="test" :view="view" :stale="highlight.stale" :port="port" :api="api" @close="edit('')" />
         <RuleEditor v-else-if="rules.editor" :key="`${opened} ${rules.editor.text}`" ref="editor" v-bind="rules.editor" @done="done" @close="edit('')" @action="rules.act" />
       </template>
     </EditSplit>

@@ -18,5 +18,7 @@ export function useAPINotice(
   watch(failure, async (failure) => {
     if (failure) connections.value = await getJSON<ConnectionsResponse>('/api/v1/connections', { timeoutMs: SLOW_POLL_TIMEOUT_MS }).catch(() => null)
   })
-  return { notice, enableError, actionLabel, enabling, confirmEnable }
+  return { notice, enableError, actionLabel, enabling, confirmEnable, reload }
 }
+
+export type APINoticeState = ReturnType<typeof useAPINotice>

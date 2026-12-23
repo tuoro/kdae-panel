@@ -1,14 +1,12 @@
 import type { DaeGroupsResponse, TraceLookup, TraceResponse } from '../types/api'
-import { dnsResult } from './dnsLog'
+import { dnsResult, upstreamLabel } from './dnsLog'
 import { isRandomGroup, latencyText } from './nodeGroups'
-import { describeConditions, formatOutbound, readForm, ruleText, singleRule, targetLabel, type Outbound, type RuleSet } from './rules'
+import { describeConditions, formatOutbound, readForm, singleRule, targetLabel, type Outbound, type RuleSet } from './rules'
 import { traceOutcomes, type Candidate, type ParsedTarget } from './trace'
 
 export interface RuleDraftRow {
   index: number
   raw: string
-  outbound?: Outbound
-  conditions: readonly { label: string; value: string }[]
 }
 
 export interface RuleTestHit {
@@ -16,7 +14,6 @@ export interface RuleTestHit {
   text: string
   label: string
   detail: string
-  outbound: string
 }
 
 export interface RuleTestParse {
@@ -30,33 +27,37 @@ export interface RuleTestRow {
   detail: string
 }
 
-export interface RuleTestView {
-  kind: 'conclusion' | 'outcomes' | 'dns'
-  title: string
-  go: { label: string; node?: string } | null
-  hit: RuleTestHit | null
-  parse: RuleTestParse | null
-  rows: RuleTestRow[]
-  showClient: boolean
-  clientRule: number | null
-  dnsTone: 'plain' | 'error' | null
-  dnsText: string
-  candidates: Candidate[]
-  showHint: boolean
-}
+export type RuleTestView =
+  | {
+      kind: 'conclusion'
+      go: { label: string; node?: string }
+      hit: RuleTestHit
+      parse: RuleTestParse | null
+      candidates: Candidate[]
+    }
+  | {
+      kind: 'outcomes'
+      title: string
+      parse: RuleTestParse | null
+      rows: RuleTestRow[]
+      showClient: boolean
+      clientRule: number | null
+      candidates: Candidate[]
+    }
+  | {
+      kind: 'dns'
+      tone: 'plain' | 'error'
+      text: string
+    }
 
-function upstreamLabel(url: string, names: ReadonlyMap<string, string>): string {
-  if (!url) return ''
-  if (url === 'asis') return '原 DNS 服务器'
-  const name = names.get(url)
-  if (name) return name
-  try {
-    const host = new URL(url).hostname
-    if (host) return host.replace(/^\[(.*)\]$/, '$1')
-  } catch {
-    // 不是完整 URL 就原样显示。
-  }
-  return url
+/** 给一条候选，返回「第 5 条」和下面那行小字；规则测试和连接详情共用。 */
+export function candidateText(candidate: Candidate, set: RuleSet): { label: string; detail: string } {
+  if (candidate.index === -1) return { label: '其余流量', detail: '前面的规则都不符合' }
+  const form = readForm(singleRule(candidate.text), candidate.text, set)
+  const detail = form
+    ? describeConditions(form.conditions, set.kinds).map(({ label, value }) => `${label} ${value}`).join(' 且 ')
+    : candidate.text
+  return { label: `第 ${candidate.index + 1} 条`, detail }
 }
 
 function lookupResult(lookup: TraceLookup): string {
@@ -101,13 +102,6 @@ function dnsFailure(lookups: readonly TraceLookup[], names: ReadonlyMap<string, 
   return { tone: 'error', text: `解析失败：${lookupFailure(failed, upstream)}。没有地址，无法得出去向。` }
 }
 
-function conditionText(candidate: Candidate, set: RuleSet): string {
-  if (candidate.index === -1) return '前面的规则都不符合'
-  const form = readForm(singleRule(candidate.text), candidate.text, set)
-  if (!form) return candidate.text
-  return ruleText({ raw: candidate.text, outbound: form.outbound, conditions: describeConditions(form.conditions, set.kinds) })
-}
-
 function addressLabel(addresses: readonly string[]): string {
   return addresses.length > 1 ? `${addresses[0]} 等 ${addresses.length} 个` : addresses[0]
 }
@@ -137,28 +131,25 @@ function outcomeRows(outcomes: ReturnType<typeof traceOutcomes>, set: RuleSet): 
   for (const outcome of outcomes) {
     if (outcome.candidates.length === 1) {
       const candidate = outcome.candidates[0]
+      const { label, detail } = candidateText(candidate, set)
       rows.push({
         left: addressLabel(outcome.addresses),
         outbound: targetLabel(set, candidate.outbound),
-        detail: candidate.index === -1 ? '其余流量，前面的规则都不符合' : `第 ${candidate.index + 1} 条 ${conditionText(candidate, set)}`,
+        detail: candidate.index === -1 ? '其余流量，前面的规则都不符合' : `${label} ${detail}`,
       })
       continue
     }
     for (const candidate of outcome.candidates) {
-      const label = candidate.index === -1 ? '都不符合时' : `符合第 ${candidate.index + 1} 条时`
+      const { label, detail } = candidateText(candidate, set)
+      const when = candidate.index === -1 ? '都不符合时' : `符合${label}时`
       rows.push({
-        left: outcomes.length > 1 ? `${addressLabel(outcome.addresses)} · ${label}` : label,
+        left: outcomes.length > 1 ? `${addressLabel(outcome.addresses)} · ${when}` : when,
         outbound: targetLabel(set, candidate.outbound),
-        detail: conditionText(candidate, set),
+        detail,
       })
     }
   }
   return rows
-}
-
-/** `/rules?rule=` 按原文找规则；草稿里没有返回 null。 */
-export function findRuleIndex(rows: readonly { index: number; raw: string }[], raw: string): number | null {
-  return rows.find(({ raw: text }) => text === raw)?.index ?? null
 }
 
 export function ruleTestView(
@@ -172,25 +163,19 @@ export function ruleTestView(
   const candidates = outcomes.flatMap(({ candidates }) => candidates)
   if (!outcomes.length) {
     const dns = dnsFailure(trace.lookups, upstreams)
-    return {
-      kind: 'dns', title: '', go: null, hit: null, parse: null, rows: [], showClient: false, clientRule: null,
-      dnsTone: dns.tone, dnsText: dns.text, candidates: [], showHint: false,
-    }
+    return { kind: 'dns', tone: dns.tone, text: dns.text }
   }
   const parse = target?.address ? null : parseSummary(trace, upstreams)
   if (outcomes.length === 1 && outcomes[0].candidates.length === 1) {
     const candidate = outcomes[0].candidates[0]
+    const { label, detail } = candidateText(candidate, set)
     const go: { label: string; node?: string } = { label: targetLabel(set, candidate.outbound) }
     const node = groupNode(candidate.outbound, groups)
     if (node) go.node = node
     return {
-      kind: 'conclusion', title: '', go,
-      hit: {
-        index: candidate.index, text: candidate.text,
-        label: candidate.index === -1 ? '其余流量' : `第 ${candidate.index + 1} 条`,
-        detail: conditionText(candidate, set), outbound: candidate.outbound,
-      },
-      parse, rows: [], showClient: false, clientRule: null, dnsTone: null, dnsText: '', candidates, showHint: true,
+      kind: 'conclusion', go,
+      hit: { index: candidate.index, text: candidate.text, label, detail },
+      parse, candidates,
     }
   }
   const missing = new Set(outcomes.flatMap(({ missing }) => missing))
@@ -200,10 +185,13 @@ export function ruleTestView(
   const rows = outcomes.length > 1 || showMacList ? outcomeRows(outcomes, set) : []
   const title = outcomes.length > 1 ? '不同地址的去向不同' : showMacList ? '取决于来源设备' : ''
   return {
-    kind: 'outcomes', title, go: null, hit: null, parse: rows.length ? parse : null, rows, showClient,
-    clientRule: showClient ? clientRuleNumber(outcomes, set) : null,
-    dnsTone: null, dnsText: '', candidates, showHint: rows.length > 0,
+    kind: 'outcomes', title, parse: rows.length ? parse : null, rows, showClient,
+    clientRule: showClient ? clientRuleNumber(outcomes, set) : null, candidates,
   }
+}
+
+export function clientInputVisible(view: RuleTestView | null, clientIp: string): boolean {
+  return clientIp !== '' || (view?.kind === 'outcomes' && view.showClient)
 }
 
 export function ruleTestHighlight(
@@ -213,6 +201,7 @@ export function ruleTestHighlight(
   dirty: boolean,
 ): { index: number | null; stale: boolean } {
   const fallbackText = `fallback: ${formatOutbound(fallback)}`
+  if (view.kind === 'dns') return { index: null, stale: dirty }
   let index: number | null = null
   const hit = view.kind === 'conclusion' ? view.hit : null
   if (hit) {
@@ -226,4 +215,9 @@ export function ruleTestHighlight(
     ? candidate.text !== fallbackText
     : rows.find((row) => row.index === candidate.index)?.raw !== candidate.text)
   return { index, stale: dirty || mismatch }
+}
+
+/** `/rules?rule=` 按原文找规则；草稿里没有返回 null。 */
+export function findRuleIndex(rows: readonly { index: number; raw: string }[], raw: string): number | null {
+  return rows.find(({ raw: text }) => text === raw)?.index ?? null
 }

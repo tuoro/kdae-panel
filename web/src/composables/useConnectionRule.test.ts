@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import type { ConnectionEntry, TraceRequest, TraceResponse, TraceResult, TraceRule } from '../types/api'
 
 const { postJSON } = vi.hoisted(() => ({ postJSON: vi.fn() }))
@@ -87,9 +87,10 @@ describe('useConnectionRule', () => {
   function setup(overrides: Partial<ConnectionEntry> = {}, api = true) {
     const entry = ref<ConnectionEntry>(makeEntry(overrides))
     const enabled = ref(api)
-    const rule = useConnectionRule(() => entry.value, () => enabled.value)
-    disposers.push(rule.dispose)
-    return { entry, enabled, rule }
+    const scope = effectScope()
+    const rule = scope.run(() => useConnectionRule(() => entry.value, () => enabled.value))!
+    disposers.push(() => scope.stop())
+    return { entry, enabled, rule, stop: () => scope.stop() }
   }
 
   it('打开后等 300ms 才请求，域名带上解析出的地址和端口', async () => {
@@ -211,17 +212,16 @@ describe('useConnectionRule', () => {
   it('关闭详情时取消计时器，在途请求被中止且旧响应不写回', async () => {
     let resolve!: (value: TraceResponse) => void
     postJSON.mockImplementationOnce(() => new Promise<TraceResponse>((done) => { resolve = done }))
-    const { rule: state } = setup()
+    const { rule: state, stop } = setup()
     await vi.advanceTimersByTimeAsync(300)
     const signal = postJSON.mock.calls[0]?.[2].signal as AbortSignal
     expect(signal.aborted).toBe(false)
 
-    state.dispose()
+    stop()
     expect(signal.aborted).toBe(true)
-    expect(state.visible.value).toBe(false)
     resolve(mediaResponse)
     await flush()
-    expect(state.value.value).toBe('—')
+    expect(state.value.value).toBe('…')
     expect(state.rule.value).toBe('')
     expect(state.link.value).toBe('')
   })
@@ -244,9 +244,9 @@ describe('useConnectionRule', () => {
   })
 
   it('关闭详情时还没发出的请求不再发出', async () => {
-    const { rule: state } = setup()
+    const { rule: state, stop } = setup()
     await vi.advanceTimersByTimeAsync(100)
-    state.dispose()
+    stop()
     await vi.advanceTimersByTimeAsync(1000)
     expect(postJSON).not.toHaveBeenCalled()
   })
@@ -320,7 +320,7 @@ describe('useConnectionRule', () => {
     await flush()
     expect(first.rule.value.value).toBe('第 1 条')
     expect(first.rule.detail.value).toBe('域名 example.com 且 目标端口 443')
-    first.rule.dispose()
+    first.stop()
 
     const raw = 'future(whatever) -> media'
     postJSON.mockResolvedValueOnce(trace(result([rule(0, raw, true), rule(-1, 'fallback: direct')])))
