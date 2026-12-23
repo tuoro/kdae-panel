@@ -5,7 +5,6 @@ import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import SubscriptionsCard from '../components/orchestration/SubscriptionsCard.vue'
 import GroupsCard from '../components/orchestration/GroupsCard.vue'
 import NodesCard from '../components/orchestration/NodesCard.vue'
-import DNSCard from '../components/orchestration/DNSCard.vue'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useConfigReload } from '../composables/useConfigReload'
 
@@ -33,7 +32,6 @@ const reloadConfig = useConfigReload()
 
     <NSpin :show="loading || (managedSubscriptions === null && !managedError)">
       <div class="page-stack">
-        <DNSCard v-model="content" />
         <NodesCard v-model="content" />
         <!-- 不再强制等高：订阅通常只有一两行，被右侧分组撑高后下半是空的 -->
         <NGrid responsive="screen" cols="1 l:2" :x-gap="16" :y-gap="16">

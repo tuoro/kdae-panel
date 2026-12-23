@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { parseRoutingRules } from './daeconf'
-import { ROUTING_KINDS } from './routing'
+import { ROUTING_KINDS, routingRules } from './routing'
 import { checkValues, describeConditions, formatOutbound, formatRule, parseConditions, parseOutbound, readForm, singleRule, splitValues } from './rules'
 
 const parse = (match: string) => parseConditions(match, ROUTING_KINDS)
 const rewrite = (raw: string) => {
-  const form = readForm(singleRule(raw), raw, ROUTING_KINDS)
+  const form = readForm(singleRule(raw), raw, routingRules([]))
   return form && formatRule(form, ROUTING_KINDS)
 }
 

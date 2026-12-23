@@ -248,6 +248,10 @@ async function openConfirm() {
             <p class="ui-field-error">没有写进配置：要写成 30s、500ms、1m30s 这样的时间</p>
           </div>
         </div>
+        <div class="ui-setrow">
+          <div class="ui-setrow__label"><span>带单位</span><small>单位写在框里末尾。</small></div>
+          <div class="ui-setrow__control"><label class="ui-input ui-setrow__short"><input type="text" value="60" aria-label="带单位"><small>秒</small></label></div>
+        </div>
       </div>
     </section>
     <section class="ui-kit__section">

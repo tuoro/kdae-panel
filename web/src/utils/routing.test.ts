@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseRoutingRules } from './daeconf'
-import { buildRouting, outboundOptions, readFallback, ROUTING_KINDS, ROUTING_TEMPLATES } from './routing'
-import { readForm } from './rules'
+import { buildRouting, ROUTING_KINDS, ROUTING_TEMPLATES, routingRules } from './routing'
+import { readFallback, readForm, targetsWith } from './rules'
 
 const check = (name: string, value: string) => ROUTING_KINDS.find((kind) => kind.name === name)!.check!(value)
 
@@ -30,13 +30,13 @@ describe('其余流量', () => {
     ['', { name: 'direct', must: false, mark: '' }],
     ['routing {\n  fallback: a\n  domain(a) -> x\n  fallback: b(must,\n    mark: 0x1)\n}', { name: 'b', must: true, mark: '0x1' }],
     ["routing {\n  fallback: 'a'\n}", { name: "'a'", must: false, mark: '' }],
-  ])('%j', (text, outbound) => expect(readFallback(text)).toEqual(outbound))
+  ])('%j', (text, outbound) => expect(readFallback(text, routingRules([]))).toEqual(outbound))
 })
 
 it('去向选项列出已经不在的分组', () => {
-  expect(outboundOptions(['a'], 'a').map(({ label }) => label)).toEqual(['直连', '拒绝', 'a'])
-  expect(outboundOptions(['a'], 'must_rules')).toHaveLength(3)
-  expect(outboundOptions(['a'], 'b').at(-1)).toEqual({ value: 'b', label: 'b（没有这个分组）' })
+  const set = routingRules(['a'])
+  for (const name of [undefined, 'a', 'must_rules']) expect(targetsWith(set, name).map(({ label }) => label)).toEqual(['直连', '拒绝', 'a', '继续往下匹配'])
+  expect(targetsWith(set, 'b').at(-1)).toEqual({ value: 'b', label: 'b（没有这个分组）' })
 })
 
 describe('常用模板', () => {
@@ -55,7 +55,7 @@ describe('常用模板', () => {
     for (const template of ROUTING_TEMPLATES) {
       const text = `routing {\n${buildRouting(template, 'proxy', ['02:42:ac:11:00:02'])}\n}`
       const rules = parseRoutingRules(text).filter((rule) => !rule.isFallback)
-      expect(rules.every((rule) => readForm(rule, text.slice(rule.start, rule.end), ROUTING_KINDS)), template.label).toBe(true)
+      expect(rules.every((rule) => readForm(rule, text.slice(rule.start, rule.end), routingRules([]))), template.label).toBe(true)
       expect(text).toContain('pname(NetworkManager, systemd-resolved, dnsmasq) -> must_direct\n  dip(geoip:private) -> direct')
     }
   })

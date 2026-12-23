@@ -5,20 +5,24 @@ import UiMenu, { type UiMenuItem } from '../ui/UiMenu.vue'
 import UiSheet from '../ui/UiSheet.vue'
 import { deleteJSON, getJSON, postJSON, putJSON } from '../../api/client'
 import type { ConfigSectionKind, ConfigSectionVersion, ConfigSectionVersions } from '../../types/api'
+import { injectConfigDraft } from '../../composables/useConfigDraft'
 import { useConfirm } from '../../composables/useConfirm'
+import { readSectionBody, setSectionBody } from '../../utils/daeconf'
 
 const props = defineProps<{
   kind: ConfigSectionKind
-  /** 现在这一段的正文。 */
-  body: string
+  /** 换方案会替换掉什么，例如「3 条规则」。 */
+  replaces: string
   /** 手机上收成「…」，页面自己的操作也放进来。 */
   phone: boolean
-  extra: readonly UiMenuItem[]
+  extra?: readonly UiMenuItem[]
 }>()
-const emit = defineEmits<{ apply: [body: string]; extra: [value: string] }>()
+const emit = defineEmits<{ applied: []; extra: [value: string] }>()
 
 const API = '/api/v1/config/section-versions'
 const confirm = useConfirm()
+const { content } = injectConfigDraft()
+const body = computed(() => readSectionBody(content.value, props.kind))
 const plans = ref<ConfigSectionVersion[]>([])
 const usedID = ref('')
 const error = ref('')
@@ -27,12 +31,12 @@ const naming = ref<{ id: string; name: string } | null>(null)
 const busy = ref(false)
 
 // 内容一样的就是正在用的；改动以后还算刚才那个，直到换成别的
-const same = computed(() => plans.value.find((plan) => plan.content === props.body))
+const same = computed(() => plans.value.find((plan) => plan.content === body.value))
 watch(same, (plan) => { if (plan) usedID.value = plan.id })
 const current = computed(() => same.value ?? plans.value.find((plan) => plan.id === usedID.value))
 const changed = computed(() => Boolean(current.value) && !same.value)
 const items = computed<UiMenuItem[]>(() => [
-  ...(props.phone ? props.extra : []),
+  ...(props.phone ? props.extra ?? [] : []),
   ...plans.value.map((plan) => ({ value: plan.id, label: props.phone ? `方案：${plan.name}` : plan.name, description: plan === current.value ? '正在用' : undefined })),
   { value: 'save', label: '另存为方案' },
   ...(current.value ? [
@@ -59,12 +63,18 @@ async function write(id: string, name: string, content: string): Promise<void> {
 
 const saveName = () => attempt(async () => {
   const { id, name } = naming.value!
-  await write(id, name, id ? current.value!.content : props.body)
+  await write(id, name, id ? current.value!.content : body.value)
   naming.value = null
 })
 
+async function apply(plan: ConfigSectionVersion): Promise<void> {
+  if (!(await confirm.ask({ title: '换成这个方案？', body: `会替换现在的 ${props.replaces}。保存之前可以放弃修改。`, confirmLabel: props.kind === 'dns' ? '替换设置' : '替换规则' }))) return
+  content.value = setSectionBody(content.value, props.kind, plan.content)
+  emit('applied')
+}
+
 async function remove({ id, name }: ConfigSectionVersion): Promise<void> {
-  if (!(await confirm.ask({ title: `删除方案「${name}」？`, body: '只删除存下来的方案，配置里现在的规则不变。', confirmLabel: '删除', destructive: true }))) return
+  if (!(await confirm.ask({ title: `删除方案「${name}」？`, body: '只删除存下来的方案，配置里现在的内容不变。', confirmLabel: '删除', destructive: true }))) return
   await attempt(async () => {
     await deleteJSON<void>(`${API}/${encodeURIComponent(id)}`, {})
     plans.value = plans.value.filter((plan) => plan.id !== id)
@@ -74,10 +84,10 @@ async function remove({ id, name }: ConfigSectionVersion): Promise<void> {
 function select(value: string): void {
   error.value = ''
   const plan = plans.value.find(({ id }) => id === value)
-  if (plan) emit('apply', plan.content)
+  if (plan) void apply(plan)
   else if (value === 'save') naming.value = { id: '', name: '' }
   else if (value === 'rename') naming.value = { id: current.value!.id, name: current.value!.name }
-  else if (value === 'update') void attempt(() => write(current.value!.id, current.value!.name, props.body))
+  else if (value === 'update') void attempt(() => write(current.value!.id, current.value!.name, body.value))
   else if (value === 'delete') void remove(current.value!)
   else emit('extra', value)
 }

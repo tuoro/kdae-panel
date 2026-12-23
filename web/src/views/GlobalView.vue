@@ -8,32 +8,25 @@ import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiSkeleton from '../components/ui/UiSkeleton.vue'
 import SettingRow from '../components/config/SettingRow.vue'
 import { getJSON } from '../api/client'
-import type { DaeOutline, NetworkInterface } from '../types/api'
+import type { NetworkInterface } from '../types/api'
 import { injectConfigDraft } from '../composables/useConfigDraft'
 import { useMobileViewport } from '../composables/useMobileViewport'
-import { GLOBAL_FIELDS, GLOBAL_GROUPS, readGlobal, readGlobalDefaults, setGlobal, timeText, type GlobalField, type GlobalGroup } from '../utils/global'
+import { useSettings } from '../composables/useSettings'
+import { GLOBAL_FIELDS, GLOBAL_GROUPS, timeText, type GlobalGroup } from '../utils/global'
+import type { SettingField } from '../utils/settings'
 
 const route = useRoute()
 const router = useRouter()
 const phone = useMobileViewport(640)
-const { loading, content, document } = injectConfigDraft()
-const defaults = ref<ReturnType<typeof readGlobalDefaults>>(null)
+const { loading } = injectConfigDraft()
+const { draft, defaultOf, changed, visible, row, openSource } = useSettings('global', GLOBAL_FIELDS)
 const interfaces = ref<NetworkInterface[]>([])
 const query = ref('')
 
-const draft = computed(() => readGlobal(content.value))
-const saved = computed(() => readGlobal(document.value?.content ?? ''))
-const defaultOf = (field: GlobalField) => defaults.value?.get(field.key) ?? field.defaultValue
 const valueOf = (key: string) => draft.value.items.get(key)?.value ?? defaultOf(GLOBAL_FIELDS.get(key)!) ?? ''
-const changed = ({ key }: GlobalField) => draft.value.items.get(key)?.value !== saved.value.items.get(key)?.value
-
-function problemOf(field: GlobalField): string {
-  if (defaults.value && !defaults.value.has(field.key)) return '当前的 dae 不认识这一项，会拒绝整份配置。'
-  return field.deprecated ? field.description : ''
-}
 
 /** 改过默认值的项数。 */
-const customized = (fields: Iterable<GlobalField>) => [...fields].filter((field) => {
+const customized = (fields: Iterable<SettingField>) => [...fields].filter((field) => {
   const value = draft.value.items.get(field.key)?.value
   return value && value !== defaultOf(field)
 }).length
@@ -44,7 +37,7 @@ const keyword = computed(() => query.value.trim().toLowerCase())
 const sections = computed(() => (keyword.value ? GLOBAL_GROUPS : current.value ? [current.value] : [])
   .map((group) => ({
     ...group,
-    fields: group.fields.filter((field) => (draft.value.items.has(field.key) || !problemOf(field))
+    fields: group.fields.filter((field) => visible(field)
       && (!keyword.value || `${field.key} ${field.label} ${field.description}`.toLowerCase().includes(keyword.value))),
   }))
   .filter((group) => group.fields.length))
@@ -77,19 +70,8 @@ function openGroup(key?: string): void {
   void (phone.value ? router.push(to) : router.replace(to))
 }
 
-/** 改回默认值而磁盘上本来就没写这一项，就去掉它，不留多余的一行。 */
-function update(field: GlobalField, value: string | null): void {
-  const redundant = value === defaultOf(field) && !saved.value.items.has(field.key)
-  content.value = setGlobal(content.value, field.key, redundant ? null : value)
-}
-
-const openSource = (line: number) => router.push({ path: '/config', hash: `#L${line}` })
-
-// 两样都读不到也能用：默认值改用代码里的，接口名自己填
-onMounted(() => {
-  getJSON<DaeOutline>('/api/v1/dae/outline').then((outline) => { defaults.value = readGlobalDefaults(outline) }, () => {})
-  getJSON<NetworkInterface[]>('/api/v1/host/interfaces').then((list) => { interfaces.value = list }, () => {})
-})
+// 读不到也能用，接口名自己填
+onMounted(() => { getJSON<NetworkInterface[]>('/api/v1/host/interfaces').then((list) => { interfaces.value = list }, () => {}) })
 </script>
 
 <template>
@@ -116,11 +98,7 @@ onMounted(() => {
           <section v-for="section in sections" :key="section.key" class="ui-setrows">
             <h2>{{ section.label }}</h2>
             <p v-if="!keyword">{{ section.description }}</p>
-            <SettingRow
-              v-for="field in section.fields" :key="field.key" :field="field" :item="draft.items.get(field.key)" :fallback="defaultOf(field)"
-              :changed="changed(field)" :problem="problemOf(field)" :interfaces="interfaces" :show-key="Boolean(keyword)"
-              @update="update(field, $event)" @source="openSource"
-            />
+            <SettingRow v-for="field in section.fields" :key="field.key" v-bind="row(field)" :interfaces="interfaces" :show-key="Boolean(keyword)" />
           </section>
         </div>
       </section>

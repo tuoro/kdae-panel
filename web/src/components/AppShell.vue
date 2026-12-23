@@ -32,6 +32,7 @@ const mainItems: NavItem[] = [
 const configItems: NavItem[] = [
   { to: '/proxy', label: '代理配置', icon: Boxes },
   { to: '/rules', label: '分流规则', icon: GitBranch },
+  { to: '/dns', label: 'DNS', icon: Globe },
   { to: '/global', label: '全局设置', icon: SlidersHorizontal },
   { to: '/config', label: '配置文件', icon: FileText },
 ]

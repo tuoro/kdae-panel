@@ -1,9 +1,22 @@
-/** 分组名写错时 dae 的两种原话看不懂，换成中文。 */
-function explain(reason: string): string {
-  const [, text] = /^token recognition error at: '([^\x00-\x7f]+)/.exec(reason) ?? []
-  if (text) return `「${text}」不能直接写在这里。名称只能用英文，其他地方的中文要加引号`
-  const [, rule, group] = /(?:failed to parse '(.+)': )?outbound \(group\) "(.+?)" not found/.exec(reason) ?? []
-  return group ? `${rule ? `${rule} 的去向写错了，` : ''}没有「${group}」这个分组` : reason
+const inRule = (where: string | undefined, text: string) => where ? `${where}写错了，${text}` : text
+
+/** dae 的几种原话看不懂，换成中文。 */
+const KNOWN: [RegExp, (...parts: string[]) => string][] = [
+  [/^token recognition error at: '([^\x00-\x7f]+)/, (text) => `「${text}」不能直接写在这里。名称只能用英文，其他地方的中文要加引号`],
+  [/(?:failed to parse '(.+)': )?outbound \(group\) "(.+?)" not found/, (rule, name) => inRule(rule && `${rule} 的去向`, `没有「${name}」这个分组`)],
+  [/(?:failed to parse '(.+)': )?upstream "(.+?)" not found/, (rule, name) => inRule(rule && `${rule} `, `没有「${name}」这个上游`)],
+  [/(?:failed to parse '(.+)': )?unknown DNS request type: (\S+)/, (rule, type) => inRule(rule && `${rule} `, `没有「${type}」这种查询类型`)],
+  [/failed to parse '(.+)': addQName: unsupported key/, (rule) => `${rule} 写错了，域名前面要写 suffix:、full: 这样的前缀`],
+  [/reload serve failed before becoming ready/, () => 'dae 重载后没有准备好，通常是 DNS 上游的域名解析不了，或者监听地址用不了'],
+]
+
+/** 认不出的保留原话，只去掉后面的命令用法。 */
+export function explain(reason: string): string {
+  for (const [pattern, text] of KNOWN) {
+    const match = pattern.exec(reason)
+    if (match) return text(...match.slice(1))
+  }
+  return reason.split(/\s*\bUsage:/)[0]
 }
 
 export interface ParsedValidationError {

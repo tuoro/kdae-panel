@@ -29,7 +29,7 @@ import {
   isQuotable,
   parseGroups,
   readSection,
-  removeGroup,
+  removeSection,
   setGroupFilter,
   setGroupPolicy,
   type Group,
@@ -407,7 +407,7 @@ function applyGroupEdit() {
           <NButton size="tiny" secondary @click="openGroupEditor(groupIndex)">
             <template #icon><NIcon><CreateOutline /></NIcon></template>编辑
           </NButton>
-          <NPopconfirm positive-text="删除" negative-text="取消" @positive-click="content = removeGroup(content, group)">
+          <NPopconfirm positive-text="删除" negative-text="取消" @positive-click="content = removeSection(content, group.section)">
             <template #trigger>
               <NButton size="tiny" quaternary type="error" title="删除分组">
                 <template #icon><NIcon><TrashOutline /></NIcon></template>

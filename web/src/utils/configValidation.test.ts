@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseDaeValidationError } from './configValidation'
+import { explain, parseDaeValidationError } from './configValidation'
 
 describe('parseDaeValidationError', () => {
   it('语法错误去掉前缀、临时路径和 line 标记', () => {
@@ -19,5 +19,16 @@ describe('parseDaeValidationError', () => {
   it('未知函数和 duration 错误不被改写', () => {
     expect(parseDaeValidationError('dae 配置校验失败: unknown function: dipp')).toEqual({ reason: 'unknown function: dipp' })
     expect(parseDaeValidationError('value "abc" cannot be convert to time.Duration')).toEqual({ reason: 'value "abc" cannot be convert to time.Duration' })
+  })
+  it('DNS 的几种错误换成中文', () => {
+    const missing = 'upstream "nosuch" not found; please define it in "dns.upstream"'
+    expect(explain(`failed to parse 'upstream(nosuch)': ${missing}`)).toBe('upstream(nosuch) 写错了，没有「nosuch」这个上游')
+    expect(explain(missing)).toBe('没有「nosuch」这个上游')
+    expect(explain("failed to parse 'qtype(foo)': unknown DNS request type: foo")).toBe('qtype(foo) 写错了，没有「foo」这种查询类型')
+    expect(explain("failed to parse 'qname(a.example)': addQName: unsupported key: ")).toBe('qname(a.example) 写错了，域名前面要写 suffix:、full: 这样的前缀')
+  })
+  it('重载失败去掉命令用法', () => {
+    expect(explain('dae 重载失败: Error: reload failed: reload serve failed before becoming ready\nUsage:\n  dae reload [pid]')).toContain('没有准备好')
+    expect(explain('dae 重载失败: Error: other\nUsage:\n  dae reload [pid]')).toBe('dae 重载失败: Error: other')
   })
 })

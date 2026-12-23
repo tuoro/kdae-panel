@@ -1,683 +1,168 @@
-import type { DaeOutline, OutlineElement } from '../types/api'
-import {
-  findSection,
-  isQuotable,
-  isValidTag,
-  maskComments,
-  parseRoutingRulesInSection,
-  parseSection,
-  quote,
-  readSectionBody,
-  scanSections,
-  setSectionBody,
-  unquote,
-  type Entry,
-  type Section,
-} from './daeconf'
+import { addressKind, domainKind } from './conditions'
+import { appendToSection, BAD_NAME, findSection, isValidTag, maskComments, quote, readSection, removeLine, removeSection, replaceLine, setSectionBody, splice, STRING, unquote, type Entry } from './daeconf'
+import type { ConditionKind, RuleSet, Target } from './rules'
+import { integer, isIP, toggle, type SettingField } from './settings'
 
-export const DNS_FIELD_LABELS = new Map<string, string>([
-  ['ipversion_prefer', 'IP 版本偏好'],
-  ['fixed_domain_ttl', '固定域名 TTL'],
-  ['upstream', 'DNS 上游'],
-  ['routing', 'DNS 路由'],
-  ['bind', '监听地址'],
-  ['optimistic_cache', '乐观缓存'],
-  ['optimistic_cache_ttl', '乐观缓存过期窗口'],
-  ['max_cache_size', '最大缓存条目'],
-])
+const REQUEST = 'dns.routing.request'
+const RESPONSE = 'dns.routing.response'
+export const UPSTREAM = 'dns.upstream'
+export const FIXED_TTL = 'dns.fixed_domain_ttl'
 
-const DNS_FIELDS = [...DNS_FIELD_LABELS.keys()]
-const REQUEST_BUILTINS = new Set(['asis', 'reject'])
-const RESPONSE_BUILTINS = new Set(['accept', 'reject'])
-const DNS_DOMAIN_KEY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
-
-let rowSequence = 0
-function rowID(prefix: string): string {
-  rowSequence += 1
-  return `${prefix}-${rowSequence}`
+/** `协议://主机:端口/路径`，主机以外都可以不写。端口写错返回 null。 */
+function parseEndpoint(value: string): { scheme: string; host: string; port: string } | null {
+  const [, scheme = '', rest] = /^(?:([\w+.-]+):\/\/)?(.*)$/s.exec(value)!
+  const [, host, port = ''] = /^(\[[^\s[\]]+\]|[^\s:/?#[\]'"]*)(?::(\d*))?(?:[/?#]\S*)?$/.exec(rest) ?? []
+  if (host === undefined || (port && !(Number(port) > 0 && Number(port) <= 65535))) return null
+  const ip = host.startsWith('[') ? host.slice(1, -1) : /^[\d.]+$/.test(host) ? host : ''
+  return ip && !isIP(ip) ? null : { scheme: scheme.toLowerCase(), host, port }
 }
 
-export interface DNSUpstream {
-  id: string
-  name: string
-  url: string
+const SCHEMES = ['udp', 'tcp', 'tcp+udp', 'tls', 'quic', 'https', 'h3']
+
+// dae 的校验不看上游和监听地址，写错了要到重载才失败
+export function checkUpstreamURL(value: string): string {
+  const scheme = /^([^\s:/]+):\/\//.exec(value)?.[1]
+  if (!scheme) return '前面要写协议，例如 udp://'
+  if (![...SCHEMES, 'udp+tcp', 'http3'].includes(scheme.toLowerCase())) return `没有 ${scheme}:// 这种协议，可以用 ${SCHEMES.join('、')}`
+  return parseEndpoint(value)?.host ? '' : '协议后面要写成 dns.example 或 198.51.100.1:53 这样，IPv6 要带方括号，端口最大 65535'
 }
 
-export interface DNSFixedTTL {
-  id: string
-  domain: string
-  ttl: number | null
+function checkBind(value: string): string {
+  const { scheme, host, port } = parseEndpoint(value) ?? {}
+  const right = scheme ? /^(?:udp|tcp)(?:\+(?:udp|tcp))*$/.test(scheme) : host && isIP(host.replace(/[[\]]/g, ''))
+  return port && right ? '' : '要写成 udp://127.0.0.1:5353 这样，协议可以用 udp、tcp、tcp+udp，端口不能省'
 }
 
-export interface DNSRule {
-  id: string
-  matcher: string
-  target: string
-  fallback: boolean
+const count = (key: string, label: string, description: string, defaultValue: string, unit: string): SettingField =>
+  ({ key, label, description, kind: 'number', defaultValue, unit, check: integer(0, 2_147_483_647) })
+
+const FIELDS: SettingField[] = [
+  {
+    key: 'ipversion_prefer', label: 'IP 版本偏好', description: '一个域名同时有 IPv4 和 IPv6 时，只回答选中的那种。', kind: 'select', defaultValue: '0',
+    options: [{ value: '0', label: '都回答' }, { value: '4', label: '只回答 IPv4' }, { value: '6', label: '只回答 IPv6' }],
+    check: (value) => ['0', '4', '6'].includes(value) ? '' : '只能是 0、4、6',
+  },
+  toggle('optimistic_cache', '乐观缓存', '缓存过期后先回答旧结果，同时在后台刷新。', true),
+  count('optimistic_cache_ttl', '旧结果能用多久', '过期超过这么久就不再用，0 表示不限。', '60', '秒'),
+  count('optimistic_stale_reply_ttl', '旧结果让设备记多久', '设备过了这么久会再来问，0 表示用原来的时间。', '30', '秒'),
+  count('max_cache_size', '缓存上限', '0 表示不限制。', '65536', '条'),
+  { key: 'bind', label: '监听地址', description: '另开一个端口提供 DNS，不填就不开。', kind: 'text', placeholder: '例如 udp://0.0.0.0:5353', check: checkBind },
+]
+export const DNS_FIELDS = new Map(FIELDS.map((field) => [field.key, field]))
+
+const QNAME: ConditionKind = { ...domainKind('qname'), implied: 'suffix' }
+const QTYPE: ConditionKind = {
+  name: 'qtype', label: '查询类型', hint: '每行一个，例如 A、AAAA、HTTPS，也可以写数字。',
+  check: (value) => /^(?:[a-z][a-z\d-]*|0x[\da-f]+|\d+)$/i.test(value) && !(Number(value) > 65535) ? '' : '要写成 A、AAAA 这样，或者 0 到 65535 的数字',
+}
+const NODE_PREFIXES = ['name', 'name_keyword', 'name_regex', 'link_keyword', 'link_regex']
+/** dae 自己要解析的域名，不是设备来问的。 */
+const INTERNAL: readonly ConditionKind[] = [
+  { name: 'node', label: '节点地址', hint: '每行一个节点名称，dae 解析节点地址时用。也可以用 name_keyword:、name_regex:，全部节点写 name_regex:.*', prefixes: NODE_PREFIXES },
+  { name: 'subnode', label: '订阅里的节点', hint: '每行一个订阅标签，先于「节点地址」判断。也可以用 name_keyword:、subtag_regex:。', prefixes: ['subtag', 'subtag_regex', ...NODE_PREFIXES] },
+  { name: 'sub', label: '订阅链接', hint: '每行一个订阅标签，dae 拉取订阅时用。也可以用 tag_regex:，全部订阅写 tag_regex:.*', prefixes: ['tag', 'tag_regex', 'link_keyword', 'link_regex'] },
+]
+const REJECT: Target = { value: 'reject', label: '拒绝' }
+
+const plain = (names: readonly string[]): Target[] => names.map((name) => ({ value: name, label: name }))
+
+export const requestRules = (upstreams: readonly string[]): RuleSet => ({
+  path: REQUEST, noun: '请求规则', rest: '其余查询', restNote: '上面一条都不符合的查询',
+  kinds: [QNAME, QTYPE, ...INTERNAL],
+  targets: [...plain(upstreams), { value: 'asis', label: '原来的服务器', hint: '设备本来要问哪个 DNS 服务器，就去问哪个。' }, REJECT], targetNoun: '上游',
+  fallback: 'asis', fallbackRequired: true,
+  check({ conditions, outbound }) {
+    const internal = INTERNAL.find((kind) => conditions.some(({ name }) => name === kind.name))
+    if (!internal) return ''
+    if (conditions.some(({ name }) => name !== internal.name)) return `「${internal.label}」不能和别的条件写在一条规则里`
+    return upstreams.includes(outbound.name) ? '' : `「${internal.label}」的去向只能是上游`
+  },
+})
+
+export const responseRules = (upstreams: readonly string[]): RuleSet => ({
+  path: RESPONSE, noun: '应答规则', rest: '其余结果', restNote: '上面一条都不符合的结果',
+  kinds: [QNAME, QTYPE, addressKind('ip', '结果地址'), ...(upstreams.length ? [{ name: 'upstream', label: '上游', options: plain(upstreams) }] : [])],
+  targets: [{ value: 'accept', label: '采用' }, ...plain(upstreams), REJECT], targetNoun: '上游',
+  fallback: 'accept', fallbackRequired: true,
+})
+
+const RESERVED = ['asis', 'accept', 'reject']
+
+export function checkUpstreamName(name: string, others: readonly string[]): string {
+  if (!isValidTag(name)) return `名称${BAD_NAME}`
+  if (RESERVED.includes(name)) return `「${name}」在 dae 里另有意思，换个名字`
+  return others.includes(name) ? `已经有「${name}」这个上游` : ''
 }
 
-export interface DNSDraft {
-  ipVersionPrefer: '' | '4' | '6'
-  bind: string
-  optimisticCache: boolean | null
-  optimisticCacheTTL: number | null
-  maxCacheSize: number | null
-  fixedTTLs: DNSFixedTTL[]
-  upstreams: DNSUpstream[]
-  requestRules: DNSRule[]
-  responseRules: DNSRule[]
-}
+const TOKEN = new RegExp(`${STRING}|->|[(),:]|[^\\s'"(),:]+`, 'g')
 
-export interface DNSState {
-  present: boolean
-  body: string
-  draft: DNSDraft
-  configured: Set<string>
-  issues: string[]
-  simpleSafe: boolean
-}
-
-export interface DNSCapabilities {
-  version: string
-  supported: Set<string>
-  defaults: Map<string, string>
-  requestMatchers: Set<DNSInternalMatcher>
-  requestMatchersKnown: boolean
-}
-
-export const DNS_INTERNAL_MATCHERS = ['sub', 'node', 'subnode'] as const
-export type DNSInternalMatcher = typeof DNS_INTERNAL_MATCHERS[number]
-export type DNSVisualMatcherKind = 'qname' | 'qtype' | DNSInternalMatcher | 'raw'
-
-export interface DNSVisualMatcher {
-  kind: DNSVisualMatcherKind
-  key: string
-  value: string
-}
-
-const VISUAL_MATCHER_KEYS: Record<Exclude<DNSVisualMatcherKind, 'raw'>, readonly string[]> = {
-  qname: ['', 'full', 'suffix', 'keyword', 'regex', 'geosite'],
-  qtype: [''],
-  sub: ['*', 'tag', 'tag_regex', 'link_keyword', 'link_regex'],
-  node: ['*', 'name', 'name_keyword', 'name_regex', 'link_keyword', 'link_regex'],
-  subnode: ['*', 'subtag', 'subtag_regex', 'name', 'name_keyword', 'name_regex', 'link_keyword', 'link_regex'],
-}
-
-const DEFAULT_MATCHER_KEY: Record<Exclude<DNSVisualMatcherKind, 'raw'>, string> = {
-  qname: 'geosite',
-  qtype: '',
-  sub: '*',
-  node: '*',
-  subnode: '*',
-}
-
-const MATCHER_SAFE_TOKEN = /^[A-Za-z0-9_/\\^*.+=@$!#%-]+$/
-
-export function emptyDNSDraft(): DNSDraft {
-  return {
-    ipVersionPrefer: '',
-    bind: '',
-    optimisticCache: null,
-    optimisticCacheTTL: null,
-    maxCacheSize: null,
-    fixedTTLs: [],
-    upstreams: [],
-    requestRules: [],
-    responseRules: [],
-  }
-}
-
-/** daed 的默认 DNS 方案；只在原配置没有 dns 内容时作为简单模式初始草稿。 */
-export function defaultDNSDraft(): DNSDraft {
-  const draft = emptyDNSDraft()
-  draft.upstreams = [
-    { id: rowID('upstream'), name: 'alidns', url: 'udp://223.5.5.5:53' },
-    { id: rowID('upstream'), name: 'googledns', url: 'tcp+udp://8.8.8.8:53' },
-  ]
-  draft.requestRules = [
-    { id: rowID('request'), matcher: 'qname(geosite:cn)', target: 'alidns', fallback: false },
-    { id: rowID('request'), matcher: '', target: 'googledns', fallback: true },
-  ]
-  draft.responseRules = [
-    { id: rowID('response'), matcher: 'upstream(googledns)', target: 'accept', fallback: false },
-    { id: rowID('response'), matcher: '', target: 'accept', fallback: true },
-  ]
-  return draft
-}
-
-export function cloneDNSDraft(draft: DNSDraft): DNSDraft {
-  return {
-    ...draft,
-    fixedTTLs: draft.fixedTTLs.map((item) => ({ ...item })),
-    upstreams: draft.upstreams.map((item) => ({ ...item })),
-    requestRules: draft.requestRules.map((item) => ({ ...item })),
-    responseRules: draft.responseRules.map((item) => ({ ...item })),
-  }
-}
-
-export function newDNSUpstream(): DNSUpstream {
-  return { id: rowID('upstream'), name: '', url: '' }
-}
-
-export function newDNSFixedTTL(): DNSFixedTTL {
-  return { id: rowID('ttl'), domain: '', ttl: null }
-}
-
-export function newDNSRule(kind: 'request' | 'response'): DNSRule {
-  return {
-    id: rowID(kind),
-    matcher: kind === 'request' ? 'qname(geosite:cn)' : 'upstream()',
-    target: kind === 'request' ? 'asis' : 'accept',
-    fallback: false,
-  }
-}
-
-function findDNSOutline(nodes: OutlineElement[]): OutlineElement | null {
-  for (const node of nodes) {
-    if (node.mapping?.toLowerCase() === 'dns') return node
-    const nested = findDNSOutline(node.structure || [])
-    if (nested) return nested
-  }
-  return null
-}
-
-function findMappedElement(nodes: OutlineElement[], mapping: string): OutlineElement | null {
-  for (const node of nodes) {
-    if (node.mapping?.toLowerCase() === mapping) return node
-    const nested = findMappedElement(node.structure || [], mapping)
-    if (nested) return nested
-  }
-  return null
-}
-
-/** 从当前 dae 二进制导出的 outline 读取 DNS 字段与默认值。 */
-export function readDNSCapabilities(outline: DaeOutline): DNSCapabilities | null {
-  const dns = findDNSOutline(outline.structure)
-  if (!dns?.structure?.length) return null
-  const fields = dns.structure.filter((field) => field.mapping)
-  if (fields.length === 0) return null
-  const request = findMappedElement(dns.structure, 'request')
-  const description = request?.desc?.trim() || ''
-  const requestMatchers = new Set<DNSInternalMatcher>()
-  for (const matcher of DNS_INTERNAL_MATCHERS) {
-    if (new RegExp(`\\b${matcher}\\b`).test(description)) requestMatchers.add(matcher)
-  }
-  return {
-    version: outline.version,
-    supported: new Set(fields.map((field) => field.mapping!)),
-    defaults: new Map(fields
-      .filter((field) => field.defaultValue !== undefined && field.defaultValue !== '')
-      .map((field) => [field.mapping!, field.defaultValue!])),
-    requestMatchers,
-    requestMatchersKnown: description !== '',
-  }
-}
-
-export function visualMatcherKeys(kind: DNSVisualMatcherKind): readonly string[] {
-  return kind === 'raw' ? [] : VISUAL_MATCHER_KEYS[kind]
-}
-
-export function defaultVisualMatcher(kind: Exclude<DNSVisualMatcherKind, 'raw'>): DNSVisualMatcher {
-  const key = DEFAULT_MATCHER_KEY[kind]
-  const value = kind === 'qname' ? 'cn' : kind === 'qtype' ? 'a' : ''
-  return { kind, key, value }
-}
-
-function singleMatcherParam(text: string): { key: string, value: string } | null {
-  const trimmed = text.trim()
-  if (trimmed === '') return { key: '*', value: '' }
-
-  let quoted = ''
-  let colon = -1
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const char = trimmed[index]
-    if (quoted !== '') {
-      if (char === '\\' && trimmed[index + 1] === quoted) index += 1
-      else if (char === quoted) quoted = ''
-      continue
-    }
-    if (char === "'" || char === '"') {
-      quoted = char
-    } else if (char === ',') {
-      return null
-    } else if ('()&|!{}'.includes(char)) {
-      return null
-    } else if (char === ':' && colon < 0) {
-      colon = index
-    }
-  }
-  if (quoted !== '') return null
-
-  const rawKey = colon < 0 ? '' : trimmed.slice(0, colon).trim()
-  const rawValue = (colon < 0 ? trimmed : trimmed.slice(colon + 1)).trim()
-  if ((rawKey !== '' && !/^[a-z_][a-z0-9_]*$/i.test(rawKey)) || rawValue === '') return null
-  const first = rawValue[0]
-  if ((first === "'" || first === '"') && rawValue[rawValue.length - 1] !== first) return null
-  return { key: rawKey, value: unquote(rawValue) }
-}
-
-/** 只结构化一个可无损表示的单函数、单条件 matcher；其余写法保持原文。 */
-export function parseVisualDNSMatcher(matcher: string): DNSVisualMatcher {
-  const trimmed = matcher.trim()
-  const matched = /^([a-z_][a-z0-9_]*)\s*\((.*)\)$/i.exec(trimmed)
-  if (!matched) return { kind: 'raw', key: '', value: trimmed }
-  const kind = matched[1].toLowerCase() as DNSVisualMatcherKind
-  if (!(kind in VISUAL_MATCHER_KEYS)) return { kind: 'raw', key: '', value: trimmed }
-
-  const parsed = singleMatcherParam(matched[2])
-  if (!parsed) return { kind: 'raw', key: '', value: trimmed }
-  let key = parsed.key
-  if (key === '') {
-    if (kind === 'sub') key = 'tag'
-    else if (kind === 'node') key = 'name'
-    else if (kind === 'subnode') key = 'subtag'
-  }
-  if (!visualMatcherKeys(kind).includes(key)) return { kind: 'raw', key: '', value: trimmed }
-  return { kind, key, value: parsed.value }
-}
-
-function matcherValue(value: string): string {
-  const trimmed = safeText(value, 'DNS 匹配值')
-  if (MATCHER_SAFE_TOKEN.test(trimmed)) return trimmed
-  if (!isQuotable(trimmed)) throw new Error('DNS 匹配值无法在 dae 配置中无损表示')
-  return quote(trimmed)
-}
-
-export function buildVisualDNSMatcher(matcher: DNSVisualMatcher): string {
-  if (matcher.kind === 'raw') return matcher.value
-  if (!visualMatcherKeys(matcher.kind).includes(matcher.key)) {
-    throw new Error(`${matcher.kind} 不支持条件 ${matcher.key}`)
-  }
-  if (matcher.key === '*') return `${matcher.kind}()`
-  const key = matcher.key === '' ? '' : `${matcher.key}: `
-  return `${matcher.kind}(${key}${matcherValue(matcher.value)})`
-}
-
-function matcherFunctions(text: string): Set<string> {
-  const functions = new Set<string>()
-  for (let index = 0; index < text.length;) {
-    const char = text[index]
-    if (char === "'" || char === '"') {
-      const quoteChar = char
-      for (index += 1; index < text.length; index += 1) {
-        if (text[index] === '\\' && text[index + 1] === quoteChar) index += 1
-        else if (text[index] === quoteChar) {
-          index += 1
-          break
-        }
+/** 规则里用到这个上游的地方：去向、其余、应答规则的上游条件。只能看原文的规则也算。 */
+export function findUses(text: string, name: string): { start: number; end: number }[] {
+  const masked = maskComments(text)
+  return [REQUEST, RESPONSE].flatMap((path) => {
+    const section = findSection(text, path)
+    const uses: { start: number; end: number }[] = []
+    let call = ''
+    let before = ''
+    for (const { 0: token, index } of masked.slice(section?.bodyStart, section?.bodyEnd ?? 0).matchAll(TOKEN)) {
+      if (token === '(') call = before
+      else if (token === ')') call = ''
+      else if (unquote(token) === name && (before === '->' || (before === ':' && !call) || /^!?upstream$/.test(call))) {
+        const start = section!.bodyStart + index
+        uses.push({ start, end: start + token.length })
       }
-      continue
+      before = token
     }
-    if (!/[A-Za-z_]/.test(char)) {
-      index += 1
-      continue
+    return uses
+  })
+}
+
+/** 改一个上游，不给原来的就是新加；改了名字，用到它的规则一起改。 */
+export function saveUpstream(text: string, name: string, url: string, old?: Entry): string {
+  const line = `${name}: ${quote(url)}`
+  if (!old) return appendToSection(text, UPSTREAM, [line])
+  const next = replaceLine(text, old.lineStart, old.lineEnd, line)
+  return old.tag && old.tag !== name ? findUses(next, old.tag).reduceRight((result, { start, end }) => splice(result, start, end, name), next) : next
+}
+
+export const checkTTL = integer(1, 2_147_483_647)
+
+export function checkTTLDomain(domain: string, others: readonly string[]): string {
+  if (!isValidTag(domain)) return '域名要以英文字母开头，不能有中文、通配符和空格'
+  return others.includes(domain) ? `「${domain}」已经有了` : ''
+}
+
+export function setTTL(text: string, domain: string, ttl: string): string {
+  const entry = readSection(text, FIXED_TTL).entries.find(({ tag }) => tag === domain)
+  const line = `${domain}: ${ttl}`
+  return entry ? replaceLine(text, entry.lineStart, entry.lineEnd, line) : appendToSection(text, FIXED_TTL, [line])
+}
+
+/** 最后一个也去掉以后，空的块不留着。 */
+export function removeTTL(text: string, { lineStart, lineEnd }: Entry): string {
+  const next = removeLine(text, lineStart, lineEnd)
+  const section = findSection(next, FIXED_TTL)
+  return section && !next.slice(section.bodyStart, section.bodyEnd).trim() ? removeSection(next, section) : next
+}
+
+const DEFAULT_DNS = `  upstream {
+    alidns: 'udp://223.5.5.5:53'
+    googledns: 'tcp+udp://8.8.8.8:53'
+  }
+
+  routing {
+    request {
+      qname(geosite:cn) -> alidns
+      fallback: googledns
     }
-    let end = index + 1
-    while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end += 1
-    let next = end
-    while (next < text.length && /\s/.test(text[next])) next += 1
-    if (text[next] === '(') functions.add(text.slice(index, end).toLowerCase())
-    index = end
-  }
-  return functions
-}
-
-export function usedDNSInternalMatchers(rules: DNSRule[]): DNSInternalMatcher[] {
-  const used = new Set<string>()
-  for (const rule of rules) {
-    for (const name of matcherFunctions(rule.matcher)) used.add(name)
-  }
-  return DNS_INTERNAL_MATCHERS.filter((matcher) => used.has(matcher))
-}
-
-export function unsupportedDNSRequestMatchers(
-  rules: DNSRule[],
-  capabilities: DNSCapabilities | null,
-): DNSInternalMatcher[] {
-  const used = usedDNSInternalMatchers(rules)
-  if (!capabilities?.requestMatchersKnown) return used
-  return used.filter((matcher) => !capabilities.requestMatchers.has(matcher))
-}
-
-function blankSections(text: string, sections: Section[]): string {
-  const output = text.split('')
-  for (const section of sections) {
-    for (let index = section.nameStart; index <= section.bodyEnd && index < output.length; index += 1) {
-      if (output[index] !== '\n') output[index] = ' '
+    response {
+      upstream(googledns) -> accept
+      fallback: accept
     }
-  }
-  return output.join('')
-}
-
-function directEntries(body: string, sections: Section[]): { entries: Entry[]; unparsed: number[] } {
-  const wrapper = `dns {\n${blankSections(body, sections)}\n}`
-  const section = findSection(wrapper, 'dns')
-  return section ? parseSection(wrapper, section) : { entries: [], unparsed: [] }
-}
-
-function occurrence(sections: Section[], name: string): Section | null {
-  return sections.find((section) => section.name === name) || null
-}
-
-function childEntries(body: string, section: Section | null, label: string, issues: string[]): Entry[] {
-  if (!section) return []
-  if (scanSections(body.slice(section.bodyStart, section.bodyEnd)).length > 0) {
-    issues.push(`${label} 中包含嵌套块`)
-  }
-  const parsed = parseSection(body, section)
-  if (parsed.unparsed.length > 0) issues.push(`${label} 中有 ${parsed.unparsed.length} 行无法结构化解析`)
-  if (parsed.entries.some((entry) => !entry.editable)) issues.push(`${label} 中包含跨行条目`)
-  return parsed.entries
-}
-
-function integer(value: string, min: number, label: string, issues: string[]): number | null {
-  const parsed = Number(value)
-  if (!Number.isSafeInteger(parsed) || parsed < min) {
-    issues.push(`${label}不是有效整数`)
-    return null
-  }
-  return parsed
-}
-
-function uniqueEntries(entries: Entry[], label: string, issues: string[]): Map<string, Entry> {
-  const result = new Map<string, Entry>()
-  for (const entry of entries) {
-    if (entry.tag === null) {
-      issues.push(`${label} 中存在没有名称的条目`)
-      continue
-    }
-    if (result.has(entry.tag)) issues.push(`${label} ${entry.tag} 重复声明`)
-    else result.set(entry.tag, entry)
-  }
-  return result
-}
-
-function ruleLineCount(text: string, section: Section): number {
-  return maskComments(text.slice(section.bodyStart, section.bodyEnd))
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-    .length
-}
-
-function readRules(
-  text: string,
-  section: Section | null,
-  kind: 'request' | 'response',
-  issues: string[],
-): DNSRule[] {
-  if (!section) return []
-  if (scanSections(text.slice(section.bodyStart, section.bodyEnd)).length > 0) {
-    issues.push(`DNS ${kind} 规则中包含未知嵌套块`)
-  }
-  const parsed = parseRoutingRulesInSection(text, section)
-  if (ruleLineCount(text, section) !== parsed.length
-    || parsed.some((rule) => !rule.editable || (!rule.isFallback && !safeMatcher(rule.match)))) {
-    issues.push(`DNS ${kind} 规则包含跨行或无法识别的写法`)
-  }
-  if (parsed.filter((rule) => rule.isFallback).length > 1) issues.push(`DNS ${kind} 存在多个 fallback`)
-  return parsed.map((rule) => ({
-    id: rowID(kind),
-    matcher: rule.isFallback ? '' : rule.match,
-    target: rule.outbound,
-    fallback: rule.isFallback,
-  }))
-}
-
-function directResidual(text: string, sections: Section[]): string {
-  return maskComments(blankSections(text, sections)).trim()
-}
-
-function parseScalar(entry: Entry, draft: DNSDraft, issues: string[]) {
-  if (!entry.editable || entry.tag === null) {
-    issues.push('DNS 基础设置包含跨行或匿名条目')
-    return
-  }
-  switch (entry.tag) {
-    case 'ipversion_prefer':
-      if (entry.value === '4' || entry.value === '6') draft.ipVersionPrefer = entry.value
-      else issues.push('IP 版本偏好只能是 4 或 6')
-      break
-    case 'bind':
-      draft.bind = entry.value
-      break
-    case 'optimistic_cache':
-      if (entry.value === 'true' || entry.value === 'false') draft.optimisticCache = entry.value === 'true'
-      else issues.push('乐观缓存只能是 true 或 false')
-      break
-    case 'optimistic_cache_ttl':
-      draft.optimisticCacheTTL = integer(entry.value, 0, '乐观缓存过期窗口', issues)
-      break
-    case 'max_cache_size':
-      draft.maxCacheSize = integer(entry.value, 0, '最大缓存条目', issues)
-      break
-    default:
-      issues.push(`未知 DNS 字段 ${entry.tag}`)
-  }
-}
-
-function repeatedSections(sections: Section[], issues: string[]) {
-  const count = new Map<string, number>()
-  for (const section of sections) count.set(section.name, (count.get(section.name) || 0) + 1)
-  for (const [name, total] of count) {
-    if (total > 1) issues.push(`${name} 块重复出现 ${total} 次`)
-  }
-}
-
-/** 读取完整配置中的 dns 节；复杂文本仍会提取摘要，但 simpleSafe 会阻止默认进入简单模式。 */
-export function readDNSState(text: string): DNSState {
-  const dnsSections = scanSections(text).filter((section) => section.name === 'dns')
-  const present = dnsSections.length > 0
-  const body = present ? readSectionBody(text, 'dns') : ''
-  const draft = emptyDNSDraft()
-  const configured = new Set<string>()
-  const issues: string[] = []
-  if (dnsSections.length > 1) issues.push(`dns 节重复出现 ${dnsSections.length} 次`)
-  if (!present || body.trim() === '') return { present, body, draft, configured, issues, simpleSafe: issues.length === 0 }
-
-  if (maskComments(body) !== body) issues.push('DNS 配置包含注释')
-  const sections = scanSections(body)
-  repeatedSections(sections, issues)
-  for (const section of sections) {
-    configured.add(section.name)
-    if (!['fixed_domain_ttl', 'upstream', 'routing'].includes(section.name)) {
-      issues.push(`未知 DNS 配置块 ${section.name}`)
-    }
-  }
-
-  const scalar = directEntries(body, sections)
-  if (scalar.unparsed.length > 0) issues.push(`DNS 基础设置中有 ${scalar.unparsed.length} 行无法结构化解析`)
-  const scalarEntries = uniqueEntries(scalar.entries, 'DNS 字段', issues)
-  for (const entry of scalarEntries.values()) {
-    if (entry.tag) configured.add(entry.tag)
-    parseScalar(entry, draft, issues)
-  }
-
-  const fixedEntries = childEntries(body, occurrence(sections, 'fixed_domain_ttl'), '固定域名 TTL', issues)
-  const fixed = uniqueEntries(fixedEntries, '固定域名 TTL', issues)
-  draft.fixedTTLs = [...fixed].map(([domain, entry]) => ({
-    id: rowID('ttl'),
-    domain,
-    ttl: integer(entry.value, 0, `${domain} 的 TTL`, issues),
-  }))
-
-  const upstreamEntries = childEntries(body, occurrence(sections, 'upstream'), 'DNS 上游', issues)
-  const upstreams = uniqueEntries(upstreamEntries, 'DNS 上游', issues)
-  draft.upstreams = [...upstreams].map(([name, entry]) => ({ id: rowID('upstream'), name, url: entry.value }))
-
-  const routing = occurrence(sections, 'routing')
-  if (routing) {
-    const routingBody = body.slice(routing.bodyStart, routing.bodyEnd)
-    const routingSections = scanSections(routingBody)
-    repeatedSections(routingSections, issues)
-    for (const section of routingSections) {
-      if (section.name !== 'request' && section.name !== 'response') {
-        issues.push(`未知 DNS 路由块 ${section.name}`)
-      }
-    }
-    if (directResidual(routingBody, routingSections) !== '') issues.push('DNS routing 中包含块外内容')
-    draft.requestRules = readRules(routingBody, occurrence(routingSections, 'request'), 'request', issues)
-    draft.responseRules = readRules(routingBody, occurrence(routingSections, 'response'), 'response', issues)
-  }
-
-  const upstreamNames = new Set(draft.upstreams.map((item) => item.name))
-  for (const rule of draft.requestRules) {
-    if (!upstreamNames.has(rule.target) && !REQUEST_BUILTINS.has(rule.target)) {
-      issues.push(`DNS request 目标 ${rule.target} 没有对应上游`)
-    }
-  }
-  for (const rule of draft.responseRules) {
-    if (!upstreamNames.has(rule.target) && !RESPONSE_BUILTINS.has(rule.target)) {
-      issues.push(`DNS response 目标 ${rule.target} 没有对应上游`)
-    }
-  }
-
-  return {
-    present,
-    body,
-    draft,
-    configured,
-    issues: [...new Set(issues)],
-    simpleSafe: issues.length === 0,
-  }
-}
-
-function safeText(value: string, label: string): string {
-  const trimmed = value.trim()
-  if (trimmed === '' || /[\r\n]/.test(trimmed)) throw new Error(`${label}不能为空或跨行`)
-  return trimmed
-}
-
-function safeMatcher(value: string): boolean {
-  const matcher = value.trim()
-  if (matcher === '' || /[{}]|->/.test(matcher) || /^fallback\s*:/i.test(matcher)) return false
-  if (maskComments(matcher) !== matcher) return false
-  const probe = `routing {\n  ${matcher} -> target\n}`
-  const section = findSection(probe, 'routing')
-  const rules = section ? parseRoutingRulesInSection(probe, section) : []
-  return rules.length === 1 && rules[0].editable && rules[0].match === matcher && rules[0].outbound === 'target'
-}
-
-function validateRules(rules: DNSRule[], upstreams: Set<string>, kind: 'request' | 'response') {
-  if (rules.filter((rule) => rule.fallback).length > 1) throw new Error(`${kind} 规则只能有一个 fallback`)
-  const builtins = kind === 'request' ? REQUEST_BUILTINS : RESPONSE_BUILTINS
-  for (const rule of rules) {
-    if (!rule.fallback) {
-      const matcher = safeText(rule.matcher, `${kind} 匹配条件`)
-      if (!safeMatcher(matcher)) throw new Error(`${kind} 匹配条件包含不完整或不安全的配置语法`)
-    }
-    const target = safeText(rule.target, `${kind} 目标`)
-    const internal = kind === 'request' && usedDNSInternalMatchers([rule]).length > 0
-    if (internal && !upstreams.has(target)) {
-      throw new Error(`内部 DNS 选择器的目标 ${target} 必须是现有上游`)
-    }
-    if (/\s/.test(target) || (!upstreams.has(target) && !builtins.has(target))) {
-      throw new Error(`${kind} 目标 ${target} 不是内置动作或现有上游`)
-    }
-  }
-}
-
-function ruleBlock(name: string, rules: DNSRule[], indent: string): string[] {
-  if (rules.length === 0) return []
-  return [
-    `${indent}${name} {`,
-    ...rules.map((rule) => rule.fallback
-      ? `${indent}  fallback: ${rule.target.trim()}`
-      : `${indent}  ${rule.matcher.trim()} -> ${rule.target.trim()}`),
-    `${indent}}`,
-  ]
-}
-
-/** 用简单模式草稿重建 dns 节正文；调用方必须在用户明确点击“应用”后才使用。 */
-export function buildDNSBody(draft: DNSDraft): string {
-  const blocks: string[] = []
-  if (draft.ipVersionPrefer !== '') {
-    if (draft.ipVersionPrefer !== '4' && draft.ipVersionPrefer !== '6') throw new Error('IP 版本偏好只能是 4 或 6')
-    blocks.push(`  ipversion_prefer: ${draft.ipVersionPrefer}`)
-  }
-
-  if (draft.fixedTTLs.length > 0) {
-    const domains = new Set<string>()
-    const lines = ['  fixed_domain_ttl {']
-    for (const item of draft.fixedTTLs) {
-      const domain = safeText(item.domain, '固定 TTL 域名')
-      // declaration 的键必须是裸 ID，不能套引号；这里接受域名需要的安全字符子集。
-      if (!DNS_DOMAIN_KEY.test(domain)) throw new Error(`固定 TTL 域名 ${domain} 不能作为 dae 声明键`)
-      if (domains.has(domain)) throw new Error(`固定 TTL 域名 ${domain} 重复`)
-      if (item.ttl === null || !Number.isSafeInteger(item.ttl) || item.ttl < 0) throw new Error(`${domain} 的 TTL 必须是非负整数`)
-      domains.add(domain)
-      lines.push(`    ${domain}: ${item.ttl}`)
-    }
-    lines.push('  }')
-    blocks.push(lines.join('\n'))
-  }
-
-  const cacheLines: string[] = []
-  if (draft.optimisticCache !== null) cacheLines.push(`  optimistic_cache: ${draft.optimisticCache}`)
-  if (draft.optimisticCacheTTL !== null) {
-    if (!Number.isSafeInteger(draft.optimisticCacheTTL) || draft.optimisticCacheTTL < 0) throw new Error('乐观缓存过期窗口必须是非负整数')
-    cacheLines.push(`  optimistic_cache_ttl: ${draft.optimisticCacheTTL}`)
-  }
-  if (draft.maxCacheSize !== null) {
-    if (!Number.isSafeInteger(draft.maxCacheSize) || draft.maxCacheSize < 0) throw new Error('最大缓存条目必须是非负整数')
-    cacheLines.push(`  max_cache_size: ${draft.maxCacheSize}`)
-  }
-  if (draft.bind.trim() !== '') {
-    const bind = safeText(draft.bind, 'DNS 监听地址')
-    if (!isQuotable(bind)) throw new Error('DNS 监听地址无法在 dae 配置中无损表示')
-    cacheLines.push(`  bind: ${quote(bind)}`)
-  }
-  if (cacheLines.length > 0) blocks.push(cacheLines.join('\n'))
-
-  const upstreamNames = new Set<string>()
-  if (draft.upstreams.length > 0) {
-    const lines = ['  upstream {']
-    for (const item of draft.upstreams) {
-      const name = safeText(item.name, 'DNS 上游名称')
-      const url = safeText(item.url, `${name} 地址`)
-      if (!isValidTag(name)) throw new Error(`DNS 上游名称 ${name} 不是安全的裸标识符`)
-      if (upstreamNames.has(name)) throw new Error(`DNS 上游 ${name} 重复`)
-      if (!isQuotable(url)) throw new Error(`${name} 地址无法在 dae 配置中无损表示`)
-      upstreamNames.add(name)
-      lines.push(`    ${name}: ${quote(url)}`)
-    }
-    lines.push('  }')
-    blocks.push(lines.join('\n'))
-  }
-
-  validateRules(draft.requestRules, upstreamNames, 'request')
-  validateRules(draft.responseRules, upstreamNames, 'response')
-  if (draft.requestRules.length > 0 || draft.responseRules.length > 0) {
-    const lines = [
-      '  routing {',
-      ...ruleBlock('request', draft.requestRules, '    '),
-      ...ruleBlock('response', draft.responseRules, '    '),
-      '  }',
-    ]
-    blocks.push(lines.join('\n'))
-  }
-
-  return blocks.join('\n\n')
-}
-
-export function configuredUnsupported(state: DNSState, capabilities: DNSCapabilities | null): string[] {
-  if (!capabilities) return []
-  return DNS_FIELDS.filter((field) => state.configured.has(field) && !capabilities.supported.has(field))
-}
+  }`
 
 /** 给旧版生成的配置补一份待保存的默认 DNS；已有 dns 节时逐字节保持原样。 */
-export function withDefaultDNS(text: string): string {
-  if (findSection(text, 'dns')) return text
-  return setSectionBody(text, 'dns', buildDNSBody(defaultDNSDraft()))
-}
+export const withDefaultDNS = (text: string) => findSection(text, 'dns') ? text : setSectionBody(text, 'dns', DEFAULT_DNS)
 
 /** 配置文件尚不存在时，配置管理页展示的完整初始草稿。 */
-export function defaultConfiguration(): string {
-  return `global {}
-
-dns {
-${buildDNSBody(defaultDNSDraft())}
-}
-
-routing {}
-`
-}
+export const defaultConfiguration = () => `global {}\n\ndns {\n${DEFAULT_DNS}\n}\n\nrouting {}\n`

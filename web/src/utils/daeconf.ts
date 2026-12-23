@@ -59,11 +59,12 @@ export interface RoutingRule {
   /** 占着的整行，移动、复制、删除都按它。一行写了几条的算作一条。 */
   lineStart: number
   lineEnd: number
-  /** 独占一行才为 true；只有 dns.ts 还在用。 */
-  editable: boolean
 }
 
 const INDENT = '  '
+
+/** 和 dae 的词法一致：`\'` 不结束字符串。 */
+export const STRING = /'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source
 
 /** dae_config.g4 的 SAFE_CHAR:出现在 token 内部的字符。 */
 const SAFE_CHAR = /[A-Za-z0-9_/\\^*.+=@$!#%-]/
@@ -191,8 +192,19 @@ export function scanSections(text: string): Section[] {
   return scanMasked(maskWithSpans(text).text, 0, text.length)
 }
 
-export function findSection(text: string, name: string): Section | null {
-  return scanSections(text).find((section) => section.name === name) || null
+/** 子块用点连起来，例如 `dns.routing.request`。 */
+export function findSection(text: string, path: string): Section | null {
+  const masked = maskWithSpans(text).text
+  let found: Section | null = null
+  let from = 0
+  let to = text.length
+  for (const name of path.split('.')) {
+    found = scanMasked(masked, from, to).find((section) => section.name === name) ?? null
+    if (!found) return null
+    from = found.bodyStart
+    to = found.bodyEnd
+  }
+  return found
 }
 
 interface Line {
@@ -269,8 +281,8 @@ export function parseEntries(text: string, section: Section): Entry[] {
 }
 
 /** 按节名读取内容；节不存在时返回空集而不是 null，调用方无需分支。 */
-export function readSection(text: string, name: string): SectionContents {
-  const section = findSection(text, name)
+export function readSection(text: string, path: string): SectionContents {
+  const section = findSection(text, path)
   return section ? parseSection(text, section) : { entries: [], unparsed: [] }
 }
 
@@ -280,9 +292,10 @@ export interface SectionContents {
   unparsed: number[]
 }
 
-/** 解析节内容,同时报告哪些非空行没能被安全解析,便于界面如实说明。 */
+/** 解析节内容,同时报告哪些非空行没能被安全解析,便于界面如实说明。子块占的行都算没解析。 */
 export function parseSection(text: string, section: Section): SectionContents {
   const masked = maskWithSpans(text)
+  const nested = scanMasked(masked.text, section.bodyStart, section.bodyEnd)
   const entries: Entry[] = []
   const unparsed: number[] = []
   let danglingTag: string | null = null
@@ -290,8 +303,8 @@ export function parseSection(text: string, section: Section): SectionContents {
   for (const line of linesOf(masked, section)) {
     const content = masked.text.slice(line.start, line.end)
     if (content.trim() === '') continue
-    if (!line.editable) {
-      // 跨行字符串或块注释穿过的行:归到未解析计数,而不是当作不存在
+    if (!line.editable || nested.some((child) => line.start <= child.bodyEnd && line.end > child.nameStart)) {
+      // 跨行字符串、块注释和子块穿过的行:归到未解析计数,而不是当作不存在
       if (danglingTag === null) unparsed.push(line.start)
       danglingTag = null
       continue
@@ -518,21 +531,19 @@ function outboundArrow(value: string): number {
   return arrow
 }
 
-/** 解析指定节内的规则；供顶层 routing 与 dns.routing 子节复用。 */
-export function parseRoutingRulesInSection(text: string, section: Section): RoutingRule[] {
+/** 分流规则和 DNS 规则写法一样，只是写在不同的块里。 */
+export function parseRoutingRules(text: string, path = 'routing'): RoutingRule[] {
+  const section = findSection(text, path)
+  if (!section) return []
   const masked = maskWithSpans(text)
   const rules: RoutingRule[] = []
   let pendingParts: string[] = []
   let pendingStart = -1
   let pendingEnd = -1
-  let pendingEditable = true
-  let pendingLines = 0
   const reset = () => {
     pendingParts = []
     pendingStart = -1
     pendingEnd = -1
-    pendingEditable = true
-    pendingLines = 0
   }
   const push = (match: string, outbound: string, isFallback: boolean) => {
     const raw = masked.text.slice(pendingStart, pendingEnd)
@@ -542,7 +553,6 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
       isFallback,
       start: pendingStart + raw.search(/\S/),
       end: pendingStart + raw.trimEnd().length,
-      editable: pendingLines === 1 && pendingEditable,
       lineStart: pendingStart,
       lineEnd: pendingEnd,
     })
@@ -553,8 +563,6 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     if (content === '') continue
     if (pendingStart < 0) pendingStart = line.start
     pendingEnd = line.end
-    pendingEditable = pendingEditable && line.editable
-    pendingLines += 1
     pendingParts.push(content)
     const pending = pendingParts.join(' ')
     const fallback = /^fallback\s*:\s*(.+)$/.exec(pending)
@@ -572,13 +580,10 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
   return rules
 }
 
-export function parseRoutingRules(text: string): RoutingRule[] {
-  const masked = maskWithSpans(text)
-  const section = scanMasked(masked.text, 0, text.length).find((candidate) => candidate.name === 'routing')
-  return section ? parseRoutingRulesInSection(text, section) : []
-}
+/** 这个位置在第几行，从 1 数起。 */
+export const lineAt = (text: string, offset: number) => text.slice(0, offset).split('\n').length
 
-function splice(text: string, start: number, end: number, replacement: string): string {
+export function splice(text: string, start: number, end: number, replacement: string): string {
   return text.slice(0, start) + replacement + text.slice(end)
 }
 
@@ -618,9 +623,12 @@ export function isValidTag(tag: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(tag)
 }
 
+/** 分组和 DNS 上游的名字。 */
+export const BAD_NAME = '只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+
 /** 新分组不能叫这个名字的原因，能用就是空的。must_ 开头的写进规则，会被当成「不接管 DNS」。 */
 export function checkGroupName(name: string, groups: readonly string[]): string {
-  if (!isValidTag(name)) return '分组名只能用英文字母、数字、下划线、点和横线，第一个要是字母或下划线'
+  if (!isValidTag(name)) return `分组名${BAD_NAME}`
   if (/^(?:direct$|block$|must_)/.test(name)) return `「${name}」在 dae 里另有意思，换个名字`
   return groups.includes(name) ? `已经有「${name}」这个分组` : ''
 }
@@ -631,30 +639,52 @@ export function findGroupClash(text: string): { line: number; reason: string } |
   for (const { name, section } of parseGroups(text)) {
     if (names.includes(name)) {
       const reason = names.indexOf(name) < 2 ? `分组不能叫「${name}」，这是内置的去向` : `「${name}」这个分组写了两次`
-      return { line: text.slice(0, section.nameStart).split('\n').length, reason }
+      return { line: lineAt(text, section.nameStart), reason }
     }
     names.push(name)
   }
   return null
 }
 
-/** 向节内追加若干行;节不存在时在文末创建。 */
-export function appendToSection(text: string, sectionName: string, lines: string[], indent = INDENT): string {
-  const section = findSection(text, sectionName)
+/** 在某一行后面插入一行；CRLF 文件要插在 `\r` 前面。 */
+function insertAfter(text: string, at: number, line: string): string {
+  const end = text[at - 1] === '\r' ? at - 1 : at
+  return splice(text, end, end, lineEnding(text) + line)
+}
+
+/** 向节内追加若干行，缩进和已有的内容一致；节不存在时在文末创建，缺的上级块一起补上。 */
+export function appendToSection(text: string, path: string, lines: string[]): string {
   const newline = lineEnding(text)
-  const block = lines.map((line) => indent + line).join(newline)
+  const section = findSection(text, path)
   if (!section) {
-    const trailing = /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
-    return text + (text === '' ? '' : trailing) + sectionName + ' {' + newline + block + newline + '}' + newline
+    const block = (name: string) => [`${name} {`, ...lines.map((line) => INDENT + line), '}']
+    const dot = path.lastIndexOf('.')
+    if (dot > 0) return appendToSection(text, path.slice(0, dot), block(path.slice(dot + 1)))
+    const gap = text === '' || /\n\s*\n\s*$/.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
+    return text + gap + block(path).join(newline) + newline
   }
-  const before = text.slice(section.bodyStart, section.bodyEnd)
-  const insertion = (before === '' || before.endsWith('\n') ? '' : newline) + block + newline
-  return splice(text, section.bodyEnd, section.bodyEnd, insertion)
+  const outer = INDENT.repeat(path.split('.').length - 1)
+  const body = text.slice(section.bodyStart, section.bodyEnd)
+  const indent = /^[ \t]+(?=\S)/m.exec(body.slice(body.indexOf('\n') + 1))?.[0] ?? outer + INDENT
+  const block = lines.map((line) => indent + line + newline).join('')
+  // `}` 自己占一行就插在那一行前面，不然先换行
+  const own = /\n[ \t]*$/.exec(body)
+  const at = section.bodyStart + (own ? own.index + 1 : body.length)
+  return splice(text, at, at, own ? block : newline + block + outer)
+}
+
+/** 写在最后一项后面；一项都没有就写在最前面，不会落到子块后面。 */
+export function addEntry(text: string, path: string, line: string): string {
+  const section = findSection(text, path)
+  const last = section && parseSection(text, section).entries.at(-1)
+  const at = last ? last.lineEnd : section?.bodyStart
+  if (at === undefined || at === section!.bodyEnd) return appendToSection(text, path, [line])
+  return insertAfter(text, at, (last ? /^[ \t]*/.exec(text.slice(last.lineStart))![0] : INDENT) + line)
 }
 
 /** 读取节大括号内的原文，只移除最外层各一个换行，内部缩进与注释不变。 */
-export function readSectionBody(text: string, sectionName: string): string {
-  const section = findSection(text, sectionName)
+export function readSectionBody(text: string, path: string): string {
+  const section = findSection(text, path)
   if (!section) return ''
   let body = text.slice(section.bodyStart, section.bodyEnd)
   if (body.startsWith('\r\n')) body = body.slice(2)
@@ -687,14 +717,16 @@ export function replaceRule(text: string, rule: RoutingRule, next: string): stri
   return splice(text, rule.start, rule.end, next)
 }
 
-/** 加在最后一条规则后面；`fallback` 总在它后面，看着才对。 */
-export function addRoutingRule(text: string, next: string): string {
-  const rules = parseRoutingRules(text)
+/** 加在最后一条规则后面；`fallback` 总在它后面，看着才对。DNS 的块写了就必须有 `fallback`，没有的一起写上。 */
+export function addRoutingRule(text: string, next: string, path = 'routing', fallback = ''): string {
+  const rules = parseRoutingRules(text, path)
   const last = rules.findLast((rule) => !rule.isFallback)
   const near = last ?? rules[0]
-  if (!near) return appendToSection(text, 'routing', [next])
-  const line = /^[ \t]*/.exec(text.slice(near.lineStart))![0] + next + lineEnding(text).slice(0, -1)
-  return last ? splice(text, last.lineEnd, last.lineEnd, '\n' + line) : splice(text, near.lineStart, near.lineStart, line + '\n')
+  const added = [next, ...(fallback && !rules.some((rule) => rule.isFallback) ? [`fallback: ${fallback}`] : [])]
+  if (!near) return appendToSection(text, path, added)
+  const indent = /^[ \t]*/.exec(text.slice(near.lineStart))![0]
+  if (!last) return splice(text, near.lineStart, near.lineStart, indent + next + lineEnding(text))
+  return insertAfter(text, last.lineEnd, added.map((line) => indent + line).join(lineEnding(text)))
 }
 
 /** 连同行尾注释一起挪到 `to` 现在的位置，中间的规则依次让位。 */
@@ -710,9 +742,9 @@ export function copyRule(text: string, rule: RoutingRule): string {
 }
 
 /** 写了几个 `fallback` 就改最后一个，它才生效。 */
-export function setFallback(text: string, outbound: string): string {
-  const rule = parseRoutingRules(text).findLast((item) => item.isFallback)
-  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, 'routing', [`fallback: ${outbound}`])
+export function setFallback(text: string, outbound: string, path = 'routing'): string {
+  const rule = parseRoutingRules(text, path).findLast((item) => item.isFallback)
+  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, path, [`fallback: ${outbound}`])
 }
 
 /** 在 group 节内新建子分组;group 节不存在时先创建。 */
@@ -721,32 +753,28 @@ export function addGroup(text: string, name: string, policy: string): string {
 }
 
 /**
- * 删除整个子分组。只有当分组独占若干整行时才连同缩进与行尾一起删,
- * 否则严格删除 `name { … }` 本身,避免连带同一行上的相邻分组。
+ * 删除整个块。只有当它独占若干整行时才连同缩进与行尾一起删,
+ * 否则严格删除 `name { … }` 本身,避免连带同一行上的相邻内容。
  */
-export function removeGroup(text: string, group: Group): string {
-  const closing = group.section.bodyEnd + 1
-  const lineStart = text.lastIndexOf('\n', group.section.nameStart) + 1
-  const ownsLineStart = text.slice(lineStart, group.section.nameStart).trim() === ''
+export function removeSection(text: string, section: Section): string {
+  const closing = section.bodyEnd + 1
+  const lineStart = text.lastIndexOf('\n', section.nameStart) + 1
+  const ownsLineStart = text.slice(lineStart, section.nameStart).trim() === ''
   let lineEnd = text.indexOf('\n', closing)
   if (lineEnd < 0) lineEnd = text.length
   const ownsLineEnd = text.slice(closing, lineEnd).trim() === ''
   if (!ownsLineStart || !ownsLineEnd) {
-    return splice(text, group.section.nameStart, closing, '')
+    return splice(text, section.nameStart, closing, '')
   }
   return splice(text, lineStart, lineEnd < text.length ? lineEnd + 1 : lineEnd, '')
 }
 
 /** 在子分组内已有声明之后插入一行,保持界面顺序与文件顺序一致。 */
 function addDeclaration(text: string, group: Group, declaration: string): string {
-  const newline = lineEnding(text)
   const lastDeclaration = [group.policy, ...group.filters]
     .filter((property): property is GroupProperty => property !== null)
     .reduce((furthest, property) => Math.max(furthest, property.lineEnd), -1)
-  let at = lastDeclaration < 0 ? group.section.bodyStart : lastDeclaration
-  // 行尾停在 '\n' 上,CRLF 文件要退到 '\r' 之前,否则插出 "\r\r\n"
-  if (text[at] === '\n' && text[at - 1] === '\r') at -= 1
-  return splice(text, at, at, newline + INDENT + INDENT + declaration)
+  return insertAfter(text, lastDeclaration < 0 ? group.section.bodyStart : lastDeclaration, INDENT + INDENT + declaration)
 }
 
 export function setGroupPolicy(text: string, group: Group, policy: string): string {

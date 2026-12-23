@@ -330,128 +330,16 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.locator('.desktop-nav a').filter({ hasText: '代理配置' }).click()
     await expect(page).toHaveURL(/\/proxy$/)
 
-    const dns = page.getByTestId('dns-card')
-    // 收起时那一行摘要必须说清里面有什么，否则用户不敢不展开
-    await expect(dns).toContainText('2 个上游 · 4 条规则')
-    await dns.locator('.fold-card-toggle').click()
-
-    // 手机上展开后，卡片头必须拆成标题行与动作行。挤在一行会溢出视口，
-    // 而 html/body 是 overflow-x: clip，溢出的部分不会有滚动条、直接被裁掉：
-    // DNS 的「编辑」曾整个跑到视口外，收起用的箭头也被挤没。
-    await page.setViewportSize({ width: 390, height: 844 })
-    for (const card of [dns]) {
-      const head = card.locator('.fold-card-head')
-      expect(await head.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-      await expect(card.locator('.fold-card-chevron')).toBeVisible()
-      const edit = card.locator('.fold-card-actions').getByRole('button', { name: '编辑' })
-      const box = await edit.boundingBox()
-      expect(box, '「编辑」应在视口内').not.toBeNull()
-      expect(box!.x).toBeGreaterThanOrEqual(0)
-      expect(box!.x + box!.width).toBeLessThanOrEqual(390)
-    }
-    await page.setViewportSize({ width: 1600, height: 900 })
-
-    await dns.locator('.fold-card-actions').getByRole('button', { name: '编辑' }).click()
-    const dnsModal = page.getByTestId('dns-editor-modal')
-    const dnsSimpleTab = dnsModal.locator('.n-tabs-tab', { hasText: '简单模式' })
-    const dnsAdvancedTab = dnsModal.locator('.n-tabs-tab', { hasText: '进阶模式' })
-    await expect(dnsSimpleTab).toHaveClass(/n-tabs-tab--active/)
-    await expect.poll(async () => (await dnsModal.boundingBox())?.height || 0).toBeGreaterThan(600)
-    const dnsModalLayout = await dnsModal.evaluate((element) => {
-      const content = element.querySelector<HTMLElement>(':scope > .n-card-content')
-      const footer = element.querySelector<HTMLElement>(':scope > .n-card__footer')
-      const modalRect = element.getBoundingClientRect()
-      const contentRect = content?.getBoundingClientRect()
-      const footerRect = footer?.getBoundingClientRect()
-      return {
-        background: getComputedStyle(element).backgroundColor,
-        height: modalRect.height,
-        overflow: getComputedStyle(element).overflow,
-        contentOverflowY: content ? getComputedStyle(content).overflowY : '',
-        contentInside: !!contentRect && contentRect.bottom <= modalRect.bottom + 1,
-        footerInside: !!footerRect && footerRect.bottom <= modalRect.bottom + 1,
-      }
-    })
-    expect(dnsModalLayout).toMatchObject({
-      background: 'rgb(44, 44, 50)',
-      overflow: 'hidden',
-      contentOverflowY: 'auto',
-      contentInside: true,
-      footerInside: true,
-    })
-    expect(dnsModalLayout.height).toBeGreaterThan(600)
-    const ipPreferenceSelect = dnsModal.locator('.dns-settings-grid label', { hasText: 'IP 版本偏好' }).locator('.n-base-selection')
-    await ipPreferenceSelect.click()
-    const dnsSelectMenu = page.locator('.n-base-select-menu:visible')
-    await expect(dnsSelectMenu).toBeVisible()
-    await expect.poll(() => dnsSelectMenu.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .toBe('rgb(23, 26, 34)')
-    await clickVisibleOption(page, '跟随请求（默认）')
-    const simpleUpstream = dnsModal.getByTestId('dns-upstreams-editor').getByLabel('上游地址').first().locator('input')
-    await simpleUpstream.fill('udp://1.1.1.1:53')
-    await dnsAdvancedTab.click()
-    const dnsSource = dnsModal.locator('textarea')
-    const originalDNSBody = await dnsSource.inputValue()
-    await expect(originalDNSBody).toContain("alidns: 'udp://223.5.5.5:53'")
-    const advancedDNSDraft = `${originalDNSBody}\n# 仅保留在进阶草稿`
-    await dnsSource.fill(advancedDNSDraft)
-    await dnsSimpleTab.click()
-    await expect(simpleUpstream).toHaveValue('udp://1.1.1.1:53')
-    await dnsAdvancedTab.click()
-    await expect(dnsSource).toHaveValue(advancedDNSDraft)
-    await dnsModal.getByRole('button', { name: '取消' }).click()
-
-    // 取消后两份草稿都应丢弃；重开看到的仍是配置正文，而不是任一未应用草稿。
-    await dns.locator('.fold-card-actions').getByRole('button', { name: '编辑' }).click()
-    const reopenedDNSModal = page.getByTestId('dns-editor-modal')
-    await reopenedDNSModal.locator('.n-tabs-tab', { hasText: '进阶模式' }).click()
-    await expect(reopenedDNSModal.locator('textarea')).toHaveValue(originalDNSBody)
-    await reopenedDNSModal.locator('.n-tabs-tab', { hasText: '简单模式' }).click()
-    await reopenedDNSModal.getByTestId('dns-upstreams-editor').getByLabel('上游地址').first().locator('input').fill('udp://1.1.1.1:53')
-    const requestRules = reopenedDNSModal.getByTestId('dns-request-rules-editor')
-    await requestRules.getByRole('button', { name: '添加规则' }).click()
-    const nodeDNSRule = requestRules.locator('.dns-rule-row').last()
-    await nodeDNSRule.getByLabel('DNS 条件类型').click()
-    await clickVisibleOption(page, '节点解析 · node')
-    await nodeDNSRule.getByLabel('DNS 条件字段').click()
-    await clickVisibleOption(page, '节点名称包含')
-    await nodeDNSRule.getByLabel('DNS 条件值').locator('input').fill('hk')
-    await expect(nodeDNSRule.getByLabel('DNS 规则目标').locator('.n-base-selection')).toContainText('alidns')
-    await reopenedDNSModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(page.getByText('DNS 设置已应用到配置，保存并重载后生效')).toBeVisible()
-
-    // 自定义 DNS 原文不应在卡片外常驻显示大段风险提示；只有准备从进阶模式
-    // 转为简单模式时才提示，并要求再次确认。
-    await dns.locator('.fold-card-actions').getByRole('button', { name: '编辑' }).click()
-    const advancedDNSModal = page.getByTestId('dns-editor-modal')
-    await advancedDNSModal.locator('.n-tabs-tab', { hasText: '进阶模式' }).click()
-    const safeDNSBody = await advancedDNSModal.locator('textarea').inputValue()
-    await advancedDNSModal.locator('textarea').fill(`${safeDNSBody}\n# 自定义 DNS 原文`)
-    await advancedDNSModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(dns.getByText('进阶配置', { exact: true })).toBeVisible()
-    await expect(dns.getByText('当前 DNS 包含结构化编辑器未覆盖的内容')).toHaveCount(0)
-
-    await dns.locator('.fold-card-actions').getByRole('button', { name: '编辑' }).click()
-    const guardedDNSModal = page.getByTestId('dns-editor-modal')
-    const guardedAdvancedTab = guardedDNSModal.locator('.n-tabs-tab', { hasText: '进阶模式' })
-    const guardedSimpleTab = guardedDNSModal.locator('.n-tabs-tab', { hasText: '简单模式' })
-    await expect(guardedAdvancedTab).toHaveClass(/n-tabs-tab--active/)
-    await guardedSimpleTab.click()
-    await expect(guardedDNSModal.getByText('当前 DNS 使用了简单模式无法表达的内容')).toBeVisible()
-    await guardedDNSModal.getByRole('button', { name: '应用到配置' }).click()
-    const dnsRebuildDialog = page.locator('.n-dialog', { hasText: '确认改用简单模式' })
-    await expect(dnsRebuildDialog.getByRole('button', { name: '重建并应用' })).toBeVisible()
-    await dnsRebuildDialog.getByRole('button', { name: '继续使用进阶模式' }).click()
-    await expect(guardedAdvancedTab).toHaveClass(/n-tabs-tab--active/)
-    await guardedDNSModal.locator('textarea').fill(safeDNSBody)
-    await guardedDNSModal.getByRole('button', { name: '应用到配置' }).click()
-    await expect(dns.getByText('进阶配置', { exact: true })).toHaveCount(0)
-
-    await dns.getByRole('button', { name: '另存为' }).click()
-    const dnsVersionModal = page.locator('.n-modal', { hasText: '保存 DNS 版本' })
-    await dnsVersionModal.getByPlaceholder('例如：家庭网络').fill('家庭网络')
-    await dnsVersionModal.getByRole('button', { name: '保存版本' }).click()
-    await expect(dns).toContainText('家庭网络')
+    await page.locator('.desktop-nav').getByRole('link', { name: 'DNS', exact: true }).click()
+    await expect(page).toHaveURL(/\/dns$/)
+    await page.locator('.cf-up', { hasText: 'alidns' }).click()
+    await page.getByLabel('地址', { exact: true }).fill('udp://1.1.1.1:53')
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.getByRole('button', { name: '添加请求规则', exact: true }).click()
+    await page.getByLabel('条件种类').selectOption('node')
+    await page.getByLabel('节点地址', { exact: true }).fill('name_keyword: hk')
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.locator('.desktop-nav').getByRole('link', { name: '代理配置' }).click()
 
     const groups = page.getByTestId('groups-card')
     for (const [name, problem] of [['代理', '分组名只能用英文字母'], ['direct', '「direct」在 dae 里另有意思'], ['proxy', '']]) {
@@ -532,7 +420,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
 
     await page.getByRole('link', { name: '分流规则', exact: true }).click()
     await expect(page).toHaveURL(/\/rules$/)
-    const rulesCard = page.locator('.cf-split > .cf-card')
+    const rulesCard = page.locator('.cf-stack > .cf-card')
     await rulesCard.getByRole('button', { name: '添加规则', exact: true }).click()
     const ruleEditor = page.locator('.ed')
     await ruleEditor.getByLabel('域名', { exact: true }).fill('geosite:gfw')
@@ -564,8 +452,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(saved).toContain('lan_interface: eth0')
     expect(saved).toContain('wan_interface: auto')
     expect(saved).toContain("alidns: 'udp://1.1.1.1:53'")
-    expect(saved).toContain('node(name_keyword: hk) -> alidns')
-    expect(saved).not.toContain('仅保留在进阶草稿')
+    expect(saved).toContain('node(name_keyword:hk) -> alidns')
 
     await capture(page, 'orchestration.png', 1600, 1120)
     const capabilityPattern = '**/api/v1/dae/capabilities'
@@ -1244,6 +1131,138 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.locator('.cf-save-dock').getByRole('button', { name: '放弃修改', exact: true }).click()
     await page.locator('dialog[open]').getByRole('button', { name: /放弃/ }).last().click()
     await expect(field('规则原文')).toHaveValue("domain('geosite:cn') -> direct")
+    await page.unroute('**/api/v1/config')
+    await page.unroute('**/api/v1/config/section-versions**')
+  })
+
+  await test.step('DNS：上游、两种规则、缓存与监听、方案，和原文里的错误', async () => {
+    const lines = [
+      'global {', '  log_level: info', '}', 'dns {', '  ipversion_prefer: 4 # 只要 IPv4', '  upstream {',
+      "    alidns: 'udp://198.51.100.53:53' # 国内", "    google: 'tcp+udp://198.51.100.54:53'", '  }', '  routing {', '    request {',
+      '      qname(geosite:cn, suffix:google) -> alidns', '      qtype(https) -> google', '      fallback: google', '    }', '  }', '}', '',
+    ]
+    const config = lines.join('\n')
+    const stamp = '2026-07-30T00:00:00Z'
+    const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) })
+    const plan = { id: 'old', kind: 'dns', name: '旧方案', content: "  upstream {\n    one: 'udp://198.51.100.1'\n  }", hash: 'old', createdAt: stamp, updatedAt: stamp }
+    const writes: string[] = []
+    await page.route('**/api/v1/config', (route) => {
+      if (route.request().method() !== 'GET') writes.push(route.request().method())
+      return route.fulfill(json({ path: '/etc/dae/config.dae', content: config, hash: 'dns', size: config.length, mode: '-rw-------', modifiedAt: stamp }))
+    })
+    await page.route('**/api/v1/config/section-versions**', (route) => route.fulfill(json({ schemaVersion: 1, versions: [plan] })))
+    await page.goto('/dns')
+    const card = (title: string) => page.locator('.cf-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    const upstreams = page.locator('.cf-up')
+    const requests = card('请求规则').locator('button.cf-row')
+    const responses = card('应答规则').locator('button.cf-row')
+    const editor = page.locator('.ed')
+    const field = (name: string) => editor.getByLabel(name, { exact: true })
+    const press = (name: string) => editor.getByRole('button', { name, exact: true }).click()
+    const draft = async () => {
+      await page.locator('.desktop-nav').getByRole('link', { name: '配置文件' }).click()
+      const text = await page.locator('.cf-editor-card textarea').inputValue()
+      await page.locator('.desktop-nav').getByRole('link', { name: 'DNS', exact: true }).click()
+      return text.split('\n')
+    }
+    await expect(page.locator('.ui-facts')).toHaveText(/上游\s*2 个.*请求规则\s*2 条.*应答规则\s*0 条/)
+    await expect(upstreams).toHaveText([/^alidnsudp:.*用在 1 处$/, /^googletcp\+udp:.*用在 2 处$/])
+    await expect(requests).toHaveText([/^1域名 geosite:cn、googlealidns$/, /^2查询类型 httpsgoogle$/])
+    await expect(card('应答规则').getByRole('combobox')).toHaveValue('accept')
+
+    // 上游：填错不写进去，改名带上用到它的地方，在用的删不掉
+    await upstreams.nth(1).click()
+    await field('名称').fill('alidns')
+    await field('地址').fill('http://dns.example')
+    await press('完成')
+    await expect(editor.getByRole('alert')).toHaveText(['没有写进配置：已经有「alidns」这个上游', '没有写进配置：没有 http:// 这种协议，可以用 udp、tcp、tcp+udp、tls、quic、https、h3'])
+    await field('名称').fill('g')
+    await field('地址').fill('https://dns.example/dns-query')
+    await press('完成')
+    await expect(requests.nth(1)).toHaveText(/^2查询类型 httpsg$/)
+    await upstreams.nth(1).click()
+    await editor.getByRole('button', { name: '上游操作', exact: true }).click()
+    await expect(page.getByRole('menuitem', { name: '删除' })).toBeDisabled()
+    await expect(page.getByRole('menuitem', { name: '删除' })).toContainText('还有 2 处在用')
+    await page.keyboard.press('Escape')
+    await press('取消')
+    await page.getByRole('button', { name: '添加上游', exact: true }).click()
+    await field('名称').fill('extra')
+    await field('地址').fill('h3://dns.example')
+    await press('完成')
+    await expect(upstreams.nth(2)).toHaveText(/^extrah3:\/\/dns\.example没有用到$/)
+    await expect(upstreams.nth(2).getByRole('img', { name: '改过，还没保存' })).toBeVisible()
+
+    // 请求规则：没有前缀的域名补上 suffix:；节点的查询只能去上游
+    await page.getByRole('button', { name: '添加请求规则', exact: true }).click()
+    await expect(field('条件种类').locator('option')).toHaveText(['域名', '查询类型', '节点地址', '订阅里的节点', '订阅链接'])
+    await expect(field('不接管 DNS')).toHaveCount(0)
+    await field('域名').fill('a.test\nfull:b.test')
+    await field('去向').selectOption('reject')
+    await press('完成')
+    await expect(editor).toContainText('第 3 条请求规则')
+    await field('条件种类').selectOption('node')
+    await field('节点地址').fill('name_regex: ^hk{1,2}')
+    await press('完成')
+    await expect(editor.getByRole('alert')).toContainText('「节点地址」的去向只能是上游')
+    await field('去向').selectOption('extra')
+    await press('完成')
+    await expect(upstreams.nth(2)).toContainText('用在 1 处')
+    await card('请求规则').getByRole('combobox').selectOption('asis')
+
+    // 应答规则：这一块原来没有，连同 fallback 一起补上
+    await page.getByRole('button', { name: '添加应答规则', exact: true }).click()
+    await field('条件种类').selectOption('ip')
+    await field('结果地址').fill('geoip:private')
+    await press('完成')
+    await expect(responses).toHaveText([/^1结果地址 geoip:privatealidns$/])
+
+    // 缓存与监听：默认值不落到文件里，填错的留在框里
+    const row = (title: string) => page.locator('.ui-setrow').filter({ hasText: title })
+    await row('IP 版本偏好').getByRole('combobox').selectOption('6')
+    await row('缓存上限').getByRole('textbox').fill('-1')
+    await row('缓存上限').getByRole('textbox').blur()
+    await expect(row('缓存上限').getByRole('alert')).toBeVisible()
+    await row('缓存上限').getByRole('textbox').fill('1000')
+    await row('监听地址').getByRole('textbox').fill('udp://127.0.0.1')
+    await row('监听地址').getByRole('textbox').blur()
+    await expect(row('监听地址').getByRole('alert')).toContainText('端口不能省')
+    await row('监听地址').getByRole('textbox').fill('udp://127.0.0.1:5353')
+    await page.getByRole('button', { name: '添加域名', exact: true }).click()
+    await page.getByLabel('域名', { exact: true }).fill('*.test')
+    await page.getByLabel('缓存多少秒', { exact: true }).fill('30')
+    await page.keyboard.press('Enter')
+    await expect(row('固定缓存时间').getByRole('alert')).toContainText('不能有中文、通配符和空格')
+    await page.getByLabel('域名', { exact: true }).fill('DDNS.test')
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('ddns.test 缓存多少秒', { exact: true })).toHaveValue('30')
+    expect(await draft()).toEqual([
+      ...lines.slice(0, 4), '  ipversion_prefer: 6 # 只要 IPv4', '  max_cache_size: 1000', "  bind: 'udp://127.0.0.1:5353'", '  upstream {', lines[6],
+      "    g: 'https://dns.example/dns-query'", "    extra: 'h3://dns.example'", '  }', '  routing {', '    request {', lines[11], '      qtype(https) -> g',
+      "      node(name_regex:'^hk{1,2}') -> extra", '      fallback: asis', '    }', '    response {', '      ip(geoip:private) -> alidns', '      fallback: accept', '    }', '  }',
+      '  fixed_domain_ttl {', '    ddns.test: 30', '  }', '}', '',
+    ])
+
+    // 换方案；没点完成就离开要问
+    await page.getByRole('button', { name: '方案', exact: true }).click()
+    await page.getByRole('menuitem', { name: '旧方案', exact: true }).click()
+    await expect(page.locator('dialog[open]')).toContainText('会替换现在的 DNS 设置')
+    await page.locator('dialog[open]').getByRole('button', { name: '替换设置', exact: true }).click()
+    await expect(upstreams).toHaveText([/^oneudp:.*没有用到$/])
+    await upstreams.first().click()
+    await field('名称').fill('two')
+    await page.locator('.desktop-nav').getByRole('link', { name: '分流规则' }).click()
+    await page.locator('dialog[open]', { hasText: '放弃没填完的修改？' }).getByRole('button', { name: '继续编辑', exact: true }).click()
+    await expect(page).toHaveURL(/\/dns$/)
+    await press('完成')
+
+    // dae validate 会放过、重载才失败的写法，原文里写了也存不下去
+    await page.locator('.desktop-nav').getByRole('link', { name: '配置文件' }).click()
+    await page.locator('main textarea').first().fill(config.replace('udp://198.51.100.53:53', '198.51.100.53:53'))
+    await page.locator('.cf-save-dock').getByRole('button', { name: /更多/ }).click()
+    await page.getByRole('menuitem', { name: '仅保存' }).click()
+    await expect(page.locator('.cf-save-dock')).toContainText('第 7 行：DNS 上游「alidns」前面要写协议，例如 udp://')
+    expect(writes).toEqual([])
     await page.unroute('**/api/v1/config')
     await page.unroute('**/api/v1/config/section-versions**')
   })
@@ -2205,17 +2224,15 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(mobileGroupModal.locator('.group-fixed-node-hint')).toBeVisible()
     await mobileGroupModal.getByRole('button', { name: '取消' }).click()
 
-    await page.getByTestId('dns-card').locator('.fold-card-toggle').click()
-    await page.getByTestId('dns-card').locator('.fold-card-actions')
-      .getByRole('button', { name: '编辑' }).click()
-    const dnsModal = page.getByTestId('dns-editor-modal')
-    const dnsModalBox = await dnsModal.boundingBox()
-    expect(dnsModalBox).not.toBeNull()
-    expect(dnsModalBox!.x).toBeGreaterThanOrEqual(0)
-    expect(dnsModalBox!.x + dnsModalBox!.width).toBeLessThanOrEqual(390)
-    await expect(dnsModal).toHaveCSS('height', '844px')
-    expect(await dnsModal.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    await dnsModal.getByRole('button', { name: '取消' }).click()
+    await page.goto('/dns')
+    // 名称独占一行，不会被挤成竖排
+    expect((await page.locator('.cf-up b').first().boundingBox())!.height).toBeLessThan(30)
+    await page.locator('.cf-up').first().click()
+    const upstreamSheet = page.getByRole('dialog', { name: '上游 alidns' })
+    await expect(upstreamSheet.getByLabel('地址', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await upstreamSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(upstreamSheet).toHaveCount(0)
 
     await page.route('**/api/v1/dae/install', async (route) => {
       if (route.request().method() !== 'GET') return route.continue()
