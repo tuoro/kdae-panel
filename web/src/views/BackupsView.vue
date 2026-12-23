@@ -1,578 +1,421 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue'
-import { NAlert, NButton, NCard, NCheckbox, NDataTable, NDropdown, NEmpty, NIcon, NInput, NModal, NSpace, NSpin, NTag, NText, useDialog, useMessage, type DataTableColumns, type DataTableRowKey } from 'naive-ui'
-import { CloudUploadOutline, CreateOutline, DownloadOutline, GitCompareOutline, PencilOutline, RefreshOutline, ReturnUpBackOutline, TrashOutline } from '@vicons/ionicons5'
+import { computed, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { Info, Plus, TriangleAlert, X } from '@lucide/vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiEmpty from '../components/ui/UiEmpty.vue'
+import UiSkeleton from '../components/ui/UiSkeleton.vue'
+import UiSheet from '../components/ui/UiSheet.vue'
+import UiMenu, { type UiMenuItem } from '../components/ui/UiMenu.vue'
+import ConfigDiff from '../components/config/ConfigDiff.vue'
 import { deleteJSON, getDownload, getJSON, postForm, postJSON, putJSON } from '../api/client'
 import type { ConfigBackup, ConfigBackupPreview, ConfigSaveResult } from '../types/api'
+import { injectConfigDraft } from '../composables/useConfigDraft'
+import { useConfirm } from '../composables/useConfirm'
 import { useMobileViewport } from '../composables/useMobileViewport'
-import { formatBytes, formatDateTime, shortHash } from '../utils/format'
+import { formatBytes, formatRecentTime } from '../utils/format'
+import { lineDiff } from '../utils/lineDiff'
 
-const message = useMessage()
-const dialog = useDialog()
-const mobile = useMobileViewport()
+const draft = injectConfigDraft()
+const confirm = useConfirm()
+const phone = useMobileViewport(640)
 const loading = ref(true)
-const restoring = ref('')
-const deleting = ref('')
-const batchDeleting = ref(false)
-const exporting = ref('')
-const importing = ref(false)
-const importInput = ref<HTMLInputElement | null>(null)
 const backups = ref<ConfigBackup[]>([])
-const checkedRowKeys = ref<DataTableRowKey[]>([])
-const editorVisible = ref(false)
-const saving = ref(false)
+const listError = ref('')
+const listNotice = ref('')
+const preview = ref<ConfigBackupPreview | null>(null)
+const previewOpen = ref(false)
+const previewLoading = ref('')
+const restoring = ref('')
+const restoreError = ref('')
+const editorOpen = ref(false)
 const editingID = ref('')
 const draftName = ref('')
 const draftNote = ref('')
-const previewVisible = ref(false)
-const previewLoading = ref('')
-const preview = ref<ConfigBackupPreview | null>(null)
-const selectedIDs = computed(() => new Set(checkedRowKeys.value.map(String)))
-const selectedCount = computed(() => selectedIDs.value.size)
-const allBackupsSelected = computed(() => backups.value.length > 0
-  && backups.value.every((backup) => selectedIDs.value.has(backup.id)))
-const someBackupsSelected = computed(() => selectedCount.value > 0 && !allBackupsSelected.value)
-const interactionBusy = computed(() => Boolean(
-  loading.value || saving.value || restoring.value || deleting.value
-  || batchDeleting.value || previewLoading.value || exporting.value || importing.value,
+const editorError = ref('')
+const savingMeta = ref(false)
+const deletingID = ref('')
+const exportingID = ref('')
+const importing = ref(false)
+const importInput = ref<HTMLInputElement | null>(null)
+const selectionMode = ref(false)
+const selectedIDs = ref<string[]>([])
+const allCheck = ref<HTMLInputElement | null>(null)
+
+const draftChanges = computed(() => {
+  const diff = lineDiff(draft.document.value?.content ?? '', draft.content.value)
+  return diff === null ? '多处' : `${diff.changes} 处`
+})
+const allSelected = computed(() => backups.value.length > 0 && selectedIDs.value.length === backups.value.length)
+const someSelected = computed(() => selectedIDs.value.length > 0 && !allSelected.value)
+const busy = computed(() => Boolean(
+  restoring.value || deletingID.value || savingMeta.value || exportingID.value || importing.value || previewLoading.value,
 ))
 
-const columns: DataTableColumns<ConfigBackup> = [
-  {
-    type: 'selection',
-    width: 46,
-    fixed: 'left',
-    disabled: () => interactionBusy.value,
-  },
-  {
-    title: '名称',
-    key: 'name',
-    minWidth: 170,
-    render: (row) => row.name || h(NText, { depth: 3 }, { default: () => '自动备份' }),
-  },
-  {
-    title: '备注',
-    key: 'note',
-    minWidth: 220,
-    ellipsis: { tooltip: true },
-    render: (row) => row.note || h(NText, { depth: 3 }, { default: () => '—' }),
-  },
-  {
-    title: '创建时间',
-    key: 'createdAt',
-    width: 180,
-    render: (row) => formatDateTime(row.createdAt),
-  },
-  {
-    title: '内容摘要',
-    key: 'hash',
-    minWidth: 150,
-    render: (row) => h(NTag, { size: 'small', bordered: false }, { default: () => shortHash(row.hash) }),
-  },
-  {
-    title: '大小',
-    key: 'size',
-    width: 110,
-    render: (row) => formatBytes(row.size),
-  },
-  {
-    title: '区块版本',
-    key: 'versions',
-    minWidth: 150,
-    render: (row) => `DNS ${row.dnsVersions || 0} · 路由 ${row.routingVersions || 0}`,
-  },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 376,
-    fixed: 'right',
-    render: (row) => h(
-      NSpace,
-      { size: 6, align: 'center', wrap: false },
-      {
-        default: () => [
-          h(NButton, {
-            size: 'small', secondary: true, title: '与当前配置对比',
-            loading: previewLoading.value === row.id,
-            disabled: interactionBusy.value,
-            onClick: () => void openPreview(row),
-          }, {
-            icon: () => h(NIcon, null, { default: () => h(GitCompareOutline) }),
-            default: () => '对比',
-          }),
-          h(NDropdown, {
-            trigger: 'click',
-            options: [
-              { label: '完整配置包（.kdae）', key: 'package' },
-              { label: '仅 dae 配置（.dae）', key: 'dae' },
-            ],
-            disabled: interactionBusy.value,
-            onSelect: (format: string) => void exportBackup(row, format === 'dae'),
-          }, {
-            default: () => h(NButton, {
-              size: 'small', secondary: true,
-              loading: exporting.value === row.id,
-              disabled: interactionBusy.value,
-            }, {
-              icon: () => h(NIcon, null, { default: () => h(DownloadOutline) }),
-              default: () => '导出',
-            }),
-          }),
-          h(NButton, {
-            size: 'small', secondary: true, type: 'primary',
-            loading: restoring.value === row.id,
-            disabled: interactionBusy.value,
-            onClick: () => void openPreview(row),
-          }, {
-            icon: () => h(NIcon, null, { default: () => h(ReturnUpBackOutline) }),
-            default: () => '恢复',
-          }),
-          h(NButton, {
-            size: 'small', quaternary: true, title: '编辑名称和备注',
-            disabled: interactionBusy.value,
-            onClick: () => openEditor(row),
-          }, {
-            icon: () => h(NIcon, null, { default: () => h(PencilOutline) }),
-          }),
-          h(NButton, {
-            size: 'small', quaternary: true, type: 'error', title: '删除配置存档',
-            loading: deleting.value === row.id,
-            disabled: interactionBusy.value,
-            onClick: () => confirmDelete(row),
-          }, {
-            icon: () => h(NIcon, null, { default: () => h(TrashOutline) }),
-          }),
-        ],
-      },
-    ),
-  },
-]
+watch([selectedIDs, backups], () => {
+  if (allCheck.value) allCheck.value.indeterminate = someSelected.value
+}, { deep: true, flush: 'post' })
 
-async function load() {
+function clearMessages(): void {
+  listError.value = ''
+  listNotice.value = ''
+}
+function messageOf(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
+async function loadBackups(): Promise<void> {
   loading.value = true
   try {
-    const loaded = await getJSON<ConfigBackup[]>('/api/v1/config/backups')
-    backups.value = loaded
-    const available = new Set(loaded.map((backup) => backup.id))
-    checkedRowKeys.value = checkedRowKeys.value.filter((id) => available.has(String(id)))
+    backups.value = await getJSON<ConfigBackup[]>('/api/v1/config/backups')
+    const available = new Set(backups.value.map((backup) => backup.id))
+    selectedIDs.value = selectedIDs.value.filter((id) => available.has(id))
+    if (selectionMode.value && backups.value.length === 0) exitSelection()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '读取备份失败')
+    listError.value = messageOf(error, '读取备份失败')
   } finally {
     loading.value = false
   }
 }
 
-async function exportBackup(backup: ConfigBackup, raw = false) {
-  exporting.value = backup.id
+function exitSelection(): void {
+  selectionMode.value = false
+  selectedIDs.value = []
+}
+function enterSelection(): void {
+  exitSelection()
+  selectionMode.value = true
+}
+function toggleSelection(id: string): void {
+  selectedIDs.value = selectedIDs.value.includes(id)
+    ? selectedIDs.value.filter((item) => item !== id)
+    : [...selectedIDs.value, id]
+}
+function toggleAll(): void {
+  selectedIDs.value = allSelected.value ? [] : backups.value.map((backup) => backup.id)
+}
+function rowClicked(event: MouseEvent, row: ConfigBackup): void {
+  if ((event.target as HTMLElement).closest('button, input, a')) return
+  if (selectionMode.value) toggleSelection(row.id)
+  else void openPreview(row)
+}
+function onSelectRow(row: ConfigBackup): void {
+  if (selectionMode.value) toggleSelection(row.id)
+  else void openPreview(row)
+}
+
+const headerMenuItems = computed<UiMenuItem[]>(() => [
+  ...(phone.value ? [{ value: 'import', label: '导入' }] : []),
+  { value: 'select', label: '选择多份删除', disabled: backups.value.length === 0 || busy.value },
+])
+function onHeaderMenu(value: string): void {
+  if (value === 'import') chooseImport()
+  else if (value === 'select') enterSelection()
+}
+
+async function openPreview(row: ConfigBackup): Promise<void> {
+  if (previewLoading.value) return
+  clearMessages()
+  previewLoading.value = row.id
   try {
-    const suffix = raw ? '?format=dae' : ''
-    const result = await getDownload(`/api/v1/config/backups/${encodeURIComponent(backup.id)}/export${suffix}`)
+    preview.value = await getJSON<ConfigBackupPreview>(`/api/v1/config/backups/${encodeURIComponent(row.id)}/preview`)
+    restoreError.value = ''
+    previewOpen.value = true
+  } catch (error) {
+    listError.value = messageOf(error, '比较配置存档失败')
+  } finally {
+    previewLoading.value = ''
+  }
+}
+
+function openEditor(backup?: ConfigBackup): void {
+  clearMessages()
+  editingID.value = backup?.id || ''
+  draftName.value = backup?.name || ''
+  draftNote.value = backup?.note || ''
+  editorError.value = ''
+  editorOpen.value = true
+}
+function openNewBackup(): void {
+  if (busy.value) return
+  openEditor()
+}
+async function saveMetadata(): Promise<void> {
+  const name = draftName.value.trim()
+  const note = draftNote.value.trim()
+  editorError.value = ''
+  if (!name) { editorError.value = '请填写名称'; return }
+  if (name.length > 80) { editorError.value = '名称最多 80 个字符'; return }
+  if (note.length > 500) { editorError.value = '备注最多 500 个字符'; return }
+  savingMeta.value = true
+  try {
+    if (editingID.value) {
+      await putJSON<ConfigBackup>(`/api/v1/config/backups/${encodeURIComponent(editingID.value)}`, { name, note })
+    } else {
+      await postJSON<ConfigBackup>('/api/v1/config/backups', { name, note })
+    }
+    editorOpen.value = false
+    await loadBackups()
+  } catch (error) {
+    editorError.value = messageOf(error, '保存配置存档失败')
+  } finally {
+    savingMeta.value = false
+  }
+}
+
+function backupMenuItems(row: ConfigBackup): UiMenuItem[] {
+  return [
+    { value: 'restore', label: '恢复', disabled: busy.value },
+    { value: 'package', label: '导出配置包', disabled: busy.value },
+    { value: 'dae', label: '导出 dae 配置', disabled: busy.value },
+    { value: 'rename', label: '改名称和备注', disabled: busy.value },
+    { value: 'delete', label: '删除', danger: true, disabled: busy.value },
+  ]
+}
+function onBackupMenu(row: ConfigBackup, value: string): void {
+  if (value === 'restore') void openPreview(row)
+  else if (value === 'package') void exportBackup(row, false)
+  else if (value === 'dae') void exportBackup(row, true)
+  else if (value === 'rename') openEditor(row)
+  else if (value === 'delete') void askDelete(row)
+}
+
+async function exportBackup(row: ConfigBackup, raw: boolean): Promise<void> {
+  if (exportingID.value) return
+  clearMessages()
+  exportingID.value = row.id
+  try {
+    const result = await getDownload(`/api/v1/config/backups/${encodeURIComponent(row.id)}/export${raw ? '?format=dae' : ''}`)
     const url = URL.createObjectURL(result.blob)
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = result.filename
     anchor.click()
     URL.revokeObjectURL(url)
-    message.success(raw ? 'dae 配置已导出' : '完整配置包已导出')
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '导出配置存档失败')
+    listError.value = messageOf(error, '导出配置存档失败')
   } finally {
-    exporting.value = ''
+    exportingID.value = ''
   }
 }
 
-function chooseImport() {
+function chooseImport(): void {
+  if (busy.value) return
   importInput.value?.click()
 }
-
-async function importBackup(event: Event) {
+async function importBackup(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  clearMessages()
   importing.value = true
   try {
     const payload = new FormData()
     payload.append('file', file)
     payload.append('name', file.name.replace(/\.(?:kdae|dae)$/i, ''))
     await postForm<ConfigBackup>('/api/v1/config/backups/import', payload)
-    message.success('配置包已导入存档，确认差异后即可恢复')
-    await load()
+    listNotice.value = '配置包已导入存档，确认差异后即可恢复'
+    await loadBackups()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '导入配置包失败')
+    listError.value = messageOf(error, '导入配置包失败')
   } finally {
     importing.value = false
   }
 }
 
-function setBackupSelected(id: string, checked: boolean) {
-  const selected = selectedIDs.value
-  if (checked) selected.add(id)
-  else selected.delete(id)
-  checkedRowKeys.value = [...selected]
-}
-
-function setAllBackupsSelected(checked: boolean) {
-  checkedRowKeys.value = checked ? backups.value.map((backup) => backup.id) : []
-}
-
-async function openPreview(backup: ConfigBackup) {
-  previewLoading.value = backup.id
-  try {
-    preview.value = await getJSON<ConfigBackupPreview>(
-      `/api/v1/config/backups/${encodeURIComponent(backup.id)}/preview`,
-    )
-    previewVisible.value = true
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '比较配置存档失败')
-  } finally {
-    previewLoading.value = ''
-  }
-}
-
-function openEditor(backup?: ConfigBackup) {
-  editingID.value = backup?.id || ''
-  draftName.value = backup?.name || ''
-  draftNote.value = backup?.note || ''
-  editorVisible.value = true
-}
-
-async function saveMetadata() {
-  saving.value = true
-  try {
-    if (editingID.value) {
-      await putJSON<ConfigBackup>(`/api/v1/config/backups/${encodeURIComponent(editingID.value)}`, {
-        name: draftName.value,
-        note: draftNote.value,
-      })
-      message.success('配置存档信息已更新')
-    } else {
-      await postJSON<ConfigBackup>('/api/v1/config/backups', {
-        name: draftName.value,
-        note: draftNote.value,
-      })
-      message.success('当前配置已保存为存档')
-    }
-    editorVisible.value = false
-    await load()
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '保存配置存档失败')
-  } finally {
-    saving.value = false
-  }
-}
-
-function confirmDelete(backup: ConfigBackup) {
-  dialog.warning({
+async function askDelete(row: ConfigBackup): Promise<void> {
+  const ok = await confirm.ask({
     title: '删除配置存档',
-    content: `将删除“${backup.name || '自动备份'}”及其配置内容，删除后无法恢复。`,
-    positiveText: '删除存档',
-    negativeText: '取消',
-    onPositiveClick: () => deleteBackup(backup),
+    body: `将删除“${row.name || '自动备份'}”及其配置内容，删除后无法恢复。`,
+    confirmLabel: '删除存档',
+    cancelLabel: '取消',
+    destructive: true,
   })
-}
-
-async function deleteBackup(backup: ConfigBackup) {
-  deleting.value = backup.id
+  if (!ok) return
+  deletingID.value = row.id
+  clearMessages()
   try {
-    await deleteJSON<void>(`/api/v1/config/backups/${encodeURIComponent(backup.id)}`, {})
-    message.success('配置存档已删除')
-    await load()
+    await deleteJSON<void>(`/api/v1/config/backups/${encodeURIComponent(row.id)}`, {})
+    await loadBackups()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除配置存档失败')
+    listError.value = messageOf(error, '删除配置存档失败')
   } finally {
-    deleting.value = ''
+    deletingID.value = ''
   }
 }
 
-function confirmBatchDelete() {
-  const count = selectedCount.value
-  if (!count) return
-  dialog.warning({
+async function confirmBatchDelete(): Promise<void> {
+  if (!selectedIDs.value.length || busy.value) return
+  const count = selectedIDs.value.length
+  const ok = await confirm.ask({
     title: '批量删除配置存档',
-    content: `将删除已选择的 ${count} 份配置存档及其配置内容，删除后无法恢复。`,
-    positiveText: `删除 ${count} 份`,
-    negativeText: '取消',
-    onPositiveClick: deleteSelectedBackups,
+    body: `将删除已选择的 ${count} 份配置存档及其配置内容，删除后无法恢复。`,
+    confirmLabel: `删除 ${count} 份`,
+    cancelLabel: '取消',
+    destructive: true,
   })
+  if (ok) await deleteSelected()
 }
-
-async function deleteSelectedBackups() {
+async function deleteSelected(): Promise<void> {
   const ids = [...selectedIDs.value]
   if (!ids.length) return
-  batchDeleting.value = true
-  const deleted = new Set<string>()
   const failures: string[] = []
+  let deleted = 0
+  clearMessages()
   try {
     for (const id of ids) {
       try {
         await deleteJSON<void>(`/api/v1/config/backups/${encodeURIComponent(id)}`, {})
-        deleted.add(id)
+        deleted += 1
       } catch (error) {
-        failures.push(error instanceof Error ? error.message : `删除 ${id} 失败`)
+        failures.push(id)
+        listError.value = messageOf(error, `删除 ${id} 失败`)
       }
     }
   } finally {
-    batchDeleting.value = false
+    await loadBackups()
   }
-  backups.value = backups.value.filter((backup) => !deleted.has(backup.id))
-  checkedRowKeys.value = ids.filter((id) => !deleted.has(id))
-
   if (!failures.length) {
-    message.success(`已删除 ${deleted.size} 份配置存档`)
-    return
+    exitSelection()
+    listNotice.value = `已删除 ${deleted} 份配置存档`
+  } else {
+    selectedIDs.value = failures
+    listError.value = `已删除 ${deleted} 份，${failures.length} 份失败；失败项已保留选中。${listError.value}`
   }
-  message.error(
-    `已删除 ${deleted.size} 份，${failures.length} 份失败；失败项已保留选中。${failures[0]}`,
-  )
 }
 
-async function restore(preflight: ConfigBackupPreview) {
-  const backup = preflight.backup
-  restoring.value = backup.id
+async function restore(): Promise<void> {
+  const current = preview.value
+  if (!current || !current.valid || current.same || restoring.value) return
+  if (draft.dirty.value) {
+    const ok = await confirm.ask({
+      title: '恢复存档？',
+      body: `恢复后，还没保存的 ${draftChanges.value}修改会丢掉。`,
+      confirmLabel: '恢复并重载',
+      cancelLabel: '取消',
+      destructive: true,
+    })
+    if (!ok) return
+  }
+  restoring.value = current.backup.id
+  restoreError.value = ''
   try {
-    const result = await postJSON<ConfigSaveResult>(`/api/v1/config/backups/${encodeURIComponent(backup.id)}/restore`, {
-      expectedHash: preflight.currentHash,
+    const result = await postJSON<ConfigSaveResult>(`/api/v1/config/backups/${encodeURIComponent(current.backup.id)}/restore`, {
+      expectedHash: current.currentHash,
       apply: true,
     })
-    previewVisible.value = false
-    message.success(result.deferred
+    previewOpen.value = false
+    preview.value = null
+    listNotice.value = result.deferred
       ? '配置已恢复；dae 当前未运行，下次启动时生效'
-      : '配置已恢复并完成无损重载')
-    await load()
+      : '配置已恢复并完成无损重载'
+    await draft.load()
+    await loadBackups()
   } catch (error) {
-    message.error(error instanceof Error ? error.message : '恢复配置失败')
+    restoreError.value = messageOf(error, '恢复配置失败')
   } finally {
     restoring.value = ''
   }
 }
 
-onMounted(() => void load())
+watch(() => draft.status.value.kind, (kind) => {
+  if (kind === 'saved') void loadBackups()
+})
+onBeforeRouteLeave(() => { exitSelection() })
+onMounted(() => { void loadBackups() })
 </script>
 
 <template>
-  <div class="page-stack backups-page">
-    <div class="page-toolbar">
-      <div>
-        <h2>配置历史</h2>
-        <NText depth="3">保存当前配置或查看自动历史；恢复操作同样受并发摘要保护</NText>
-      </div>
-      <input ref="importInput" class="visually-hidden" type="file" accept=".kdae,.dae" @change="importBackup">
-      <NSpace class="backup-toolbar-actions" :wrap="false">
-        <NButton
-          type="error"
-          secondary
-          :loading="batchDeleting"
-          :disabled="!selectedCount || interactionBusy"
-          @click="confirmBatchDelete"
-        >
-          <template #icon><NIcon><TrashOutline /></NIcon></template>
-          {{ selectedCount ? `批量删除 (${selectedCount})` : '批量删除' }}
-        </NButton>
-        <NButton type="primary" secondary :disabled="interactionBusy" @click="openEditor()">
-          <template #icon><NIcon><CreateOutline /></NIcon></template>保存当前配置
-        </NButton>
-        <NButton secondary :loading="importing" :disabled="interactionBusy" @click="chooseImport">
-          <template #icon><NIcon><CloudUploadOutline /></NIcon></template>导入
-        </NButton>
-        <NButton
-          class="backup-refresh-action"
-          secondary
-          title="刷新配置存档"
-          aria-label="刷新配置存档"
-          :loading="loading"
-          :disabled="interactionBusy"
-          @click="load"
-        >
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>
-          <span class="backup-refresh-label">刷新</span>
-        </NButton>
-      </NSpace>
-    </div>
-    <NCard content-style="padding: 0;">
-      <NDataTable
-        v-if="!mobile"
-        :columns="columns"
-        :data="backups"
-        :loading="loading"
-        :row-key="(row: ConfigBackup) => row.id"
-        :checked-row-keys="checkedRowKeys"
-        :scroll-x="1120"
-        :bordered="false"
-        @update:checked-row-keys="checkedRowKeys = $event"
-      />
-      <NSpin v-else :show="loading">
-        <div v-if="backups.length" class="mobile-backup-content">
-          <div class="mobile-backup-selection" data-testid="mobile-backup-selection">
-            <NCheckbox
-              :checked="allBackupsSelected"
-              :indeterminate="someBackupsSelected"
-              :disabled="interactionBusy"
-              @update:checked="setAllBackupsSelected"
-            >
-              全选
-            </NCheckbox>
-            <NText depth="3">已选 {{ selectedCount }} / 共 {{ backups.length }} 项</NText>
-          </div>
-          <div class="mobile-record-list" data-testid="mobile-backup-list">
-            <article v-for="backup in backups" :key="backup.id" class="mobile-record">
-              <div class="mobile-record-head">
-                <NCheckbox
-                  :checked="selectedIDs.has(backup.id)"
-                  :disabled="interactionBusy"
-                  :aria-label="`选择${backup.name || '自动备份'}`"
-                  @update:checked="setBackupSelected(backup.id, $event)"
-                />
-                <div class="mobile-record-title">{{ backup.name || '自动备份' }}</div>
-                <NTag size="small" :bordered="false">{{ shortHash(backup.hash) }}</NTag>
-              </div>
-              <p v-if="backup.note" class="mobile-record-description">{{ backup.note }}</p>
-              <div class="mobile-record-meta">
-                <span>创建<strong>{{ formatDateTime(backup.createdAt) }}</strong></span>
-                <span>大小<strong>{{ formatBytes(backup.size) }}</strong></span>
-                <span>区块版本<strong>DNS {{ backup.dnsVersions || 0 }} · 路由 {{ backup.routingVersions || 0 }}</strong></span>
-              </div>
-              <div class="mobile-action-row backup-mobile-actions">
-                <NButton
-                  class="backup-action-text"
-                  size="small"
-                  secondary
-                  type="primary"
-                  :loading="restoring === backup.id"
-                  :disabled="interactionBusy"
-                  @click="openPreview(backup)"
-                >
-                  <template #icon><NIcon><ReturnUpBackOutline /></NIcon></template>恢复
-                </NButton>
-                <NButton
-                  class="backup-action-text"
-                  size="small"
-                  secondary
-                  :loading="previewLoading === backup.id"
-                  :disabled="interactionBusy"
-                  @click="openPreview(backup)"
-                >
-                  <template #icon><NIcon><GitCompareOutline /></NIcon></template>对比
-                </NButton>
-                <NButton
-                  class="backup-action-text"
-                  size="small"
-                  secondary
-                  :loading="exporting === backup.id"
-                  :disabled="interactionBusy"
-                  @click="exportBackup(backup)"
-                >
-                  <template #icon><NIcon><DownloadOutline /></NIcon></template>导出
-                </NButton>
-                <NButton
-                  class="backup-action-icon"
-                  size="small"
-                  secondary
-                  title="编辑配置存档"
-                  :aria-label="`编辑${backup.name || '自动备份'}`"
-                  :disabled="interactionBusy"
-                  @click="openEditor(backup)"
-                >
-                  <template #icon><NIcon><PencilOutline /></NIcon></template>
-                </NButton>
-                <NButton
-                  class="backup-action-icon"
-                  size="small"
-                  secondary
-                  type="error"
-                  title="删除配置存档"
-                  :aria-label="`删除${backup.name || '自动备份'}`"
-                  :loading="deleting === backup.id"
-                  :disabled="interactionBusy"
-                  @click="confirmDelete(backup)"
-                >
-                  <template #icon><NIcon><TrashOutline /></NIcon></template>
-                </NButton>
-              </div>
-            </article>
-          </div>
-        </div>
-        <NEmpty v-else description="还没有配置存档" class="mobile-empty" />
-      </NSpin>
-    </NCard>
+  <div class="cf">
+    <Teleport defer to="#config-file-actions">
+      <template v-if="selectionMode">
+        <button class="ui-btn ui-btn--danger" type="button" :disabled="busy || selectedIDs.length === 0" @click="confirmBatchDelete">删除 {{ selectedIDs.length }} 份</button>
+        <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy" @click="exitSelection">取消</button>
+      </template>
+      <template v-else>
+        <template v-if="!phone">
+          <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy" @click="chooseImport">导入</button>
+          <button class="ui-btn ui-btn--secondary" type="button" :disabled="busy" @click="openNewBackup">备份现在的配置</button>
+        </template>
+        <button v-else class="ui-icon-btn" type="button" aria-label="备份现在的配置" title="备份现在的配置" :disabled="busy" @click="openNewBackup"><Plus :size="16" aria-hidden="true" /></button>
+        <UiMenu :items="headerMenuItems" label="更多备份操作" @select="onHeaderMenu" />
+      </template>
+    </Teleport>
+    <input ref="importInput" class="cf-hidden" type="file" accept=".kdae,.dae" @change="importBackup">
 
-    <NModal v-model:show="editorVisible" preset="card" :title="editingID ? '编辑配置存档' : '保存当前配置'" class="backup-editor-modal">
-      <div class="backup-editor-form">
-        <label>
-          <NText>名称</NText>
-          <NInput v-model:value="draftName" maxlength="80" show-count placeholder="例如：稳定线路" />
-        </label>
-        <label>
-          <NText>备注</NText>
-          <NInput v-model:value="draftNote" type="textarea" maxlength="500" show-count :autosize="{ minRows: 3, maxRows: 6 }" placeholder="记录这份配置的用途或适用场景" />
-        </label>
-      </div>
-      <template #footer>
-        <NSpace justify="end">
-          <NButton @click="editorVisible = false">取消</NButton>
-          <NButton type="primary" :loading="saving" :disabled="!draftName.trim()" @click="saveMetadata">
-            {{ editingID ? '保存修改' : '保存存档' }}
-          </NButton>
-        </NSpace>
-      </template>
-    </NModal>
+    <p v-if="listError" class="ui-notice ui-notice--err cf-list-notice" role="alert">
+      <TriangleAlert :size="16" aria-hidden="true" /><span>{{ listError }}</span>
+      <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="loadBackups">重试</button>
+    </p>
+    <p v-else-if="listNotice" class="ui-notice ui-notice--off cf-list-notice">
+      <Info :size="16" aria-hidden="true" /><span>{{ listNotice }}</span>
+    </p>
 
-    <NModal
-      v-model:show="previewVisible"
-      preset="card"
-      :title="`配置差异 · ${preview?.backup.name || '自动备份'}`"
-      class="backup-diff-modal"
-    >
-      <template v-if="preview">
-        <NAlert v-if="!preview.valid" type="error" :bordered="false">
-          这份存档无法通过当前 dae 的配置校验，不能恢复。
-          <pre class="backup-validation-error">{{ preview.validationError }}</pre>
-        </NAlert>
-        <NAlert v-else-if="preview.same" type="success" :bordered="false">
-          这份存档与当前配置及区块版本相同，无需恢复。
-        </NAlert>
-        <NAlert v-else-if="preview.configSame && !preview.versionsSame" type="info" :bordered="false">
-          dae 配置内容相同，但 DNS 或路由版本不同；恢复会同步这份存档绑定的区块版本。
-        </NAlert>
-        <NAlert v-else-if="preview.diffTruncated" type="warning" :bordered="false">
-          配置差异较大，下面只展示有边界的结果；目标配置仍已完整通过 dae 校验。
-        </NAlert>
-        <div v-if="!preview.configSame" class="backup-diff-legend">
-          <span class="backup-diff-remove">− 当前配置删除</span>
-          <span class="backup-diff-add">+ 存档配置加入</span>
+    <UiCard flush class="cf-card cf-list-card">
+      <div v-if="selectionMode && backups.length" class="bk-all">
+        <label><input ref="allCheck" type="checkbox" :checked="allSelected" @change="toggleAll"><span>全选</span></label>
+        <span>已选 {{ selectedIDs.length }} 份</span>
+      </div>
+      <UiSkeleton v-if="loading" :lines="6" label="正在读取备份" />
+      <div v-else-if="backups.length" class="bk-list">
+        <div
+          v-for="row in backups" :key="row.id" class="bk-row" :class="{ 'is-selecting': selectionMode }"
+          @click="rowClicked($event, row)"
+        >
+          <input v-if="selectionMode" class="bk-check" type="checkbox" :checked="selectedIDs.includes(row.id)" :aria-label="`选择 ${row.name || '自动备份'}`" @change="toggleSelection(row.id)">
+          <button class="bk-main" type="button" @click.stop="onSelectRow(row)">
+            <b>{{ row.name || '自动备份' }}</b>
+            <small>{{ formatRecentTime(row.createdAt) }}<template v-if="row.note"> · {{ row.note }}</template></small>
+          </button>
+          <span class="bk-size r">{{ formatBytes(row.size) }}</span>
+          <button v-if="!selectionMode" class="ui-btn ui-btn--secondary ui-btn--sm bk-compare" type="button" :disabled="busy" @click.stop="openPreview(row)">{{ previewLoading === row.id ? '对比中…' : '对比' }}</button>
+          <UiMenu v-if="!selectionMode" :items="backupMenuItems(row)" :label="`${row.name || '自动备份'} 的操作`" size="sm" @select="(value) => onBackupMenu(row, value)" />
         </div>
-        <div v-if="!preview.configSame" class="backup-diff" role="region" aria-label="当前配置与存档配置差异">
-          <div
-            v-for="(line, index) in preview.diff"
-            :key="`${index}:${line.kind}:${line.oldLine}:${line.newLine}`"
-            class="backup-diff-line"
-            :class="`backup-diff-${line.kind}`"
-          >
-            <template v-if="line.kind === 'skip'">
-              <span class="backup-diff-skip-copy">{{ line.text }}（{{ line.skipCount }} 行）</span>
-            </template>
-            <template v-else>
-              <span class="backup-diff-number">{{ line.oldLine || '' }}</span>
-              <span class="backup-diff-number">{{ line.newLine || '' }}</span>
-              <span class="backup-diff-mark">{{ line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' ' }}</span>
-              <code>{{ line.text || ' ' }}</code>
-            </template>
-          </div>
+      </div>
+      <UiEmpty v-else :icon="TriangleAlert" :title="listError ? '读取备份失败' : '还没有配置存档'" :desc="listError || '备份现在的配置，或导入已有的配置包。'">
+        <button v-if="listError" class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="loadBackups">重试</button>
+      </UiEmpty>
+    </UiCard>
+
+    <UiSheet :open="previewOpen" label="对比存档" @close="previewOpen = false">
+      <div v-if="preview" class="cf-dialog cf-compare">
+        <header class="cf-dialog__head">
+          <h2>{{ preview.backup.name || '自动备份' }}</h2>
+          <button class="ui-icon-btn" type="button" aria-label="关闭" @click="previewOpen = false"><X :size="16" aria-hidden="true" /></button>
+        </header>
+        <div class="cf-dialog__body">
+          <p v-if="restoreError" class="ui-notice ui-notice--err" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><span>{{ restoreError }}</span></p>
+          <p v-if="!preview.valid" class="ui-notice ui-notice--err"><TriangleAlert :size="16" aria-hidden="true" /><span>这份存档没有通过校验：{{ preview.validationError || '未知原因' }}</span></p>
+          <p v-else-if="preview.same" class="ui-notice ui-notice--off"><Info :size="16" aria-hidden="true" /><span>这份存档与当前配置及方案相同，无需恢复。</span></p>
+          <p v-else-if="preview.configSame && !preview.versionsSame" class="ui-notice ui-notice--off"><Info :size="16" aria-hidden="true" /><span>配置相同，只是分流规则或 DNS 的方案不同，恢复会一起换回来。</span></p>
+          <p v-if="preview.diffTruncated" class="ui-notice ui-notice--off"><Info :size="16" aria-hidden="true" /><span>配置差异较大，下面只展示有边界的结果；目标配置仍已完整通过 dae 校验。</span></p>
+          <ConfigDiff v-if="!preview.configSame" :lines="preview.diff" from="当前配置" to="这份存档" />
+          <p v-else class="cf-empty-copy">配置内容相同。</p>
         </div>
-      </template>
-      <template #footer>
-        <NSpace justify="end">
-          <NButton @click="previewVisible = false">关闭</NButton>
-          <NButton
-            type="primary"
-            :loading="Boolean(preview && restoring === preview.backup.id)"
-            :disabled="!preview?.valid || preview.same"
-            @click="preview && restore(preview)"
-          >
-            <template #icon><NIcon><ReturnUpBackOutline /></NIcon></template>恢复并重载
-          </NButton>
-        </NSpace>
-      </template>
-    </NModal>
+        <footer class="cf-dialog__foot">
+          <button class="ui-btn ui-btn--secondary" type="button" :disabled="Boolean(restoring)" @click="previewOpen = false">关闭</button>
+          <button class="ui-btn ui-btn--primary" type="button" :disabled="!preview.valid || preview.same || Boolean(restoring)" @click="restore">{{ restoring ? '恢复中…' : '恢复并重载' }}</button>
+        </footer>
+      </div>
+    </UiSheet>
+
+    <UiSheet :open="editorOpen" :label="editingID ? '修改名称和备注' : '备份现在的配置'" @close="editorOpen = false">
+      <form class="cf-dialog" @submit.prevent="saveMetadata">
+        <header class="cf-dialog__head">
+          <h2>{{ editingID ? '修改名称和备注' : '备份现在的配置' }}</h2>
+          <button class="ui-icon-btn" type="button" aria-label="关闭" @click="editorOpen = false"><X :size="16" aria-hidden="true" /></button>
+        </header>
+        <div class="cf-dialog__body cf-form">
+          <p v-if="!editingID && draft.dirty" class="ui-notice ui-notice--off"><Info :size="16" aria-hidden="true" /><span>备份磁盘上的当前配置，不含还没保存的 {{ draftChanges }}修改。</span></p>
+          <label class="cf-field"><span>名称</span><span class="ui-input"><input v-model="draftName" maxlength="80" placeholder="例如：稳定线路" aria-label="名称"></span></label>
+          <label class="cf-field"><span>备注</span><span class="ui-input"><input v-model="draftNote" maxlength="500" placeholder="可选，例如：搬家用" aria-label="备注"></span></label>
+          <p v-if="editorError" class="ui-notice ui-notice--err" role="alert"><TriangleAlert :size="16" aria-hidden="true" /><span>{{ editorError }}</span></p>
+        </div>
+        <footer class="cf-dialog__foot">
+          <button class="ui-btn ui-btn--secondary" type="button" :disabled="savingMeta" @click="editorOpen = false">取消</button>
+          <button class="ui-btn ui-btn--primary" type="submit" :disabled="savingMeta">{{ savingMeta ? '保存中…' : '保存' }}</button>
+        </footer>
+      </form>
+    </UiSheet>
   </div>
 </template>

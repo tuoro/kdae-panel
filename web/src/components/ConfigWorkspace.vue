@@ -1,70 +1,91 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, watch } from 'vue'
-import { RouterView, onBeforeRouteLeave, useRoute } from 'vue-router'
-import {
-  NAlert,
-  NButton,
-  NDropdown,
-  NIcon,
-  NSpace,
-  NText,
-  useDialog,
-  useMessage,
-} from 'naive-ui'
-import {
-  CheckmarkCircleOutline,
-  CloudUploadOutline,
-  RefreshOutline,
-  SaveOutline,
-} from '@vicons/ionicons5'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { RouterView, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { Check, TriangleAlert, X } from '@lucide/vue'
+import UiSaveBar from './ui/UiSaveBar.vue'
+import UiSheet from './ui/UiSheet.vue'
+import UiMenu, { type UiMenuItem } from './ui/UiMenu.vue'
+import UiPageHeader from './ui/UiPageHeader.vue'
+import UiCard from './ui/UiCard.vue'
+import UiEmpty from './ui/UiEmpty.vue'
+import ConfigDiff from './config/ConfigDiff.vue'
 import { configDraftKey, useConfigDraft } from '../composables/useConfigDraft'
+import { useConfigReload } from '../composables/useConfigReload'
+import { useConfirm } from '../composables/useConfirm'
+import { useMobileViewport } from '../composables/useMobileViewport'
+import { lineDiff } from '../utils/lineDiff'
 
 const route = useRoute()
-const message = useMessage()
-const dialog = useDialog()
-const isRaw = computed(() => route.name === 'config')
-
-const draft = useConfigDraft({
-  success: (text) => message.success(text),
-  error: (text) => message.error(text),
-  missingDraft: () => {
-    if (isRaw.value) message.info('入口配置尚不存在，已载入包含默认 DNS 的初始草稿')
-  },
-  conflict: () => {
-    dialog.warning({
-      title: '配置已经变化',
-      content: '磁盘配置在你编辑期间被其他操作修改。请重新读取后合并变更，避免覆盖。',
-      positiveText: '重新读取',
-      negativeText: '保留当前编辑',
-      onPositiveClick: () => { void draft.load() },
-    })
-  },
-})
+const router = useRouter()
+const confirm = useConfirm()
+const phone = useMobileViewport(640)
+const draft = useConfigDraft()
 provide(configDraftKey, draft)
-
 const {
-  loading, validating, saving, dirty, userDirty,
-  validationMessage, validationError, dnsDraftAdded, document, managedError, unparsedLines,
+  loading, loadError, status, document, content, dnsDraftAdded, dirty, userDirty,
+  save, validate, discard, dismissSaved, waitForSave, load,
 } = draft
+const reloadConfig = useConfigReload(draft)
 
-const saveOverflowOptions = computed(() => [
-  { label: '校验配置', key: 'validate', disabled: loading.value },
-  { label: '仅保存，不重载', key: 'save', disabled: loading.value || !dirty.value },
+const diffOpen = ref(false)
+const dock = ref<HTMLElement | null>(null)
+const dockHeight = ref(0)
+let dockObserver: ResizeObserver | undefined
+let savedTimer: ReturnType<typeof setTimeout> | undefined
+
+const savebarOpen = computed(() => !loadError.value && !loading.value && (dirty.value || status.value.kind !== 'idle'))
+const busy = computed(() => status.value.kind === 'validating' || status.value.kind === 'saving')
+const disabled = computed(() => busy.value || status.value.kind === 'saved')
+const rejected = computed(() => status.value.kind === 'rejected' && Boolean(status.value.line))
+const saveDisabled = computed(() => disabled.value || status.value.kind === 'rejected')
+const diff = computed(() => document.value === null ? null : lineDiff(document.value.content, content.value))
+const changeText = computed(() => diff.value === null ? '已修改多处' : `已修改 ${diff.value.changes} 处`)
+const changeCount = computed(() => diff.value === null ? '多处修改' : `${diff.value.changes} 处修改`)
+
+const menuItems = computed<UiMenuItem[]>(() => [
+  { value: 'save', label: '仅保存', disabled: saveDisabled.value },
+  ...(phone.value ? [
+    { value: 'discard', label: '放弃修改', disabled: disabled.value },
+    { value: 'validate', label: '校验', disabled: disabled.value },
+  ] : []),
 ])
 
-function onSaveOverflow(key: string): void {
-  if (key === 'validate') void draft.validate()
-  if (key === 'save') void draft.save(false)
+function runSave(apply: boolean): void {
+  if (apply ? saveDisabled.value : disabled.value) return
+  void save(apply)
 }
 
-function confirmReload(): void {
-  dialog.success({
-    title: '保存并无损重载',
-    content: '面板将先调用 dae validate，校验通过后备份旧配置、原子替换并执行 dae reload。订阅链接也会随重载重新拉取。',
-    positiveText: '保存并重载',
-    negativeText: '取消',
-    onPositiveClick: () => { void draft.save(true) },
+function runValidate(): void {
+  if (disabled.value) return
+  void validate()
+}
+
+async function discardWithConfirm(): Promise<void> {
+  if (disabled.value) return
+  const ok = await confirm.ask({
+    title: '放弃修改？',
+    body: `会回到刚打开时的内容，${changeCount.value}会丢掉。`,
+    confirmLabel: '放弃修改',
+    cancelLabel: '继续编辑',
+    destructive: true,
   })
+  if (ok) discard()
+}
+
+function onMenu(value: string): void {
+  if (value === 'save') runSave(false)
+  else if (value === 'discard') void discardWithConfirm()
+  else if (value === 'validate') runValidate()
+}
+
+async function reloadFromConflict(): Promise<void> {
+  await reloadConfig()
+}
+
+async function goToLine(line: number): Promise<void> {
+  const target = `/config#L${line}`
+  if (route.fullPath === target) window.dispatchEvent(new HashChangeEvent('hashchange'))
+  else await router.push(target)
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
@@ -77,85 +98,109 @@ watch(userDirty, (unsaved) => {
   else window.removeEventListener('beforeunload', handleBeforeUnload)
 }, { immediate: true })
 
+watch(() => status.value.kind, (kind) => {
+  if (savedTimer !== undefined) {
+    globalThis.clearTimeout(savedTimer)
+    savedTimer = undefined
+  }
+  if (kind === 'saved') {
+    savedTimer = globalThis.setTimeout(() => {
+      savedTimer = undefined
+      if (status.value.kind === 'saved') dismissSaved()
+    }, 3000)
+  }
+})
+
 onBeforeRouteLeave(async (to) => {
-  if (to.name !== 'login' && saving.value) {
-    const ok = await draft.waitForSave()
+  if (to.name !== 'login' && status.value.kind === 'saving') {
+    const ok = await waitForSave()
     if (!ok) return false
   }
   if (!userDirty.value) return true
-  return window.confirm('当前配置尚未保存，确认离开？')
+  return confirm.ask({
+    title: '离开配置？',
+    body: '当前配置还有未保存的修改，确认离开？',
+    confirmLabel: '离开',
+    cancelLabel: '继续编辑',
+    destructive: true,
+  })
 })
 
-onMounted(() => { void draft.load() })
+onMounted(() => {
+  void load()
+  if (dock.value && typeof ResizeObserver !== 'undefined') {
+    dockObserver = new ResizeObserver(() => { dockHeight.value = dock.value?.offsetHeight ?? 0 })
+    dockObserver.observe(dock.value)
+    dockHeight.value = dock.value.offsetHeight
+  }
+})
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  if (savedTimer !== undefined) globalThis.clearTimeout(savedTimer)
+  dockObserver?.disconnect()
 })
 </script>
 
 <template>
-  <div class="page-stack" :class="isRaw ? 'config-page' : 'orchestrate-page'">
-    <div class="page-toolbar">
-      <div>
-        <h2>{{ isRaw ? '入口配置' : '代理配置' }}</h2>
-        <NText depth="3">{{ isRaw ? '磁盘文本是唯一真实来源，所有保存均由当前 dae 二进制校验' : '可视化编辑全局设置、DNS、节点、订阅、分组与路由，未涉及的配置和注释保持原样' }}</NText>
+  <div class="cf-shell" :style="{ '--cf-savebar': `${dockHeight}px` }">
+    <div v-if="loadError" class="page-stack cf-load-failed">
+      <UiPageHeader :title="route.path.startsWith('/proxy') ? '代理配置' : '配置文件'" />
+      <UiCard flush>
+        <UiEmpty :icon="TriangleAlert" title="读取配置失败" :desc="loadError">
+          <button class="ui-btn ui-btn--secondary ui-btn--sm" type="button" @click="load()">重试</button>
+        </UiEmpty>
+      </UiCard>
+    </div>
+    <RouterView v-else />
+
+    <div ref="dock" class="cf-save-dock">
+      <UiSaveBar :open="savebarOpen">
+        <template #status>
+          <template v-if="status.kind === 'validating'"><span>正在校验</span></template>
+          <template v-else-if="status.kind === 'saving'"><span>正在保存</span></template>
+          <template v-else-if="status.kind === 'valid'"><span>通过了 dae 的校验</span></template>
+          <template v-else-if="status.kind === 'rejected'">
+            <span class="cf-save-error">没有通过 dae 的校验</span>
+            <span class="cf-save-reason">{{ status.line ? `第 ${status.line} 行：` : '' }}{{ status.reason }}</span>
+          </template>
+          <template v-else-if="status.kind === 'failed'">
+            <span class="cf-save-error">没有保存成功</span>
+            <span class="cf-save-reason">{{ status.reason }}</span>
+          </template>
+          <template v-else-if="status.kind === 'conflict'"><span class="cf-save-error">配置文件在别处改过</span></template>
+          <template v-else-if="status.kind === 'saved'"><Check :size="16" aria-hidden="true" /><span>{{ status.text }}</span></template>
+          <template v-else-if="!document"><span>还没有配置文件，已准备好初始内容</span></template>
+          <template v-else>
+            <span class="cf-save-dot" aria-hidden="true" />
+            <button class="cf-save-count" type="button" @click="diffOpen = true">{{ changeText }}</button>
+            <small v-if="dnsDraftAdded">配置里没有 dns，已加入默认设置</small>
+          </template>
+        </template>
+        <template #actions>
+          <template v-if="status.kind === 'saved'"></template>
+          <template v-else-if="status.kind === 'conflict'">
+            <button class="ui-btn ui-btn--secondary" type="button" :disabled="loading" @click="reloadFromConflict">重新读取</button>
+          </template>
+          <template v-else>
+            <button v-if="rejected" class="ui-btn ui-btn--secondary" type="button" @click="status.kind === 'rejected' && status.line && goToLine(status.line)">去看看</button>
+            <UiMenu :items="menuItems" label="更多保存操作" @select="onMenu" />
+            <button v-if="!phone" class="ui-btn ui-btn--secondary" type="button" :disabled="disabled" @click="discardWithConfirm">放弃修改</button>
+            <button v-if="!phone" class="ui-btn ui-btn--secondary" type="button" :disabled="disabled" @click="runValidate">校验</button>
+            <button class="ui-btn ui-btn--primary cf-save-primary" type="button" :disabled="saveDisabled" title="先校验和备份，再保存并重载 dae" @click="runSave(true)">保存并重载</button>
+          </template>
+        </template>
+      </UiSaveBar>
+    </div>
+
+    <UiSheet :open="diffOpen" label="草稿差异" @close="diffOpen = false">
+      <div class="cf-dialog">
+        <header class="cf-dialog__head">
+          <h2>草稿差异</h2>
+          <button class="ui-icon-btn" type="button" aria-label="关闭" @click="diffOpen = false"><X :size="16" aria-hidden="true" /></button>
+        </header>
+        <p v-if="diff === null" class="cf-empty-copy">改动太多，没法逐行对比</p>
+        <ConfigDiff v-else :lines="diff.lines" from="磁盘原文" to="当前草稿" />
       </div>
-      <NSpace v-if="isRaw" class="config-toolbar-actions">
-        <NButton secondary :disabled="loading" @click="draft.load()">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>重新读取
-        </NButton>
-        <NButton :loading="validating" :disabled="loading" @click="draft.validate()">
-          <template #icon><NIcon><CheckmarkCircleOutline /></NIcon></template>校验
-        </NButton>
-        <NButton class="desktop-only" :loading="saving" :disabled="loading || !dirty" @click="draft.save(false)">
-          <template #icon><NIcon><SaveOutline /></NIcon></template>仅保存
-        </NButton>
-        <NButton class="desktop-only" type="primary" :loading="saving" :disabled="loading || !dirty" @click="confirmReload">
-          <template #icon><NIcon><CloudUploadOutline /></NIcon></template>保存并重载
-        </NButton>
-      </NSpace>
-      <NSpace v-else class="orchestration-toolbar-actions">
-        <NButton secondary :disabled="loading" @click="draft.load()">
-          <template #icon><NIcon><RefreshOutline /></NIcon></template>重新读取
-        </NButton>
-        <!-- 一页只留一个主操作。"校验"和"仅保存"是它的变体，收进溢出菜单；
-             四个并排的按钮里有两个是"保存"，用户得先分辨再选。 -->
-        <NDropdown trigger="click" :options="saveOverflowOptions" @select="onSaveOverflow">
-          <NButton class="desktop-only" quaternary aria-label="更多保存操作">⋯</NButton>
-        </NDropdown>
-        <NButton class="desktop-only" type="primary" :loading="saving" :disabled="loading || !dirty" @click="confirmReload">
-          <template #icon><NIcon><CloudUploadOutline /></NIcon></template>保存并重载
-        </NButton>
-      </NSpace>
-    </div>
-
-    <NAlert v-if="validationMessage" type="success" closable @close="validationMessage = ''">{{ validationMessage }}</NAlert>
-    <NAlert v-if="validationError" type="error" closable @close="validationError = ''"><pre class="error-detail">{{ validationError }}</pre></NAlert>
-    <NAlert v-if="dnsDraftAdded" type="info" :bordered="false">
-      检测到入口配置缺少 dns 节，已把默认 DNS 加入当前草稿；尚未写入磁盘，保存后才会生效。
-    </NAlert>
-    <NAlert v-if="managedError && !isRaw" type="warning" :bordered="false">
-      读取托管订阅列表失败：{{ managedError }}。仍可在「配置文件」页编辑原文；本次保存不会改动已有托管订阅定义。
-    </NAlert>
-    <NAlert v-if="!isRaw && !loading && !document && !dirty" type="info" :bordered="false">
-      入口配置尚不存在。在这里导入节点或添加订阅即可从零生成，保存时会自动创建配置文件。
-    </NAlert>
-    <NAlert v-if="!isRaw && dirty" type="warning" :bordered="false">
-      有未保存的配置修改，保存并重载后才会应用到 dae。
-    </NAlert>
-    <NAlert v-if="!isRaw && unparsedLines > 0" type="info" :bordered="false">
-      配置中有 {{ unparsedLines }} 行采用了跨行或多条目写法，未在下方列出。
-      它们仍然生效，可使用对应卡片右上角的原文编辑处理。
-    </NAlert>
-
-    <RouterView />
-
-    <div class="mobile-save-bar" aria-label="配置保存操作">
-      <NButton :loading="saving" :disabled="loading || !dirty" @click="draft.save(false)">
-        <template #icon><NIcon><SaveOutline /></NIcon></template>仅保存
-      </NButton>
-      <NButton type="primary" :loading="saving" :disabled="loading || !dirty" @click="confirmReload">
-        <template #icon><NIcon><CloudUploadOutline /></NIcon></template>保存并重载
-      </NButton>
-    </div>
+    </UiSheet>
   </div>
 </template>

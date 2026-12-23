@@ -280,7 +280,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       ]),
     }))
     await page.goto('/proxy')
-    await expect(page.getByText('检测到入口配置缺少 dns 节')).toBeVisible()
+    await expect(page.locator('.cf-save-dock')).toContainText('配置里没有 dns，已加入默认设置')
     // 订阅与分组不再强制等高：订阅通常只有一两行，被撑到与分组齐平后下半是
     // 空的。两张卡仍应在同一行起始，高度则各随内容。
     const [subscriptionBox, groupBox] = await Promise.all([
@@ -578,9 +578,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await routingVersionModal.getByRole('button', { name: '保存版本' }).click()
     await expect(routing).toContainText('家庭网络')
 
-    await page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '保存并重载' }).click()
-    await expect(page.getByText('配置已保存并完成无损重载').first()).toBeVisible()
+    await page.locator('.cf-save-dock').getByRole('button', { name: '保存并重载', exact: true }).click()
+    await expect(page.locator('.cf-save-dock')).toContainText('已保存并重载')
 
     // 面板宣称保存成功，磁盘上必须真的有这一行——这是配置事务的最终断言
     const saved = readFileSync(configPath, 'utf8')
@@ -655,165 +654,300 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     }
   })
 
-  await test.step('原始配置与动态能力页面展示当前 dae 数据', async () => {
+  await test.step('配置文件页：保存栏状态、差异、错误行、页签保留、重定向与字段说明', async () => {
     if (UPDATE_SCREENSHOTS) {
       await page.route('**/api/v1/config', maskConfigPathForScreenshot)
     }
     await page.goto('/config')
-    await expect(page.getByRole('heading', { name: '入口配置', level: 2 })).toBeVisible()
-    const rawEditor = page.locator('.config-editor textarea')
-    await expect(rawEditor).toHaveValue(/global \{/)
-    const originalRaw = await rawEditor.inputValue()
-    await rawEditor.fill(`${originalRaw}\n# 切换草稿保留\n`)
-    const mainNav = page.getByRole('navigation', { name: '主导航', exact: true })
-    await mainNav.getByRole('link', { name: '代理配置', exact: true }).click()
-    await expect(page).toHaveURL(/\/proxy$/)
-    await expect(page.getByRole('heading', { name: '代理配置', level: 2 })).toBeVisible()
-    await mainNav.getByRole('link', { name: '配置文件', exact: true }).click()
-    await expect(page).toHaveURL(/\/config$/)
-    await expect(page.getByRole('heading', { name: '入口配置', level: 2 })).toBeVisible()
-    await expect(rawEditor).toHaveValue(/# 切换草稿保留/)
-    await rawEditor.fill(originalRaw)
-    await expect(page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' })).toBeDisabled()
-    await capture(page, 'config.png', 1600, 1120)
-    if (UPDATE_SCREENSHOTS) {
-      await page.unroute('**/api/v1/config', maskConfigPathForScreenshot)
-    }
+    await expect(page.getByRole('heading', { name: '配置文件', level: 1, exact: true })).toBeVisible()
+    await expect(page.getByRole('tablist', { name: '配置文件', exact: true })).toBeVisible()
+    const editor = page.locator('.cf-input')
+    await expect(editor).toHaveValue(/global \{/)
+    const originalRaw = await editor.inputValue()
+    const savebar = page.locator('.cf-save-dock .ui-savebar')
 
-    await rawEditor.fill(`${originalRaw}\n# E2E 重载失败\n`)
+    await editor.fill(`${originalRaw}\n# 切换草稿保留\n`)
+    await expect(savebar).toContainText('已修改 1 处')
+    await page.getByRole('tab', { name: '备份', exact: true }).click()
+    await expect(page).toHaveURL(/\/config\/backups$/)
+    await page.getByRole('tab', { name: '原文', exact: true }).click()
+    await expect(page).toHaveURL(/\/config$/)
+    await expect(editor).toHaveValue(/# 切换草稿保留/)
+    await editor.fill(originalRaw)
+    await expect(savebar).toHaveCount(0)
+
+    await editor.fill(`${originalRaw}\n# 校验状态\n`)
+    await page.route('**/api/v1/config/validate', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      await route.continue()
+    })
+    await savebar.getByRole('button', { name: '校验', exact: true }).click()
+    await expect(savebar).toContainText('正在校验')
+    await expect(savebar).toContainText('通过了 dae 的校验', { timeout: 5000 })
+    await page.unroute('**/api/v1/config/validate')
+
+    // 造出 21 行以上的错误草稿，验证 422 行号、去看看和同一行连点两次
+    const padded = `${originalRaw}${'\n'.repeat(Math.max(0, 24 - originalRaw.split('\n').length))}\n# error\n`
+    await editor.fill(padded)
+    await page.route('**/api/v1/config/validate', (route) => route.fulfill({
+      status: 422,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'configuration_invalid', message: "dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 21:0 token recognition error at: '='" } }),
+    }))
+    await savebar.getByRole('button', { name: '校验', exact: true }).click()
+    await expect(savebar).toContainText('没有通过 dae 的校验')
+    await expect(savebar).toContainText("第 21 行：token recognition error at: '='")
+    await expect(savebar.getByRole('button', { name: '保存并重载', exact: true })).toBeDisabled()
+    const goButton = savebar.getByRole('button', { name: '去看看', exact: true })
+    const checkJump = async () => {
+      await expect(page).toHaveURL(/\/config#L21$/)
+      await expect.poll(async () => page.evaluate(() => {
+        const field = document.querySelector<HTMLTextAreaElement>('.cf-input')
+        if (!field || document.activeElement !== field) return -1
+        return field.value.slice(0, field.selectionStart ?? 0).split('\n').length
+      })).toBe(21)
+      await expect(page.locator('.cf-code__row[data-line="21"]')).toHaveClass(/is-error/)
+    }
+    await goButton.click()
+    await checkJump()
+    await goButton.click()
+    await checkJump()
+    await editor.fill(`${originalRaw}\n# fixed\n`)
+    await expect(page.locator('.cf-code__row.is-error')).toHaveCount(0)
+    await expect(savebar.getByRole('button', { name: '保存并重载', exact: true })).toBeEnabled()
+    await page.unroute('**/api/v1/config/validate')
+
     await page.route('**/api/v1/config', async (route) => {
       if (route.request().method() !== 'PUT') return route.continue()
-      await route.fulfill({
-        status: 500,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: { code: 'configuration_apply_failed', message: 'E2E 重载失败' } }),
-      })
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'configuration_apply_failed', message: 'E2E 重载失败' } }) })
     })
-    await page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '保存并重载' }).click()
-    await expect(page.getByText('E2E 重载失败')).toBeVisible()
-    await expect(page.locator('.n-dialog')).toHaveCount(0)
-    await expect(rawEditor).toHaveValue(/# E2E 重载失败/)
+    await savebar.getByRole('button', { name: '保存并重载', exact: true }).click()
+    await expect(savebar).toContainText('没有保存成功')
+    await expect(savebar).toContainText('E2E 重载失败')
     await page.unroute('**/api/v1/config')
-    await rawEditor.fill(originalRaw)
-    await expect(page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' })).toBeDisabled()
+    await page.route('**/api/v1/config', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'configuration_conflict', message: '配置已变化' } }) })
+    })
+    await savebar.getByRole('button', { name: '保存并重载', exact: true }).click()
+    await expect(savebar).toContainText('配置文件在别处改过')
+    await savebar.getByRole('button', { name: '重新读取', exact: true }).click()
+    const conflictDialog = page.getByRole('alertdialog')
+    await expect(conflictDialog).toContainText('会丢掉')
+    await conflictDialog.getByRole('button', { name: '取消', exact: true }).click()
+    await savebar.getByRole('button', { name: '重新读取', exact: true }).click()
+    await conflictDialog.getByRole('button', { name: '重新读取', exact: true }).click()
+    await expect(editor).toHaveValue(originalRaw)
+    await expect(savebar).toHaveCount(0)
+    await page.unroute('**/api/v1/config')
 
-    await page.goto('/schema')
-    await expect(page.getByRole('heading', { name: '动态配置能力', level: 2 })).toBeVisible()
-    await expect(page.locator('.schema-loading')).toHaveCount(0)
-    await expect(page.locator('.outline-node.root')).toHaveCount(2)
+    await editor.fill(`${originalRaw}\n# 保存状态\n`)
+    await page.route('**/api/v1/config', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await route.continue()
+    })
+    await savebar.getByRole('button', { name: '保存并重载', exact: true }).click()
+    await expect(savebar).toContainText('正在保存')
+    await expect(savebar).toContainText('已保存并重载', { timeout: 5000 })
+    await page.unroute('**/api/v1/config')
+    await expect(savebar).toHaveCount(0, { timeout: 5000 })
+
+    await editor.fill(`${originalRaw}\n# 仅保存状态\n`)
+    await savebar.getByRole('button', { name: '更多保存操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '仅保存', exact: true }).click()
+    await expect(savebar).toContainText('已保存，还没重载', { timeout: 5000 })
+    await expect(savebar).toHaveCount(0, { timeout: 5000 })
+
+    await page.getByRole('tab', { name: '字段说明', exact: true }).click()
+    await expect(page).toHaveURL(/\/config\/fields$/)
+    const outline = {
+      version: 'v9.9.9', leaves: [], structure: [
+        { name: 'Global', mapping: 'global', structure: [
+          { name: 'LogLevel', mapping: 'log_level', type: 'string', defaultValue: 'info', desc: 'english log desc' },
+          { name: 'Extra', mapping: 'extra', required: true, isArray: true },
+        ] },
+        { name: 'Dns', mapping: 'dns', structure: [{ name: 'Upstream', mapping: 'upstream', type: 'string' }] },
+      ],
+    }
+    let outlineCalls = 0
+    await page.route('**/api/v1/dae/outline', (route) => { outlineCalls += 1; return route.fulfill({ contentType: 'application/json', body: JSON.stringify(outline) }) })
+    await page.getByRole('tab', { name: '原文', exact: true }).click()
+    await page.getByRole('tab', { name: '字段说明', exact: true }).click()
+    await expect(page.locator('.cf-field')).toHaveCount(3)
+    await expect(page.locator('.cf-field', { hasText: 'extra' })).toContainText('必填 · 可重复')
+    await page.getByLabel('搜索字段').fill('日志级别')
+    await expect(page.locator('.cf-field')).toHaveCount(1)
+    await expect(page.locator('.cf-field')).toContainText('log_level')
+    await expect(page.locator('.cf-field')).toContainText('控制 dae 输出日志的详细程度。')
+    await page.getByLabel('搜索字段').fill('')
+    await expect(page.locator('.cf-fields-foot')).toContainText('由当前安装的 dae 给出 · v9.9.9')
+    await page.getByRole('button', { name: '重新探测', exact: true }).click()
+    await expect.poll(() => outlineCalls).toBeGreaterThan(1)
+    await page.unroute('**/api/v1/dae/outline')
     await capture(page, 'schema.png', 1600, 1120)
+
+    await page.route('**/api/v1/config', (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { code: 'configuration_not_found', message: 'not found' } }) })
+    })
+    await page.goto('/config')
+    await expect(page.locator('.cf-save-dock .ui-savebar')).toContainText('还没有配置文件，已准备好初始内容')
+    await page.unroute('**/api/v1/config')
+
+    await page.goto('/backups')
+    await expect(page).toHaveURL(/\/config\/backups$/)
+    await page.goto('/schema')
+    await expect(page).toHaveURL(/\/config\/fields$/)
+    if (UPDATE_SCREENSHOTS) await page.unroute('**/api/v1/config', maskConfigPathForScreenshot)
   })
 
-  await test.step('配置存档可以命名、恢复并删除', async () => {
-    await page.goto('/backups')
-    await expect(page.getByRole('heading', { name: '配置历史', level: 2 })).toBeVisible()
-    await expect(page.getByRole('columnheader', { name: '备份编号' })).toHaveCount(0)
-    await page.getByRole('button', { name: '保存当前配置' }).click()
-    const editor = page.locator('.n-modal', { hasText: '保存当前配置' })
-    await editor.getByPlaceholder('例如：稳定线路').fill('E2E 稳定配置')
-    await editor.getByPlaceholder('记录这份配置的用途或适用场景').fill('E2E 回档测试')
-    await editor.getByRole('button', { name: '保存存档' }).click()
-    const row = page.locator('tr', { hasText: 'E2E 稳定配置' })
-    await expect(row).toContainText('E2E 回档测试')
-    await expect(row).toContainText('DNS 1 · 路由 1')
+  await test.step('配置备份：命名导入导出、对比恢复、丢弃草稿确认和批量删除', async () => {
+    type Backup = { id: string; hash: string; size: number; createdAt: string; sourcePath: string; name?: string; note?: string; dnsVersions: number; routingVersions: number }
+    const now = new Date().toISOString()
+    let backups: Backup[] = [
+      { id: 'b1', hash: 'h1', size: 3072, createdAt: now, sourcePath: '/etc/dae/config.dae', name: 'E2E 稳定配置', note: 'E2E 回档测试', dnsVersions: 1, routingVersions: 1 },
+      { id: 'b2', hash: 'h2', size: 2048, createdAt: now, sourcePath: '/etc/dae/config.dae', name: 'E2E 批量配置', note: '', dnsVersions: 1, routingVersions: 1 },
+      { id: 'b3', hash: 'h3', size: 1024, createdAt: now, sourcePath: '/etc/dae/config.dae', dnsVersions: 1, routingVersions: 1 },
+    ]
+    let nextID = 4
+    const backupRequests: string[] = []
+    const previewFor = (backup: Backup) => ({
+      backup, currentHash: 'current-hash', currentPresent: true,
+      same: backup.id === 'b3', configSame: backup.id === 'b2', versionsSame: backup.id === 'b1',
+      valid: true, diff: backup.id === 'b1' ? [
+        { kind: 'context', oldLine: 1, newLine: 1, text: 'global {' },
+        { kind: 'remove', oldLine: 2, text: '  old: 1' },
+        { kind: 'add', newLine: 2, text: '  new: 2' },
+      ] : [], diffTruncated: false,
+    })
+    const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
+    await page.route('**/api/v1/config/backups**', async (route) => {
+      const request = route.request(); const url = new URL(request.url()); const method = request.method()
+      backupRequests.push(`${method} ${url.pathname}${url.search}`)
+      if (url.pathname === '/api/v1/config/backups' && method === 'GET') return route.fulfill(json(backups))
+      if (url.pathname === '/api/v1/config/backups' && method === 'POST') {
+        const payload = request.postDataJSON() as { name: string; note?: string }
+        const created: Backup = { id: `b${nextID++}`, hash: `h${nextID}`, size: 3072, createdAt: now, sourcePath: '/etc/dae/config.dae', name: payload.name, note: payload.note, dnsVersions: 1, routingVersions: 1 }
+        backups = [created, ...backups]; return route.fulfill(json(created, 201))
+      }
+      if (url.pathname === '/api/v1/config/backups/import' && method === 'POST') {
+        const created: Backup = { id: `b${nextID++}`, hash: 'imported', size: 1200, createdAt: now, sourcePath: '/etc/dae/config.dae', name: 'e2e-import', note: '', dnsVersions: 0, routingVersions: 0 }
+        backups = [created, ...backups]; return route.fulfill(json(created, 201))
+      }
+      if (method === 'PUT') {
+        const id = url.pathname.split('/').pop(); const payload = request.postDataJSON() as { name: string; note?: string }
+        backups = backups.map((item) => item.id === id ? { ...item, name: payload.name, note: payload.note } : item)
+        return route.fulfill(json(backups.find((item) => item.id === id)))
+      }
+      if (method === 'DELETE') {
+        const id = url.pathname.split('/').pop(); backups = backups.filter((item) => item.id !== id)
+        return route.fulfill({ status: 204 })
+      }
+      if (url.pathname.endsWith('/preview') && method === 'GET') {
+        const id = url.pathname.split('/').slice(-2, -1)[0]
+        const backup = backups.find((item) => item.id === id)
+        return backup ? route.fulfill(json(previewFor(backup))) : route.fulfill(json({ error: { message: 'not found' } }, 404))
+      }
+      if (url.pathname.endsWith('/restore') && method === 'POST') {
+        return route.fulfill(json({ hash: 'restored-hash', applied: true, deferred: false, savedAt: now, rolledBack: false }))
+      }
+      if (url.pathname.endsWith('/export') && method === 'GET') {
+        return route.fulfill({ status: 200, headers: { 'Content-Disposition': `attachment; filename="${url.searchParams.get('format') === 'dae' ? 'backup.dae' : 'backup.kdae'}"`, 'Content-Type': 'application/octet-stream' }, body: 'backup-bytes' })
+      }
+      return route.fulfill(json({ error: { message: `unexpected ${method} ${url.pathname}` } }, 500))
+    })
 
-    await row.getByTitle('编辑名称和备注').click()
-    const editModal = page.locator('.n-modal', { hasText: '编辑配置存档' })
-    await editModal.getByPlaceholder('例如：稳定线路').fill('E2E 已命名配置')
-    await editModal.getByRole('button', { name: '保存修改' }).click()
-    const renamedRow = page.locator('tr', { hasText: 'E2E 已命名配置' })
-    await expect(renamedRow).toContainText('E2E 回档测试')
-    await expect(renamedRow.getByRole('button', { name: '对比' })).toBeVisible()
-    const packageDownloadPromise = page.waitForEvent('download')
-    await renamedRow.getByRole('button', { name: '导出' }).click()
-    await page.getByText('完整配置包（.kdae）', { exact: true }).click()
-    const packageDownload = await packageDownloadPromise
-    expect(packageDownload.suggestedFilename()).toBe('E2E 已命名配置.kdae')
+    await page.goto('/config/backups')
+    await expect(page.getByRole('heading', { name: '配置文件', level: 1, exact: true })).toBeVisible()
+    await expect(page.locator('.bk-row')).toHaveCount(3)
+    await expect(page.locator('.bk-row', { hasText: 'E2E 稳定配置' })).toContainText('E2E 回档测试')
 
-    const rawDownloadPromise = page.waitForEvent('download')
-    await renamedRow.getByRole('button', { name: '导出' }).click()
-    await page.getByText('仅 dae 配置（.dae）', { exact: true }).click()
-    const download = await rawDownloadPromise
-    expect(download.suggestedFilename()).toBe('E2E 已命名配置.dae')
-    const downloadedPath = await download.path()
-    expect(downloadedPath).not.toBeNull()
-    expect(readFileSync(downloadedPath!, 'utf8')).toContain('global {')
+    await page.getByRole('button', { name: '备份现在的配置', exact: true }).click()
+    const editorSheet = page.getByRole('dialog', { name: '备份现在的配置' })
+    await expect(editorSheet).toBeVisible()
+    await editorSheet.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editorSheet).toContainText('请填写名称')
+    await editorSheet.getByLabel('名称').fill('E2E 已命名配置')
+    await editorSheet.getByLabel('备注').fill('新备份备注')
+    await editorSheet.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editorSheet).toHaveCount(0)
+    const namedRow = page.locator('.bk-row', { hasText: 'E2E 已命名配置' })
+    await expect(namedRow).toContainText('新备份备注')
 
-    await page.getByRole('button', { name: '保存当前配置' }).click()
-    const batchEditor = page.locator('.n-modal', { hasText: '保存当前配置' })
-    await batchEditor.getByPlaceholder('例如：稳定线路').fill('E2E 批量配置')
-    await batchEditor.getByRole('button', { name: '保存存档' }).click()
-    await expect(page.locator('tr', { hasText: 'E2E 批量配置' })).toBeVisible()
-    await capture(page, 'backups.png', 1600, 900)
+    const stableRow = page.locator('.bk-row', { hasText: 'E2E 稳定配置' })
+    await stableRow.getByRole('button', { name: 'E2E 稳定配置 的操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '改名称和备注', exact: true }).click()
+    const editSheet = page.getByRole('dialog', { name: '修改名称和备注' })
+    await editSheet.getByLabel('名称').fill('E2E 改动配置')
+    await editSheet.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editSheet).toHaveCount(0)
+    await expect(page.locator('.bk-row', { hasText: 'E2E 改动配置' })).toContainText('E2E 回档测试')
 
-    await page.setViewportSize({ width: 390, height: 844 })
-    const mobileBackupList = page.getByTestId('mobile-backup-list')
-    const mobileSelection = page.getByTestId('mobile-backup-selection')
-    await expect(mobileBackupList).toBeVisible()
-    await expect(mobileSelection).toBeVisible()
+    const exportRow = page.locator('.bk-row', { hasText: 'E2E 改动配置' })
+    await exportRow.getByRole('button', { name: 'E2E 改动配置 的操作', exact: true }).click()
+    const packageDownload = page.waitForEvent('download')
+    await page.getByRole('menuitem', { name: '导出配置包', exact: true }).click()
+    expect((await packageDownload).suggestedFilename()).toBe('backup.kdae')
+    await exportRow.getByRole('button', { name: 'E2E 改动配置 的操作', exact: true }).click()
+    const daeDownload = page.waitForEvent('download')
+    await page.getByRole('menuitem', { name: '导出 dae 配置', exact: true }).click()
+    expect((await daeDownload).suggestedFilename()).toBe('backup.dae')
+    expect(backupRequests.some((item) => item.endsWith('/export?format=dae'))).toBe(true)
 
-    const toolbarButtons = page.locator('.backup-toolbar-actions .n-button')
-    await expect(toolbarButtons).toHaveCount(4)
-    const toolbarTops = await toolbarButtons.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top))
-    expect(Math.max(...toolbarTops) - Math.min(...toolbarTops)).toBeLessThanOrEqual(1)
+    await page.locator('input[type=file]').setInputFiles({ name: 'e2e-import.dae', mimeType: 'text/plain', buffer: Buffer.from('global {}\n') })
+    await expect(page.locator('.bk-row', { hasText: 'e2e-import' })).toBeVisible()
 
-    const selectAll = mobileSelection.getByRole('checkbox', { name: '全选', exact: true })
-    await selectAll.check()
-    const mobileBackupCheckboxes = mobileBackupList.getByRole('checkbox')
-    const mobileBackupCount = await mobileBackupCheckboxes.count()
-    expect(mobileBackupCount).toBeGreaterThan(0)
-    for (let index = 0; index < mobileBackupCount; index += 1) {
-      await expect(mobileBackupCheckboxes.nth(index)).toBeChecked()
-    }
-    await expect(mobileSelection).toHaveText(/已选 (\d+) \/ 共 \1 项/)
-    await selectAll.uncheck()
+    await page.locator('.bk-row', { hasText: 'E2E 批量配置' }).getByRole('button', { name: '对比', exact: true }).click()
+    const versionSheet = page.getByRole('dialog', { name: '对比存档' })
+    await expect(versionSheet).toContainText('配置相同，只是分流规则或 DNS 的方案不同，恢复会一起换回来。')
+    await versionSheet.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await expect(versionSheet).toHaveCount(0)
 
-    const firstMobileActions = mobileBackupList.locator('.backup-mobile-actions').first()
-    const actionButtons = firstMobileActions.locator('.n-button')
-    await expect(actionButtons).toHaveCount(5)
-    const actionTops = await actionButtons.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top))
-    expect(Math.max(...actionTops) - Math.min(...actionTops)).toBeLessThanOrEqual(1)
-    await expect(firstMobileActions.getByRole('button', { name: /编辑/ })).toBeVisible()
-    await expect(firstMobileActions.getByRole('button', { name: /删除/ })).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+    // 草稿有修改时恢复必须先确认；取消后草稿和面板都保留
+    await page.getByRole('tab', { name: '原文', exact: true }).click()
+    const editor = page.locator('.cf-input')
+    const originalRaw = await editor.inputValue()
+    await editor.fill(`${originalRaw}\n# 待恢复草稿\n`)
+    await page.getByRole('tab', { name: '备份', exact: true }).click()
+    await expect(page.locator('.cf-save-dock')).toContainText('已修改')
+    const changedRow = page.locator('.bk-row', { hasText: 'E2E 改动配置' })
+    await changedRow.getByRole('button', { name: '对比', exact: true }).click()
+    const compareSheet = page.getByRole('dialog', { name: '对比存档' })
+    await expect(compareSheet).toContainText('当前配置删除')
+    await expect(compareSheet).toContainText('这份存档新增')
+    await compareSheet.getByRole('button', { name: '恢复并重载', exact: true }).click()
+    const restoreConfirm = page.getByRole('alertdialog')
+    await expect(restoreConfirm).toContainText('恢复后，还没保存的')
+    await expect(restoreConfirm).toContainText('修改会丢掉')
+    await restoreConfirm.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(compareSheet).toBeVisible()
+    await compareSheet.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await page.getByRole('tab', { name: '原文', exact: true }).click()
+    await expect(editor).toHaveValue(/# 待恢复草稿/)
+    await page.getByRole('tab', { name: '备份', exact: true }).click()
+    await page.locator('.bk-row', { hasText: 'E2E 改动配置' }).getByRole('button', { name: '对比', exact: true }).click()
+    await page.getByRole('dialog', { name: '对比存档' }).getByRole('button', { name: '恢复并重载', exact: true }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '恢复并重载', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: '对比存档' })).toHaveCount(0)
+    await expect(page.locator('.cf-list-notice')).toContainText('配置已恢复并完成无损重载')
+    await page.getByRole('tab', { name: '原文', exact: true }).click()
+    await expect(editor).toHaveValue(originalRaw)
+    await page.getByRole('tab', { name: '备份', exact: true }).click()
 
-    await page.setViewportSize({ width: 320, height: 720 })
-    const narrowActionTops = await actionButtons.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top))
-    expect(Math.max(...narrowActionTops) - Math.min(...narrowActionTops)).toBeLessThanOrEqual(1)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
-
-    await page.setViewportSize({ width: 1600, height: 900 })
-    await expect(page.locator('tr', { hasText: 'E2E 已命名配置' })).toBeVisible()
-
-    await renamedRow.getByRole('button', { name: '恢复' }).click()
-    const diffModal = page.locator('.n-modal', { hasText: '配置差异 · E2E 已命名配置' })
-    await expect(diffModal.getByText('这份存档与当前配置及区块版本相同，无需恢复。')).toBeVisible()
-    await expect(diffModal.getByRole('button', { name: '恢复并重载' })).toBeDisabled()
-    await diffModal.getByRole('button', { name: '关闭' }).click()
-
-    // 先让当前配置与存档产生差异，再验证“预览 -> 恢复”的完整事务入口。
-    await page.goto('/config')
-    const configEditor = page.locator('.config-editor textarea')
-    await expect(configEditor).toHaveValue(/global \{/)
-    await configEditor.fill(`${(await configEditor.inputValue()).trimEnd()}\n\n# E2E 恢复差异\n`)
-    await page.locator('.page-toolbar').getByRole('button', { name: '保存并重载' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '保存并重载' }).click()
-    await expect(page.locator('.n-message').getByText('配置已保存并完成无损重载')).toBeVisible()
-    await page.goto('/backups')
-    const restorableRow = page.locator('tr', { hasText: 'E2E 已命名配置' })
-    await restorableRow.getByRole('button', { name: '恢复' }).click()
-    const restorableDiff = page.locator('.n-modal', { hasText: '配置差异 · E2E 已命名配置' })
-    await expect(restorableDiff.locator('.backup-diff-add, .backup-diff-remove')).not.toHaveCount(0)
-    await restorableDiff.getByRole('button', { name: '恢复并重载' }).click()
-    await expect(page.getByText('配置已恢复并完成无损重载')).toBeVisible()
-
-    await page.locator('tr', { hasText: 'E2E 已命名配置' }).getByRole('checkbox').check()
-    await page.locator('tr', { hasText: 'E2E 批量配置' }).getByRole('checkbox').check()
-    await page.getByRole('button', { name: '批量删除 (2)' }).click()
-    await page.locator('.n-dialog').getByRole('button', { name: '删除 2 份' }).click()
-    await expect(page.locator('tr', { hasText: 'E2E 已命名配置' })).toHaveCount(0)
-    await expect(page.locator('tr', { hasText: 'E2E 批量配置' })).toHaveCount(0)
+    // 进入选择模式、全选并批量删除
+    await page.getByRole('button', { name: '更多备份操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '选择多份删除', exact: true }).click()
+    await expect(page.locator('.bk-all')).toContainText('全选')
+    await page.locator('.bk-all input[type=checkbox]').check()
+    const selectedCount = await page.locator('.bk-row .bk-check:checked').count()
+    expect(selectedCount).toBeGreaterThan(1)
+    await page.getByRole('button', { name: `删除 ${selectedCount} 份`, exact: true }).click()
+    const deleteDialog = page.getByRole('alertdialog')
+    await expect(deleteDialog).toContainText(`将删除已选择的 ${selectedCount} 份配置存档`)
+    await deleteDialog.getByRole('button', { name: `删除 ${selectedCount} 份`, exact: true }).click()
+    await expect(page.getByText('还没有配置存档')).toBeVisible()
+    await page.unroute('**/api/v1/config/backups**')
   })
 
   await test.step('设置页左右列保持同一底边', async () => {
@@ -1731,7 +1865,7 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   await test.step('移动端导航、核心列表与编辑器使用独立布局', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/proxy')
-    await expect(page.getByRole('heading', { name: '代理配置', level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '代理配置', level: 1, exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主导航', exact: true })).toBeHidden()
     const mobileNav = page.getByRole('navigation', { name: '移动端导航', exact: true })
     await expect(mobileNav).toBeVisible()
@@ -1763,7 +1897,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     expect(overflow).toBeLessThanOrEqual(1)
     await expect(page.getByTestId('mobile-node-list')).toBeVisible()
     await expect(page.getByTestId('mobile-subscription-list')).toBeVisible()
-    await expect(page.locator('.mobile-save-bar')).toBeVisible()
 
     await page.getByTestId('groups-card').locator('.group-item', { hasText: 'proxy' })
       .getByRole('button', { name: '编辑', exact: true }).click()
@@ -1861,19 +1994,21 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
       contentType: 'application/json',
       body: JSON.stringify([{
         id: 'mobile-e2e', name: '手机端存档', note: '验证长备注在窄屏内正常换行',
-        createdAt: '2026-07-30T00:00:00Z', hash: '0123456789abcdef', size: 4096,
+        createdAt: '2026-07-30T00:00:00Z', hash: '0123456789abcdef', size: 4096, sourcePath: '/etc/dae/config.dae', dnsVersions: 0, routingVersions: 0,
       }]),
     }))
-    await page.goto('/backups')
-    const mobileBackups = page.getByTestId('mobile-backup-list')
+    await page.goto('/config/backups')
+    const mobileBackups = page.locator('.bk-row', { hasText: '手机端存档' })
     await expect(mobileBackups).toBeVisible()
-    await expect(mobileBackups.getByText('手机端存档')).toBeVisible()
-    await mobileBackups.getByRole('checkbox', { name: '选择手机端存档' }).check()
-    await expect(page.getByRole('button', { name: '批量删除 (1)' })).toBeVisible()
-    await expect(mobileBackups.getByRole('button', { name: '对比' })).toBeVisible()
-    await expect(mobileBackups.getByRole('button', { name: '导出' })).toBeVisible()
+    await expect(mobileBackups).toContainText('验证长备注在窄屏内正常换行')
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+    await page.getByRole('button', { name: '更多备份操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '选择多份删除', exact: true }).click()
+    await mobileBackups.locator('input[type=checkbox]').check()
+    await expect(page.getByRole('button', { name: '删除 1 份', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '取消', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '取消', exact: true }).click()
     await page.unroute('**/api/v1/config/backups')
 
     await page.goto('/diagnostics')
@@ -1926,23 +2061,27 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         }],
       }),
     }))
-    await page.goto('/schema')
-    const schemaDescription = page.locator('.outline-description').filter({ hasText: longDescription })
+    await page.goto('/config/fields')
+    const schemaDescription = page.locator('.cf-field__desc').filter({ hasText: longDescription })
     await expect(schemaDescription).toHaveText(longDescription)
     expect(await schemaDescription.evaluate((element) => {
       const style = getComputedStyle(element)
       return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight)
     })).toBeGreaterThan(2)
-    expect(await page.locator('.outline-node.root').evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await page.unroute('**/api/v1/dae/outline')
 
     await page.setViewportSize({ width: 430, height: 932 })
     await page.goto('/config')
-    await expect(page.locator('.mobile-save-bar')).toBeVisible()
+    const mobileEditor = page.locator('.cf-input')
+    const mobileOriginal = await mobileEditor.inputValue()
+    await mobileEditor.fill(`${mobileOriginal}\n# 手机保存栏\n`)
+    await expect(page.locator('.cf-save-dock .ui-savebar')).toBeVisible()
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+    await mobileEditor.fill(mobileOriginal)
+    await expect(page.locator('.cf-save-dock .ui-savebar')).toHaveCount(0)
 
     let mobileSuspended = true
     await page.route('**/api/v1/service', (route) => route.fulfill({
@@ -2044,12 +2183,13 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
     await page.goto('/config')
-    const editor = page.locator('.config-editor textarea')
+    const editor = page.locator('.cf-input')
     await expect(editor).toHaveValue(/global \{/)
     const original = await editor.inputValue()
     await editor.fill(`${original}\n# 会话过期保留\n`)
-    page.once('dialog', (dialog) => dialog.dismiss())
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('kdae-panel:auth-expired')))
+    await expect(page.getByRole('alertdialog')).toContainText('离开配置？')
+    await page.getByRole('alertdialog').getByRole('button', { name: '继续编辑', exact: true }).click()
     await expect(page).toHaveURL(/\/config$/)
     await expect(editor).toHaveValue(/# 会话过期保留/)
     await editor.fill(original)

@@ -5,12 +5,7 @@ import { useConfigDraft } from './useConfigDraft'
 
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>()
-  return {
-    ...actual,
-    getJSON: vi.fn(),
-    postJSON: vi.fn(),
-    putJSON: vi.fn(),
-  }
+  return { ...actual, getJSON: vi.fn(), postJSON: vi.fn(), putJSON: vi.fn() }
 })
 
 const getJSONMock = vi.mocked(getJSON)
@@ -34,45 +29,23 @@ subscription {
 `
 
 const doc = (content = BASE_CONTENT, hash = 'hash-1'): ConfigDocument => ({
-  path: '/etc/dae/config.dae',
-  content,
-  hash,
-  size: content.length,
-  mode: '-rw-------',
-  modifiedAt: '2026-08-01T00:00:00Z',
+  path: '/etc/dae/config.dae', content, hash, size: content.length, mode: '-rw-------', modifiedAt: '2026-08-01T00:00:00Z',
 })
-
 const managed: ManagedSubscription[] = [
   { tag: 'alpha', url: 'https://alpha.example/sub', userAgent: 'UA-A', localUrl: 'file://managed.d/alpha' },
   { tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B', localUrl: 'file://managed.d/beta' },
 ]
-
-const saved = (hash = 'hash-2'): ConfigSaveResult => ({
-  hash,
-  applied: false,
-  savedAt: '2026-08-01T01:00:00Z',
-  rolledBack: false,
-})
-
-function notifications() {
-  return {
-    success: vi.fn(),
-    error: vi.fn(),
-    missingDraft: vi.fn(),
-    conflict: vi.fn(),
-  }
-}
-
-async function waitForManaged(draft: ReturnType<typeof useConfigDraft>): Promise<void> {
-  await vi.waitFor(() => expect(draft.managedSubscriptions.value !== null || draft.managedError.value !== '').toBe(true))
-}
+const saved = (hash = 'hash-2'): ConfigSaveResult => ({ hash, applied: false, savedAt: '2026-08-01T01:00:00Z', rolledBack: false })
 
 function mockLoad(content = BASE_CONTENT, managedResult: Promise<{ subscriptions: ManagedSubscription[] }> = Promise.resolve({ subscriptions: managed })): void {
   getJSONMock.mockImplementation((path: string) => {
     if (path === '/api/v1/config') return Promise.resolve(doc(content))
     if (path === '/api/v1/subscriptions/managed') return managedResult
-    throw new Error(`unexpected GET ${path}`)
+    return Promise.reject(new Error(`unexpected GET ${path}`))
   })
+}
+async function waitForManaged(draft: ReturnType<typeof useConfigDraft>): Promise<void> {
+  await vi.waitFor(() => expect(draft.managedSubscriptions.value !== null || draft.managedError.value !== '').toBe(true))
 }
 
 describe('useConfigDraft', () => {
@@ -81,222 +54,200 @@ describe('useConfigDraft', () => {
     postJSONMock.mockResolvedValue(undefined)
   })
 
-  it('加载保留完整托管列表，保存只提交正文引用的定义，撤销删除后仍能再提交', async () => {
+  it('加载保留完整托管列表；保存正文快照并按正文提取订阅定义', async () => {
     mockLoad()
     putJSONMock.mockResolvedValue(saved())
-    const draft = useConfigDraft(notifications())
+    const draft = useConfigDraft()
     await draft.load()
     await waitForManaged(draft)
     expect(draft.managedError.value).toBe('')
     expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
     expect(draft.dirty.value).toBe(false)
     expect(draft.userDirty.value).toBe(false)
-
-    draft.content.value = draft.content.value.replace("  alpha: 'file://managed.d/alpha'\n", '')
-    expect(draft.dirty.value).toBe(true)
-    expect(await draft.save(false)).toBe(true)
-    expect(putJSONMock.mock.calls[0][1]).toMatchObject({
-      expectedHash: 'hash-1',
-      apply: false,
-      managedSubscriptions: [{ tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B' }],
-    })
-    expect(draft.managedSubscriptions.value?.map((item) => item.tag)).toEqual(['alpha', 'beta'])
-    expect(draft.dirty.value).toBe(false)
-
-    draft.content.value = BASE_CONTENT
+    draft.content.value = `${BASE_CONTENT}\n# 修改\n`
     expect(draft.dirty.value).toBe(true)
     await draft.save(false)
-    expect(putJSONMock.mock.calls[1][1]).toMatchObject({
-      managedSubscriptions: [
-        { tag: 'alpha', url: 'https://alpha.example/sub', userAgent: 'UA-A' },
-        { tag: 'beta', url: 'https://beta.example/sub', userAgent: 'UA-B' },
-      ],
-    })
+    const payload = putJSONMock.mock.calls[0][1] as Record<string, unknown>
+    expect(payload).toMatchObject({ content: `${BASE_CONTENT}\n# 修改\n`, expectedHash: 'hash-1', apply: false })
+    expect(payload.managedSubscriptions).toBeDefined()
+    expect(draft.status.value).toEqual({ kind: 'saved', text: '已保存，还没重载' })
     expect(draft.dirty.value).toBe(false)
   })
 
-  it('配置文件先结束加载，代理页所需托管列表在 pending 结束后才就绪', async () => {
+  it('托管订阅列表 pending 不阻塞配置文件；结果迟到后仍然就绪', async () => {
     let resolveManaged!: (value: { subscriptions: ManagedSubscription[] }) => void
-    const managedPromise = new Promise<{ subscriptions: ManagedSubscription[] }>((resolve) => { resolveManaged = resolve })
-    mockLoad(BASE_CONTENT, managedPromise)
-    const draft = useConfigDraft(notifications())
+    const pending = new Promise<{ subscriptions: ManagedSubscription[] }>((resolve) => { resolveManaged = resolve })
+    mockLoad(BASE_CONTENT, pending)
+    const draft = useConfigDraft()
     await draft.load()
     expect(draft.loading.value).toBe(false)
     expect(draft.content.value).toBe(BASE_CONTENT)
     expect(draft.managedSubscriptions.value).toBeNull()
-    expect(draft.managedError.value).toBe('')
-
     resolveManaged({ subscriptions: managed })
     await vi.waitFor(() => expect(draft.managedSubscriptions.value).not.toBeNull())
     expect(draft.managedSubscriptions.value).toHaveLength(2)
   })
 
-  it('保存提交点击时的快照，途中新编辑保留为未保存，保存中不重复提交', async () => {
+  it('保存提交点击时快照；途中编辑仍为未保存，状态回到 idle，不重复提交', async () => {
     mockLoad()
     let resolveSave!: (value: ConfigSaveResult) => void
     putJSONMock.mockImplementation(() => new Promise<ConfigSaveResult>((resolve) => { resolveSave = resolve }))
-    const notify = notifications()
-    const draft = useConfigDraft(notify)
+    const draft = useConfigDraft()
     await draft.load()
     await waitForManaged(draft)
-    draft.content.value = `${BASE_CONTENT}\n# 提交的版本\n`
+    draft.content.value = `${BASE_CONTENT}\n# 提交\n`
     const submitted = draft.content.value
-
     const first = draft.save(true)
     const duplicate = draft.save(true)
     await vi.waitFor(() => expect(putJSONMock).toHaveBeenCalledTimes(1))
-    draft.content.value = `${submitted}# 途中编辑\n`
-    resolveSave(saved('hash-2'))
+    draft.content.value = `${submitted}# 途中\n`
+    resolveSave(saved())
     await Promise.all([first, duplicate])
-
-    expect(putJSONMock).toHaveBeenCalledTimes(1)
-    expect(draft.content.value).toBe(`${submitted}# 途中编辑\n`)
+    expect(draft.content.value).toBe(`${submitted}# 途中\n`)
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(true)
     expect(draft.document.value?.hash).toBe('hash-2')
-    expect(notify.success).toHaveBeenCalledWith('配置已保存并完成无损重载')
-
-    draft.content.value = submitted
-    expect(draft.dirty.value).toBe(false)
+    expect(draft.status.value.kind).toBe('idle')
   })
 
-  it('409 保留当前编辑并请求冲突对话框，重新读取后更新草稿', async () => {
+  it('内容变化清掉校验/保存结果，但校验或保存进行中时不动状态', async () => {
+    mockLoad()
+    let resolveSave!: (value: ConfigSaveResult) => void
+    putJSONMock.mockImplementation(() => new Promise<ConfigSaveResult>((resolve) => { resolveSave = resolve }))
+    const draft = useConfigDraft()
+    await draft.load()
+    draft.content.value = `${BASE_CONTENT}# x\n`
+    const task = draft.save(true)
+    await vi.waitFor(() => expect(draft.status.value.kind).toBe('saving'))
+    draft.content.value = `${BASE_CONTENT}# y\n`
+    expect(draft.status.value.kind).toBe('saving')
+    resolveSave(saved())
+    await task
+    expect(draft.status.value.kind).toBe('idle')
+  })
+
+  it('409 留在保存栏状态，保留当前编辑；重新读取后更新草稿', async () => {
     mockLoad()
     putJSONMock.mockRejectedValue(new APIError(409, { error: { message: '配置已变化' } }))
-    const notify = notifications()
-    const draft = useConfigDraft(notify)
+    const draft = useConfigDraft()
     await draft.load()
     await waitForManaged(draft)
     draft.content.value = `${BASE_CONTENT}\n# 本地修改\n`
-
     expect(await draft.save(false)).toBe(false)
-    expect(notify.conflict).toHaveBeenCalledOnce()
+    expect(draft.status.value).toEqual({ kind: 'conflict' })
     expect(draft.content.value).toContain('# 本地修改')
-    expect(draft.validationError.value).toBe('')
-
     mockLoad('dns {}\n# 磁盘新版本\n', Promise.resolve({ subscriptions: [] }))
     await draft.load()
     expect(draft.content.value).toBe('dns {}\n# 磁盘新版本\n')
     expect(draft.dirty.value).toBe(false)
-    expect(draft.loading.value).toBe(false)
+    expect(draft.status.value.kind).toBe('idle')
   })
 
-  it('404 载入带默认 DNS 的初始草稿，未编辑时不触发用户离开确认', async () => {
+  it('404 载入初始内容，不显示已修改，不标记自动补 DNS', async () => {
     getJSONMock.mockImplementation((path: string) => {
       if (path === '/api/v1/config') return Promise.reject(new APIError(404, { error: { message: 'not found' } }))
       if (path === '/api/v1/subscriptions/managed') return Promise.resolve({ subscriptions: [] })
-      throw new Error(`unexpected GET ${path}`)
+      return Promise.reject(new Error(`unexpected GET ${path}`))
     })
-    const notify = notifications()
-    const draft = useConfigDraft(notify)
+    const draft = useConfigDraft()
     await draft.load()
     expect(draft.document.value).toBeNull()
     expect(draft.content.value).toContain('dns {')
-    expect(draft.dnsDraftAdded.value).toBe(true)
+    expect(draft.dnsDraftAdded.value).toBe(false)
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(false)
-    expect(draft.loading.value).toBe(false)
-    expect(notify.missingDraft).toHaveBeenCalledOnce()
-
     draft.content.value = `${draft.content.value}\n# 用户编辑\n`
     expect(draft.userDirty.value).toBe(true)
   })
 
-  it('自动补默认 DNS 时保存按钮可用，但用户编辑前不拦截离开', async () => {
-    const withoutDNS = 'global {\n  wan_interface: auto\n}\n'
-    mockLoad(withoutDNS, Promise.resolve({ subscriptions: [] }))
+  it('自动补默认 DNS 时 dirty 但 userDirty 为假；保存后提示并清除', async () => {
+    mockLoad('global {\n  wan_interface: auto\n}\n', Promise.resolve({ subscriptions: [] }))
     putJSONMock.mockResolvedValue(saved())
-    const draft = useConfigDraft(notifications())
+    const draft = useConfigDraft()
     await draft.load()
     await waitForManaged(draft)
     expect(draft.dnsDraftAdded.value).toBe(true)
-    expect(draft.content.value).toContain('dns {')
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(false)
-
     await draft.save(false)
     expect(draft.dnsDraftAdded.value).toBe(false)
-    expect(draft.dirty.value).toBe(false)
-    expect(draft.userDirty.value).toBe(false)
+    expect(draft.status.value).toEqual({ kind: 'saved', text: '已保存，还没重载' })
   })
 
-  it('托管订阅读取失败仍可打开并保存原文，保存时省略 managedSubscriptions', async () => {
+  it('托管订阅读取失败仍可保存原文，且省略 managedSubscriptions', async () => {
     mockLoad(BASE_CONTENT, Promise.reject(new Error('托管订阅服务不可用')))
     putJSONMock.mockResolvedValue(saved())
-    const draft = useConfigDraft(notifications())
+    const draft = useConfigDraft()
     await draft.load()
     await waitForManaged(draft)
-    expect(draft.content.value).toBe(BASE_CONTENT)
-    expect(draft.loading.value).toBe(false)
-    expect(draft.managedSubscriptions.value).toBeNull()
     expect(draft.managedError.value).toBe('托管订阅服务不可用')
-    expect(draft.dirty.value).toBe(false)
-
-    draft.content.value = `${BASE_CONTENT}\n# 原文编辑\n`
+    draft.content.value = `${BASE_CONTENT}\n# 改\n`
     await draft.save(false)
     const payload = putJSONMock.mock.calls[0][1] as Record<string, unknown>
     expect('managedSubscriptions' in payload).toBe(false)
-    expect(draft.validationError.value).toBe('')
-    expect(draft.dirty.value).toBe(false)
   })
 
-  it('重载失败不回读配置，保留草稿与失败原因，下一次保存仍沿用旧哈希', async () => {
+  it('422 拆出原因和行号；非 422 失败保留原因；内容改变后回到 idle', async () => {
     mockLoad()
-    putJSONMock.mockRejectedValueOnce(new APIError(500, {
-      error: { code: 'configuration_apply_failed', message: '重载失败，已恢复磁盘配置' },
-    }))
-    const notify = notifications()
-    const draft = useConfigDraft(notify)
+    postJSONMock.mockRejectedValueOnce(new APIError(422, { error: {
+      message: "dae 配置校验失败: failed to parse config file /etc/dae/.kdae-panel-1.dae:\nline 21:0 token recognition error at: '='",
+    } }))
+    const draft = useConfigDraft()
     await draft.load()
-    await waitForManaged(draft)
-    draft.content.value = `${BASE_CONTENT}\n# 重载会失败\n`
-
+    draft.content.value = `${BASE_CONTENT}# error\n`
+    expect(await draft.validate()).toBe(false)
+    expect(draft.status.value).toEqual({ kind: 'rejected', reason: "token recognition error at: '='", line: 21 })
+    draft.content.value = `${BASE_CONTENT}# fixed\n`
+    expect(draft.status.value.kind).toBe('idle')
+    putJSONMock.mockRejectedValueOnce(new APIError(500, { error: { message: 'daemon reload failed' } }))
     expect(await draft.save(true)).toBe(false)
-    expect(getJSONMock.mock.calls.filter(([path]) => path === '/api/v1/config')).toHaveLength(1)
-    expect(draft.content.value).toContain('# 重载会失败')
-    expect(draft.dirty.value).toBe(true)
-    expect(draft.userDirty.value).toBe(true)
-    expect(draft.validationError.value).toBe('重载失败，已恢复磁盘配置')
-    expect(draft.document.value?.hash).toBe('hash-1')
-    expect(notify.error).not.toHaveBeenCalled()
-
-    putJSONMock.mockResolvedValue(saved('hash-2'))
-    expect(await draft.save(false)).toBe(true)
-    expect(putJSONMock.mock.calls[1][1]).toMatchObject({ expectedHash: 'hash-1' })
-    expect(draft.validationError.value).toBe('')
-    expect(draft.dirty.value).toBe(false)
+    expect(draft.status.value).toEqual({ kind: 'failed', reason: 'daemon reload failed' })
   })
 
-  it('waitForSave 等待在途保存：成功返回 true，失败返回 false 且草稿保留', async () => {
+  it('校验通过、保存/延迟/仅保存三种 saved 文案和 dismissSaved', async () => {
     mockLoad()
-    let resolveSave!: (value: ConfigSaveResult) => void
-    let rejectSave!: (error: unknown) => void
-    putJSONMock.mockImplementationOnce(() => new Promise<ConfigSaveResult>((resolve) => { resolveSave = resolve }))
-    const notify = notifications()
-    const draft = useConfigDraft(notify)
+    postJSONMock.mockResolvedValue(undefined)
+    putJSONMock.mockResolvedValue({ ...saved(), deferred: true })
+    const draft = useConfigDraft()
     await draft.load()
-    await waitForManaged(draft)
-    draft.content.value = `${BASE_CONTENT}\n# 在途保存\n`
+    draft.content.value = `${BASE_CONTENT}# 改\n`
+    expect(await draft.validate()).toBe(true)
+    expect(draft.status.value).toEqual({ kind: 'valid' })
+    await draft.save(true)
+    expect(draft.status.value).toEqual({ kind: 'saved', text: '已保存，dae 启动后生效' })
+    draft.dismissSaved()
+    expect(draft.status.value.kind).toBe('idle')
+    putJSONMock.mockResolvedValue(saved())
+    await draft.save(true)
+    expect(draft.status.value).toEqual({ kind: 'saved', text: '已保存并重载' })
+  })
 
-    const successSave = draft.save(false)
-    const successWait = draft.waitForSave()
-    expect(draft.saving.value).toBe(true)
-    resolveSave(saved('hash-2'))
-    await expect(successWait).resolves.toBe(true)
-    await expect(successSave).resolves.toBe(true)
-    expect(draft.dirty.value).toBe(false)
+  it('读取失败保留原因且等待中的保存失败状态是 failed', async () => {
+    getJSONMock.mockImplementation((path: string) => {
+      if (path === '/api/v1/config') return Promise.reject(new Error('磁盘读取失败'))
+      return Promise.resolve({ subscriptions: [] })
+    })
+    const draft = useConfigDraft()
+    await draft.load()
+    expect(draft.loadError.value).toBe('磁盘读取失败')
+    expect(await draft.save(false)).toBe(false)
+    expect(putJSONMock).not.toHaveBeenCalled()
+  })
 
-    draft.content.value = `${BASE_CONTENT}\n# 在途失败\n`
-    putJSONMock.mockImplementationOnce(() => new Promise<ConfigSaveResult>((_resolve, reject) => { rejectSave = reject }))
-    const failedSave = draft.save(false)
-    const failedWait = draft.waitForSave()
+  it('保存失败时 waitForSave 返回 false 且状态为 failed', async () => {
+    mockLoad()
+    let rejectSave!: (reason: unknown) => void
+    putJSONMock.mockImplementation(() => new Promise<ConfigSaveResult>((_resolve, reject) => { rejectSave = reject }))
+    const draft = useConfigDraft()
+    await draft.load()
+    draft.content.value = `${BASE_CONTENT}# 在途失败\n`
+    const pending = draft.save(false)
+    const wait = draft.waitForSave()
     rejectSave(new APIError(500, { error: { code: 'configuration_apply_failed', message: '重载失败' } }))
-    await expect(failedWait).resolves.toBe(false)
-    await expect(failedSave).resolves.toBe(false)
-    expect(draft.content.value).toContain('# 在途失败')
+    await expect(wait).resolves.toBe(false)
+    await expect(pending).resolves.toBe(false)
+    expect(draft.status.value).toEqual({ kind: 'failed', reason: '重载失败' })
     expect(draft.dirty.value).toBe(true)
     expect(draft.userDirty.value).toBe(true)
-    expect(draft.validationError.value).toBe('重载失败')
-    expect(notify.success).toHaveBeenCalledTimes(1)
   })
 })

@@ -2,7 +2,7 @@
 /* 来源仓库：tuoro/kixdns-panel（web/src/components/AppShell.vue、web/src/styles.css），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    外壳：桌面侧栏与限宽内容列，手机顶栏/底栏与 UiTabs 子页签；头部弹层使用原生 popover，只保留面板更新一种通知。 */
 import {
-  Archive, ArrowRightLeft, Bell, BookOpen, Cpu, FileText, Globe,
+  ArrowRightLeft, Bell, Cpu, FileText, Globe,
   LayoutGrid, LogOut, ScrollText, Server, Settings, SlidersHorizontal, Stethoscope,
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
@@ -32,8 +32,6 @@ const mainItems: NavItem[] = [
 const configItems: NavItem[] = [
   { to: '/proxy', label: '代理配置', icon: SlidersHorizontal },
   { to: '/config', label: '配置文件', icon: FileText },
-  { to: '/backups', label: '配置备份', icon: Archive },
-  { to: '/schema', label: '配置参考', icon: BookOpen },
 ]
 const observeItems: NavItem[] = [
   { to: '/logs', label: '日志', icon: ScrollText },
