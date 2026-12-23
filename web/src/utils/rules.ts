@@ -1,199 +1,139 @@
-import { isQuotable, quote } from './daeconf'
 import type { UiSelectOption } from '../components/ui/UiSelect.vue'
+import { isQuotable, maskComments, parseRoutingRules, quote, unquote, type RoutingRule } from './daeconf'
 
-export interface Condition {
-  name: string
-  not: boolean
-  values: string[]
-}
-
-export interface Outbound {
-  name: string
-  must: boolean
-  mark: string
-}
+/** 一个值占一行，前缀写在里面，例如 `geosite:cn`。 */
+export interface Condition { name: string; not: boolean; values: string[] }
+export interface Outbound { name: string; must: boolean; mark: string }
+export interface RuleForm { conditions: Condition[]; outbound: Outbound }
 
 export interface ConditionKind {
   name: string
   alias?: string
   label: string
-  hint: string
+  hint?: string
   prefixes?: string[]
+  /** 只能从里面选一个的种类。 */
   options?: UiSelectOption[]
+  /** 返回哪里不对，空字符串是通过。 */
   check?: (value: string) => string
 }
 
-const SAFE_VALUE = /^[A-Za-z0-9_*@.!%+=/\\^$~-]+$/
+// 和 dae 的词法一致：`\'` 不结束字符串
+const STRING = /'(?:\\'|[^'\\]|\\(?!'))*'|"(?:\\"|[^"\\]|\\(?!"))*"/.source
+const CALL = new RegExp(`^\\s*(!?)\\s*(\\w+)\\s*\\(((?:${STRING}|[^'"()])*)\\)\\s*(?:&&|$)`)
+const VALUE = new RegExp(`^\\s*(?:([a-z]\\w*)\\s*:\\s*)?(?:(${STRING})|([^\\s,'":]+))\\s*(?:,|$)`, 'i')
+/** 不加引号意思也不变的值；其余的都加，加了不会错。 */
+const BARE = /^[\w.@!/-]+$/
 
-function needsQuote(value: string): boolean {
-  return value === '' || !SAFE_VALUE.test(value)
+/** 从头一段段匹配到用完；中间有认不出的返回 null。 */
+function takeAll(pattern: RegExp, text: string): RegExpExecArray[] | null {
+  const found: RegExpExecArray[] = []
+  for (let rest = text; rest.trim();) {
+    const match = pattern.exec(rest)
+    if (!match) return null
+    found.push(match)
+    rest = rest.slice(match[0].length)
+  }
+  return found
 }
 
-function quoted(text: string, start: number): { value: string; end: number } | null {
-  const mark = text[start]
-  if (mark !== "'" && mark !== '"') return null
-  for (let index = start + 1; index < text.length; index += 1) {
-    if (text[index] === '\\' && text[index + 1] === mark) { index += 1; continue }
-    if (text[index] === mark) return { value: text.slice(start + 1, index), end: index + 1 }
-  }
-  return null
+const prefixOf = (value: string, kind: ConditionKind) => kind.prefixes?.find((prefix) => value.startsWith(`${prefix}:`)) ?? ''
+
+/** 框里的内容拆成一个个值：换行和逗号都算分隔，正则里的逗号除外。 */
+export function splitValues(text: string): string[] {
+  return text.split('\n')
+    .flatMap((line) => /^\s*regex:/.test(line) ? line : line.split(/[,，]/))
+    .map((value) => value.trim().replace(/^([a-z]\w*):\s+/i, '$1:'))
+    .filter(Boolean)
 }
 
-function parseValue(raw: string, kind: ConditionKind): { value: string } | null {
-  const text = raw.trim()
-  if (!text) return null
-  if (text[0] === "'" || text[0] === '"') {
-    const token = quoted(text, 0)
-    if (!token || token.end !== text.length) return null
-    // 整个值带引号，内容长得像前缀：表单无法确定它是不是前缀，交给原文。
-    if (/^[A-Za-z][A-Za-z0-9_-]*:/.test(token.value)) return null
-    return { value: token.value }
+/** 第一个写错的值和原因；都对返回空字符串。 */
+export function checkValues(values: readonly string[], check?: ConditionKind['check']): string {
+  if (!values.length) return '这里还没有填'
+  for (const value of values) {
+    const reason = isQuotable(value) ? check?.(value) : '不能同时有单引号和双引号'
+    if (reason) return `「${value}」${reason}`
   }
-  const prefix = /^([A-Za-z][A-Za-z0-9_-]*):\s*/.exec(text)
-  if (prefix && kind.prefixes?.includes(prefix[1])) {
-    const rest = text.slice(prefix[0].length)
-    if (!rest) return null
-    if (rest[0] === "'" || rest[0] === '"') {
-      const token = quoted(rest, 0)
-      if (!token || token.end !== rest.length) return null
-      return { value: `${prefix[1]}:${token.value}` }
-    }
-    if (/['"]/.test(rest)) return null
-    return { value: `${prefix[1]}:${rest.trim()}` }
-  }
-  if (/['"]/.test(text)) return null
-  return { value: text }
+  return ''
 }
 
-function formatValue(value: string, kind: ConditionKind): string {
-  const prefix = kind.prefixes?.map((item) => `${item}:`).find((item) => value.startsWith(item))
-  if (prefix) {
-    const payload = value.slice(prefix.length)
-    const body = needsQuote(payload) ? (isQuotable(payload) ? quote(payload) : payload) : payload
-    return `${prefix}${body}`
+/** 认不出，或者拆成一行一个值以后意思会变的，返回 null。 */
+function parseValues(args: string, kind: ConditionKind): string[] | null {
+  const values: string[] = []
+  for (const [, prefix = '', quoted, bare] of takeAll(VALUE, args) ?? []) {
+    const value = (prefix && `${prefix}:`) + (quoted ? unquote(quoted) : bare)
+    // domain('geosite:cn') 是名字就叫这个的域名，不是那份列表
+    if (prefixOf(value, kind) !== prefix || splitValues(value).join('\n') !== value) return null
+    values.push(value)
   }
-  if (!needsQuote(value)) return value
-  return isQuotable(value) ? quote(value) : value
+  if (kind.options && !(values.length === 1 && kind.options.some((option) => option.value === values[0]))) return null
+  return values.length ? values : null
 }
 
-function splitTop(text: string, separator: string): string[] | null {
-  const parts: string[] = []
-  let start = 0
-  let depth = 0
-  let quoteMark = ''
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]
-    if (quoteMark) {
-      if (char === '\\' && text[index + 1] === quoteMark) index += 1
-      else if (char === quoteMark) quoteMark = ''
-      continue
-    }
-    if (char === "'" || char === '"') { quoteMark = char; continue }
-    if (char === '(') { depth += 1; continue }
-    if (char === ')') { depth -= 1; if (depth < 0) return null; continue }
-    if (depth !== 0) continue
-    if (text.startsWith(separator, index)) {
-      parts.push(text.slice(start, index))
-      index += separator.length - 1
-      start = index + 1
-    }
-  }
-  if (depth !== 0 || quoteMark) return null
-  parts.push(text.slice(start))
-  return parts
-}
-
-export function parseConditions(match: string, kinds: ConditionKind[]): Condition[] | null {
-  const terms = splitTop(match.trim(), '&&')
-  if (!terms || terms.some((term) => !term.trim())) return null
+export function parseConditions(match: string, kinds: readonly ConditionKind[]): Condition[] | null {
   const conditions: Condition[] = []
-  for (const rawTerm of terms) {
-    let term = rawTerm.trim()
-    let not = false
-    if (term.startsWith('!')) {
-      not = true
-      term = term.slice(1).trim()
-      if (term.startsWith('!')) return null
-    }
-    const head = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(term)
-    if (!head) return null
-    const kind = kinds.find((item) => item.name === head[1] || item.alias === head[1])
-    if (!kind) return null
-    const open = head[0].length - 1
-    let depth = 0
-    let quoteMark = ''
-    let close = -1
-    for (let index = open; index < term.length; index += 1) {
-      const char = term[index]
-      if (quoteMark) {
-        if (char === '\\' && term[index + 1] === quoteMark) index += 1
-        else if (char === quoteMark) quoteMark = ''
-        continue
-      }
-      if (char === "'" || char === '"') { quoteMark = char; continue }
-      if (char === '(') depth += 1
-      else if (char === ')') {
-        depth -= 1
-        if (depth === 0) { close = index; break }
-      }
-    }
-    if (close < 0 || term.slice(close + 1).trim() !== '') return null
-    const args = splitTop(term.slice(open + 1, close), ',')
-    if (!args || args.length === 0) return null
-    const values: string[] = []
-    for (const arg of args) {
-      const parsed = parseValue(arg, kind)
-      if (!parsed) return null
-      values.push(parsed.value)
-    }
-    conditions.push({ name: kind.name, not, values })
+  for (const [, not, name, args] of takeAll(CALL, match) ?? []) {
+    const kind = kinds.find((item) => item.name === name || item.alias === name)
+    const values = kind && parseValues(args, kind)
+    if (!values) return null
+    conditions.push({ name: kind.name, not: not === '!', values })
   }
-  return conditions
-}
-
-export function formatConditions(conditions: Condition[], kinds: ConditionKind[]): string {
-  return conditions.map((condition) => {
-    const kind = kinds.find((item) => item.name === condition.name || item.alias === condition.name)
-      ?? { name: condition.name, label: condition.name, hint: '' }
-    const values = condition.values.map((value) => formatValue(value, kind)).join(', ')
-    return `${condition.not ? '!' : ''}${kind.name}(${values})`
-  }).join(' && ')
+  return conditions.length ? conditions : null
 }
 
 export function parseOutbound(text: string): Outbound | null {
-  const raw = text.trim()
-  if (!raw) return null
-  if (/^must_rules$/.test(raw)) return { name: 'must_rules', must: false, mark: '' }
-  const legacy = /^must_([A-Za-z0-9_.-]+)$/.exec(raw)
-  if (legacy) return { name: legacy[1], must: true, mark: '' }
-  const match = /^([A-Za-z0-9_.-]+)(?:\(([\s\S]*)\))?$/.exec(raw)
-  if (!match) return null
-  const name = match[1]
-  if (name === 'must_rules' && match[2] !== undefined) return null
-  if (match[2] === undefined) return { name, must: false, mark: '' }
-  const inner = match[2].trim()
-  if (!inner) return null
-  let must = false
-  let mark = ''
-  for (const part of inner.split(',')) {
-    const item = part.trim()
-    if (!item) return null
-    if (item === 'must') {
-      if (must) return null
-      must = true
-      continue
-    }
-    const markMatch = /^mark\s*:\s*([^\s,]+)$/.exec(item)
-    if (!markMatch || mark) return null
-    mark = markMatch[1]
+  const [, must, name, params] = /^(must_(?!rules\b))?([\w.-]+)\s*(?:\(([^()]*)\))?$/.exec(text) ?? []
+  if (!name) return null
+  const outbound = { name, must: Boolean(must), mark: '' }
+  for (const param of params?.split(',') ?? []) {
+    const mark = /^\s*mark\s*:\s*(\w+)\s*$/.exec(param)?.[1]
+    if (mark) outbound.mark = mark
+    else if (param.trim() === 'must') outbound.must = true
+    else return null
   }
-  return { name, must, mark }
+  return outbound
 }
 
-export function formatOutbound(outbound: Outbound): string {
-  if (outbound.name === 'must_rules') return 'must_rules'
-  const flags: string[] = []
-  if (outbound.must) flags.push('must')
-  if (outbound.mark.trim()) flags.push(`mark: ${outbound.mark.trim()}`)
-  return flags.length ? `${outbound.name}(${flags.join(', ')})` : outbound.name
+export function formatOutbound({ name, must, mark }: Outbound): string {
+  const params = [must && 'must', mark && `mark: ${mark}`].filter(Boolean)
+  return params.length ? `${name}(${params.join(', ')})` : name
+}
+
+export function formatRule({ conditions, outbound }: RuleForm, kinds: readonly ConditionKind[]): string {
+  const calls = conditions.map(({ name, not, values }) => {
+    const kind = kinds.find((item) => item.name === name)!
+    const args = values.map((value) => {
+      const prefix = prefixOf(value, kind)
+      const text = prefix ? value.slice(prefix.length + 1) : value
+      return (prefix && `${prefix}:`) + (BARE.test(text) ? text : quote(text))
+    })
+    return `${not ? '!' : ''}${name}(${args.join(', ')})`
+  })
+  return `${calls.join(' && ')} -> ${formatOutbound(outbound)}`
+}
+
+/** 原文正好是一条规则就返回它，前后只能再有注释。 */
+export function singleRule(raw: string): RoutingRule | null {
+  const text = `routing {\n${raw}\n}`
+  const [rule, ...others] = parseRoutingRules(text)
+  return rule && !others.length && !rule.isFallback && maskComments(text).slice(rule.start, rule.end) === maskComments(raw).trim() ? rule : null
+}
+
+/** 规则换成表单内容。中间夹着注释的不行：写回去注释就丢了。 */
+export function readForm(rule: RoutingRule | null, raw: string, kinds: readonly ConditionKind[]): RuleForm | null {
+  const conditions = rule && maskComments(raw) === raw ? parseConditions(rule.match, kinds) : null
+  const outbound = conditions && parseOutbound(rule!.outbound)
+  return conditions && outbound ? { conditions, outbound } : null
+}
+
+/** 列表里的中文写法；值多了写前三个和总数。 */
+export function describeConditions(conditions: readonly Condition[], kinds: readonly ConditionKind[]): { label: string; value: string }[] {
+  return conditions.map(({ name, not, values }) => {
+    const kind = kinds.find((item) => item.name === name)!
+    const texts = values.map((value) => kind.options?.find((option) => option.value === value)?.label ?? value)
+    return {
+      label: kind.label + (not ? '不是' : ''),
+      value: texts.slice(0, 3).join('、') + (texts.length > 3 ? ` 等\u00a0${texts.length}\u00a0项` : ''),
+    }
+  })
 }

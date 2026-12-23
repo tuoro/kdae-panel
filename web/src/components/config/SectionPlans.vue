@@ -6,191 +6,107 @@ import UiSheet from '../ui/UiSheet.vue'
 import { deleteJSON, getJSON, postJSON, putJSON } from '../../api/client'
 import type { ConfigSectionKind, ConfigSectionVersion, ConfigSectionVersions } from '../../types/api'
 import { useConfirm } from '../../composables/useConfirm'
-import { parseRoutingRules } from '../../utils/daeconf'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   kind: ConfigSectionKind
+  /** 现在这一段的正文。 */
   body: string
-  count?: number
-  phone?: boolean
-  extraItems?: readonly UiMenuItem[]
-}>(), { phone: false, extraItems: () => [] })
-const emit = defineEmits<{ apply: [body: string]; 'extra-select': [value: string] }>()
+  /** 手机上收成「…」，页面自己的操作也放进来。 */
+  phone: boolean
+  extra: readonly UiMenuItem[]
+}>()
+const emit = defineEmits<{ apply: [body: string]; extra: [value: string] }>()
 
+const API = '/api/v1/config/section-versions'
 const confirm = useConfirm()
-const versions = ref<ConfigSectionVersion[]>([])
-const baseVersionID = ref<string | null>(null)
-const loading = ref(false)
-const saving = ref(false)
+const plans = ref<ConfigSectionVersion[]>([])
+const usedID = ref('')
 const error = ref('')
-const sheetOpen = ref(false)
-const sheetMode = ref<'create' | 'rename'>('create')
-const draftName = ref('')
-const sheetError = ref('')
+/** 起名框：空 id 是另存一个，不然就是改名。 */
+const naming = ref<{ id: string; name: string } | null>(null)
+const busy = ref(false)
 
-const currentPlan = computed(() => versions.value.find((version) => version.id === baseVersionID.value) ?? null)
-const modified = computed(() => Boolean(currentPlan.value && currentPlan.value.content !== props.body))
-const label = computed(() => currentPlan.value ? `方案：${currentPlan.value.name}` : '方案')
-const ruleCount = computed(() => props.count ?? parseRoutingRules(props.body).filter((rule) => !rule.isFallback).length)
+// 内容一样的就是正在用的；改动以后还算刚才那个，直到换成别的
+const same = computed(() => plans.value.find((plan) => plan.content === props.body))
+watch(same, (plan) => { if (plan) usedID.value = plan.id })
+const current = computed(() => same.value ?? plans.value.find((plan) => plan.id === usedID.value))
+const changed = computed(() => Boolean(current.value) && !same.value)
+const items = computed<UiMenuItem[]>(() => [
+  ...(props.phone ? props.extra : []),
+  ...plans.value.map((plan) => ({ value: plan.id, label: props.phone ? `方案：${plan.name}` : plan.name, description: plan === current.value ? '正在用' : undefined })),
+  { value: 'save', label: '另存为方案' },
+  ...(current.value ? [
+    ...(changed.value ? [{ value: 'update', label: `更新「${current.value.name}」` }] : []),
+    { value: 'rename', label: '改名' },
+    { value: 'delete', label: `删除「${current.value.name}」`, danger: true },
+  ] : []),
+])
 
-const menuItems = computed<UiMenuItem[]>(() => {
-  const items: UiMenuItem[] = props.extraItems.map((item) => ({ ...item }))
-  for (const version of versions.value) {
-    items.push({ value: `plan:${version.id}`, label: version.name, description: version.id === baseVersionID.value ? '正在用' : undefined })
-  }
-  items.push({ value: 'save', label: '另存为方案' })
-  if (currentPlan.value && modified.value) items.push({ value: 'update', label: `更新「${currentPlan.value.name}」` })
-  if (currentPlan.value) {
-    items.push({ value: 'rename', label: '改名' })
-    items.push({ value: 'delete', label: `删除「${currentPlan.value.name}」`, danger: true })
-  }
-  return items
+/** 失败的原因写在按钮下面，或者起名框里。 */
+async function attempt(work: () => Promise<void>): Promise<void> {
+  busy.value = true
+  error.value = ''
+  try { await work() } catch (cause) { error.value = cause instanceof Error ? cause.message : '没有成功，请再试一次' } finally { busy.value = false }
+}
+
+async function write(id: string, name: string, content: string): Promise<void> {
+  const saved = id
+    ? await putJSON<ConfigSectionVersion>(`${API}/${encodeURIComponent(id)}`, { name, content })
+    : await postJSON<ConfigSectionVersion>(API, { kind: props.kind, name, content })
+  plans.value = id ? plans.value.map((plan) => plan.id === id ? saved : plan) : [...plans.value, saved]
+  usedID.value = saved.id
+}
+
+const saveName = () => attempt(async () => {
+  const { id, name } = naming.value!
+  await write(id, name, id ? current.value!.content : props.body)
+  naming.value = null
 })
 
-watch([() => props.body, versions], () => {
-  const exact = versions.value.find((version) => version.content === props.body)
-  if (exact) baseVersionID.value = exact.id
-}, { immediate: true })
-
-async function loadVersions(): Promise<void> {
-  loading.value = true
-  error.value = ''
-  try {
-    const loaded = await getJSON<ConfigSectionVersions>('/api/v1/config/section-versions')
-    versions.value = loaded.versions.filter((version) => version.kind === props.kind)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '读取方案失败'
-  } finally {
-    loading.value = false
-  }
-}
-
-function messageOf(cause: unknown, fallback: string): string {
-  return cause instanceof Error ? cause.message : fallback
-}
-
-async function selectPlan(version: ConfigSectionVersion): Promise<void> {
-  if (version.content === props.body) {
-    baseVersionID.value = version.id
-    return
-  }
-  const ok = await confirm.ask({
-    title: '切换方案？',
-    body: `会替换现在的 ${ruleCount.value} 条规则。保存之前可以放弃修改。`,
-    confirmLabel: '替换规则',
-    cancelLabel: '取消',
-    destructive: true,
+async function remove({ id, name }: ConfigSectionVersion): Promise<void> {
+  if (!(await confirm.ask({ title: `删除方案「${name}」？`, body: '只删除存下来的方案，配置里现在的规则不变。', confirmLabel: '删除', destructive: true }))) return
+  await attempt(async () => {
+    await deleteJSON<void>(`${API}/${encodeURIComponent(id)}`, {})
+    plans.value = plans.value.filter((plan) => plan.id !== id)
   })
-  if (!ok) return
-  baseVersionID.value = version.id
-  emit('apply', version.content)
 }
 
-function openSheet(mode: 'create' | 'rename'): void {
-  if (mode === 'rename' && !currentPlan.value) return
-  sheetMode.value = mode
-  draftName.value = mode === 'rename' ? currentPlan.value?.name ?? '' : ''
-  sheetError.value = ''
-  sheetOpen.value = true
-}
-
-async function savePlanName(): Promise<void> {
-  const name = draftName.value.trim()
-  if (!name) { sheetError.value = '请填写方案名称'; return }
-  if (name.length > 80) { sheetError.value = '名称最多 80 个字符'; return }
-  saving.value = true
-  sheetError.value = ''
-  try {
-    if (sheetMode.value === 'create') {
-      const saved = await postJSON<ConfigSectionVersion>('/api/v1/config/section-versions', { kind: props.kind, name, content: props.body })
-      versions.value.push(saved)
-      baseVersionID.value = saved.id
-    } else if (currentPlan.value) {
-      const saved = await putJSON<ConfigSectionVersion>(`/api/v1/config/section-versions/${encodeURIComponent(currentPlan.value.id)}`, { name, content: currentPlan.value.content })
-      versions.value = versions.value.map((version) => version.id === saved.id ? saved : version)
-    }
-    sheetOpen.value = false
-  } catch (cause) {
-    sheetError.value = messageOf(cause, '保存方案失败')
-  } finally {
-    saving.value = false
-  }
-}
-
-async function updateCurrent(): Promise<void> {
-  const plan = currentPlan.value
-  if (!plan) return
+function select(value: string): void {
   error.value = ''
-  saving.value = true
-  try {
-    const saved = await putJSON<ConfigSectionVersion>(`/api/v1/config/section-versions/${encodeURIComponent(plan.id)}`, { name: plan.name, content: props.body })
-    versions.value = versions.value.map((version) => version.id === saved.id ? saved : version)
-    baseVersionID.value = saved.id
-  } catch (cause) {
-    error.value = messageOf(cause, '更新方案失败')
-  } finally {
-    saving.value = false
-  }
+  const plan = plans.value.find(({ id }) => id === value)
+  if (plan) emit('apply', plan.content)
+  else if (value === 'save') naming.value = { id: '', name: '' }
+  else if (value === 'rename') naming.value = { id: current.value!.id, name: current.value!.name }
+  else if (value === 'update') void attempt(() => write(current.value!.id, current.value!.name, props.body))
+  else if (value === 'delete') void remove(current.value!)
+  else emit('extra', value)
 }
 
-async function deletePlan(): Promise<void> {
-  const plan = currentPlan.value
-  if (!plan) return
-  const ok = await confirm.ask({
-    title: `删除「${plan.name}」？`,
-    body: '删除后无法恢复，配置里现在的规则不会删除。',
-    confirmLabel: '删除',
-    cancelLabel: '取消',
-    destructive: true,
-  })
-  if (!ok) return
-  error.value = ''
-  try {
-    await deleteJSON<void>(`/api/v1/config/section-versions/${encodeURIComponent(plan.id)}`, {})
-    versions.value = versions.value.filter((version) => version.id !== plan.id)
-    baseVersionID.value = null
-  } catch (cause) {
-    error.value = messageOf(cause, '删除方案失败')
-  }
-}
-
-function onSelect(value: string): void {
-  if (value.startsWith('plan:')) {
-    const plan = versions.value.find((version) => version.id === value.slice(5))
-    if (plan) void selectPlan(plan)
-    return
-  }
-  if (value === 'save') { openSheet('create'); return }
-  if (value === 'update') { void updateCurrent(); return }
-  if (value === 'rename') { openSheet('rename'); return }
-  if (value === 'delete') { void deletePlan(); return }
-  emit('extra-select', value)
-}
-
-onMounted(() => { void loadVersions() })
+onMounted(() => attempt(async () => {
+  plans.value = (await getJSON<ConfigSectionVersions>(API)).versions.filter((plan) => plan.kind === props.kind)
+}))
 </script>
 
 <template>
   <div class="plans">
-    <UiMenu
-      :items="menuItems" :label="phone ? '更多' : label" :trigger-class="phone ? undefined : 'ui-btn ui-btn--secondary plans-button'"
-      @select="onSelect"
-    >
-      <template v-if="!phone" #default>
-        <span>{{ label }}</span><i v-if="modified" class="ui-dot ui-dot--ink" aria-label="方案已修改" /><ChevronDown :size="14" aria-hidden="true" />
-      </template>
+    <UiMenu v-if="phone" :items="items" label="更多" @select="select" />
+    <UiMenu v-else :items="items" :label="current ? `方案：${current.name}` : '方案'" trigger-class="ui-btn ui-btn--secondary" @select="select">
+      {{ current ? `方案：${current.name}` : '方案' }}<i v-if="changed" class="ui-dot ui-dot--ink" role="img" aria-label="和存下来的不一样" /><ChevronDown :size="14" aria-hidden="true" />
     </UiMenu>
-    <p v-if="error" class="ui-field-error plans-error" role="alert">{{ error }}</p>
-    <UiSheet :open="sheetOpen" :label="sheetMode === 'create' ? '另存为方案' : '改名'" @close="sheetOpen = false">
-      <form class="cf-dialog" @submit.prevent="savePlanName">
-        <header class="cf-dialog__head"><h2>{{ sheetMode === 'create' ? '另存为方案' : '改名' }}</h2></header>
-        <div class="cf-dialog__body cf-form">
-          <label class="cf-form__field"><span>方案名称</span><span class="ui-input"><input v-model="draftName" maxlength="80" placeholder="例如：家庭网络" aria-label="方案名称" autocomplete="off"></span></label>
-          <p v-if="sheetError" class="ui-field-error" role="alert">{{ sheetError }}</p>
+    <p v-if="error && !naming" class="ui-field-error" role="alert">{{ error }}</p>
+    <UiSheet :open="Boolean(naming)" :label="naming?.id ? '给方案改名' : '另存为方案'" @close="naming = null">
+      <form v-if="naming" class="cf-dialog" @submit.prevent="saveName">
+        <header class="cf-dialog__head"><h2>{{ naming.id ? '给方案改名' : '另存为方案' }}</h2></header>
+        <div class="cf-dialog__body">
+          <label class="cf-form__field">
+            <span>方案名称</span>
+            <span class="ui-input"><input v-model.trim="naming.name" type="text" maxlength="80" placeholder="例如：家庭网络" autocomplete="off" autofocus></span>
+            <span v-if="error" class="ui-field-error" role="alert">{{ error }}</span>
+          </label>
         </div>
         <footer class="cf-dialog__foot">
-          <button class="ui-btn ui-btn--secondary" type="button" :disabled="saving" @click="sheetOpen = false">取消</button>
-          <button class="ui-btn ui-btn--primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+          <button class="ui-btn ui-btn--secondary" type="button" @click="naming = null">取消</button>
+          <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy || !naming.name">保存</button>
         </footer>
       </form>
     </UiSheet>

@@ -228,8 +228,8 @@ async function openConfirm() {
       <div class="ui-kit__stack">
         <span class="ui-input ui-textarea"><textarea rows="3" aria-label="多行输入示例" placeholder="一行一个值">198.51.100.10
 02:42:ac:11:00:02</textarea></span>
-        <div class="pick">
-          <label class="on"><input type="radio" name="ui-kit-pick" checked><i aria-hidden="true"></i><b>绕过中国大陆</b><small>中国的域名和地址直连，其余走代理</small></label>
+        <div class="ui-pick">
+          <label><input type="radio" name="ui-kit-pick" checked><i aria-hidden="true"></i><b>绕过中国大陆</b><small>中国的域名和地址直连，其余走代理</small></label>
           <label><input type="radio" name="ui-kit-pick"><i aria-hidden="true"></i><b>全部直连</b><small>不走任何代理</small></label>
         </div>
       </div>

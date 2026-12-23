@@ -246,9 +246,9 @@
 @media (hover: hover) {
   .ui-menu__item:hover:not(:disabled) { background: var(--l-sunk); }
 }
-.ui-ph__actions .ui-menu-host > .ui-icon-btn { width: var(--h-md); height: var(--h-md); border: 1px solid var(--l-line-strong); background: var(--l-surface); box-shadow: var(--shadow-xs); }
+.ui-ph__actions .ui-icon-btn { width: var(--h-md); height: var(--h-md); border: 1px solid var(--l-line-strong); background: var(--l-surface); box-shadow: var(--shadow-xs); }
 @media (hover: hover) {
-  .ui-ph__actions .ui-menu-host > .ui-icon-btn:hover { border-color: var(--l-edge-hover); }
+  .ui-ph__actions .ui-icon-btn:hover { border-color: var(--l-edge-hover); }
 }
 @media (max-width: 640px) {
   .ui-menu--pop { top: auto; right: 0; bottom: 0; left: 0; width: 100%; padding: var(--s-2) var(--s-1) calc(var(--s-2) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--r-3) var(--r-3) 0 0; }
@@ -337,16 +337,18 @@
   .ui-switch i, .ui-switch i::after { transition: none; }
 }
 
-/* 多行输入框与单选列表 */
+/* 多行输入框 */
 .ui-textarea { align-items: stretch; padding: var(--s-2) var(--s-3); }
-.ui-textarea textarea { min-height: calc(var(--h-md) * 3); flex: 1 1 auto; width: 100%; padding: 0; border: 0; outline: 0; resize: vertical; background: transparent; color: var(--l-ink); font: inherit; line-height: var(--lh-base); }
+.ui-textarea textarea { width: 100%; padding: 0; border: 0; outline: 0; resize: vertical; background: transparent; color: var(--l-ink); font: inherit; line-height: var(--lh-base); }
 .ui-textarea textarea::placeholder { color: color-mix(in srgb, var(--l-ink-3) 72%, var(--l-surface)); }
-.pick { display: grid; gap: 2px; padding: var(--s-3) calc(var(--s-5) - var(--s-3)); }
-.pick label { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-2); cursor: pointer; }
-.pick label.on { background: var(--accent-tint); }
-.pick input { position: absolute; top: var(--s-2); left: var(--s-3); width: var(--size-icon); height: var(--size-icon); margin: 0; opacity: 0; cursor: pointer; }
-.pick i { width: var(--size-icon); height: var(--size-icon); box-sizing: border-box; margin-top: 2px; border: 1px solid var(--l-line-strong); border-radius: var(--r-full); }
-.pick .on i { border-width: 4px; border-color: var(--accent); }
-.pick input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pick b { color: var(--l-ink); font-weight: var(--w-medium); }
-.pick small { grid-column: 2; color: var(--l-ink-3); font-size: var(--t-2); }
+
+/* 单选列表：每项有名称和说明，原生 radio 透明地盖满整项 */
+.ui-pick { display: grid; gap: 2px; margin: 0 calc(var(--s-3) * -1); }
+.ui-pick label { position: relative; display: grid; grid-template-columns: var(--size-icon) minmax(0, 1fr); gap: 2px var(--s-2); padding: var(--s-2) var(--s-3); border-radius: var(--r-2); }
+.ui-pick label:has(:checked) { background: var(--accent-tint); }
+.ui-pick label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ui-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ui-pick i { width: var(--size-icon); height: var(--size-icon); margin-top: 2px; border: 1px solid var(--l-line-strong); border-radius: var(--r-full); }
+.ui-pick :checked + i { border: 5px solid var(--accent); }
+.ui-pick b { color: var(--l-ink); font-weight: var(--w-medium); }
+.ui-pick small { grid-column: 2; color: var(--l-ink-3); font-size: var(--t-2); }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   addGroup,
+  addRoutingRule,
   appendToSection,
+  copyRule,
   findSection,
   isQuotable,
   isValidTag,
@@ -12,10 +14,13 @@ import {
   parseSection,
   quote,
   readSectionBody,
+  moveRule,
   removeGroup,
   removeLine,
   replaceLine,
+  replaceRule,
   scanSections,
+  setFallback,
   setGroupFilter,
   setGroupPolicy,
   setSectionBody,
@@ -193,6 +198,59 @@ describe('parseRoutingRules', () => {
       isFallback: false,
       editable: false,
     })
+  })
+})
+
+describe('路由规则改写', () => {
+  const text = [
+    'routing {', '  # 广告', '  domain(a) -> block # A', '  dip(b) -> direct(must, mark: 0x800)', '',
+    '  domain(', '    c # 说明', '  ) -> x # C', '  fallback: direct', '}', '',
+  ].join('\n')
+  const [a, b, c] = parseRoutingRules(text)
+  const bodies = (value: string) => parseRoutingRules(value).map((rule) => value.slice(rule.start, rule.end))
+
+  it('去向里有空格、规则跨行也分得开，范围不含缩进和行尾注释', () => {
+    expect(bodies(text)).toEqual(['domain(a) -> block', 'dip(b) -> direct(must, mark: 0x800)', 'domain(\n    c # 说明\n  ) -> x', 'fallback: direct'])
+    expect(parseRoutingRules('routing {\n  fallback: x(must, mark: 1)\n}')[0]).toMatchObject({ outbound: 'x(must, mark: 1)', isFallback: true })
+  })
+
+  it('改一条，别的一个字不动', () => {
+    expect(replaceRule(text, a, 'dport(1) -> y')).toBe(text.replace('domain(a) -> block', 'dport(1) -> y'))
+    expect(replaceRule(text, c, 'dport(1) -> y')).toBe(text.replace('domain(\n    c # 说明\n  ) -> x', 'dport(1) -> y'))
+  })
+
+  it('移动带着行尾注释，单独一行的注释留在原处', () => {
+    const last = moveRule(text, a, c)
+    expect(last).toBe('routing {\n  # 广告\n  dip(b) -> direct(must, mark: 0x800)\n\n  domain(\n    c # 说明\n  ) -> x # C\n  domain(a) -> block # A\n  fallback: direct\n}\n')
+    expect(bodies(moveRule(text, c, a))).toEqual([bodies(text)[2], bodies(text)[0], bodies(text)[1], 'fallback: direct'])
+    expect(moveRule(moveRule(text, a, b), ...(parseRoutingRules(moveRule(text, a, b)).slice(0, 2) as [typeof a, typeof b]))).toBe(text)
+  })
+
+  it('大括号和规则写在同一行也能移动', () => {
+    const tight = 'routing { domain(a) -> x\n domain(b) -> y }'
+    const [first, second] = parseRoutingRules(tight)
+    expect(bodies(moveRule(tight, first, second))).toEqual(['domain(b) -> y', 'domain(a) -> x'])
+    expect(bodies(moveRule(tight, second, first))).toEqual(['domain(b) -> y', 'domain(a) -> x'])
+  })
+
+  it('复制在它下面，新加的在最后一条后面', () => {
+    expect(copyRule(text, a)).toBe(text.replace('  domain(a) -> block # A\n', '  domain(a) -> block # A\n  domain(a) -> block # A\n'))
+    expect(addRoutingRule(text, 'dport(1) -> y')).toBe(text.replace('-> x # C\n', '-> x # C\n  dport(1) -> y\n'))
+    expect(addRoutingRule('routing {\n    fallback: a\n}', 'dport(1) -> y')).toBe('routing {\n    dport(1) -> y\n    fallback: a\n}')
+    expect(addRoutingRule('', 'dport(1) -> y')).toBe('routing {\n  dport(1) -> y\n}\n')
+  })
+
+  it('Windows 换行保持不变', () => {
+    const windows = text.replaceAll('\n', '\r\n')
+    const rules = parseRoutingRules(windows)
+    for (const next of [addRoutingRule(windows, 'dport(1) -> y'), copyRule(windows, rules[0]), moveRule(windows, rules[0], rules[2]), moveRule(windows, rules[2], rules[0])]) {
+      expect(next).not.toMatch(/[^\r]\n/)
+    }
+  })
+
+  it('改其余流量：改最后一个 fallback，没写就补上', () => {
+    expect(setFallback('routing {\n  fallback: a\n  fallback: b # 注释\n}', 'c')).toBe('routing {\n  fallback: a\n  fallback: c # 注释\n}')
+    expect(setFallback('routing {\n  domain(a) -> x\n}', 'c')).toBe('routing {\n  domain(a) -> x\n  fallback: c\n}')
   })
 })
 

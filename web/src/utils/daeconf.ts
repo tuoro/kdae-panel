@@ -56,10 +56,11 @@ export interface RoutingRule {
   /** 规则本身从第一个字到最后一个字的原文范围，不含缩进和行尾注释。 */
   start: number
   end: number
-  /** 以下三个字段暂供旧 dns.ts 使用，下一个 PR 一起删。 */
-  editable: boolean
+  /** 占着的整行，移动、复制、删除都按它。一行写了几条的算作一条。 */
   lineStart: number
   lineEnd: number
+  /** 独占一行才为 true；只有 dns.ts 还在用。 */
+  editable: boolean
 }
 
 const INDENT = '  '
@@ -526,24 +527,21 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
   let pendingEnd = -1
   let pendingEditable = true
   let pendingLines = 0
-  let pendingTextStart = -1
-  let pendingTextEnd = -1
   const reset = () => {
     pendingParts = []
     pendingStart = -1
     pendingEnd = -1
     pendingEditable = true
     pendingLines = 0
-    pendingTextStart = -1
-    pendingTextEnd = -1
   }
   const push = (match: string, outbound: string, isFallback: boolean) => {
+    const raw = masked.text.slice(pendingStart, pendingEnd)
     rules.push({
       match,
       outbound,
       isFallback,
-      start: pendingTextStart,
-      end: pendingTextEnd,
+      start: pendingStart + raw.search(/\S/),
+      end: pendingStart + raw.trimEnd().length,
       editable: pendingLines === 1 && pendingEditable,
       lineStart: pendingStart,
       lineEnd: pendingEnd,
@@ -555,18 +553,13 @@ export function parseRoutingRulesInSection(text: string, section: Section): Rout
     if (content === '') continue
     if (pendingStart < 0) pendingStart = line.start
     pendingEnd = line.end
-    const lineText = masked.text.slice(line.start, line.end)
-    const first = lineText.search(/\S/)
-    if (pendingTextStart < 0 && first >= 0) pendingTextStart = line.start + first
-    const trimmedEnd = lineText.trimEnd().length
-    if (trimmedEnd > 0) pendingTextEnd = line.start + trimmedEnd
     pendingEditable = pendingEditable && line.editable
     pendingLines += 1
     pendingParts.push(content)
     const pending = pendingParts.join(' ')
-    const fallback = /^fallback\s*:\s*([\s\S]+?)\s*$/.exec(pending)
+    const fallback = /^fallback\s*:\s*(.+)$/.exec(pending)
     if (fallback && balanced(pending)) {
-      push('fallback', fallback[1].trim(), true)
+      push('fallback', fallback[1], true)
       continue
     }
     const arrow = outboundArrow(pending)
@@ -667,6 +660,39 @@ export function setSectionBody(text: string, sectionName: string, body: string):
   const trailing = text === '' || text.endsWith(newline) ? '' : newline
   const separation = text === '' || /(?:\r?\n)\s*$/.test(text) ? '' : newline
   return text + trailing + separation + sectionName + ' {' + replacement + '}' + newline
+}
+
+/** 只换规则本身，缩进和行尾注释不动。 */
+export function replaceRule(text: string, rule: RoutingRule, next: string): string {
+  return splice(text, rule.start, rule.end, next)
+}
+
+/** 加在最后一条规则后面；`fallback` 总在它后面，看着才对。 */
+export function addRoutingRule(text: string, next: string): string {
+  const rules = parseRoutingRules(text)
+  const last = rules.findLast((rule) => !rule.isFallback)
+  const near = last ?? rules[0]
+  if (!near) return appendToSection(text, 'routing', [next])
+  const line = /^[ \t]*/.exec(text.slice(near.lineStart))![0] + next + lineEnding(text).slice(0, -1)
+  return last ? splice(text, last.lineEnd, last.lineEnd, '\n' + line) : splice(text, near.lineStart, near.lineStart, line + '\n')
+}
+
+/** 连同行尾注释一起挪到 `to` 现在的位置，中间的规则依次让位。 */
+export function moveRule(text: string, rule: RoutingRule, to: RoutingRule): string {
+  const line = text.slice(rule.lineStart, rule.lineEnd)
+  return to.lineStart < rule.lineStart
+    ? splice(removeLine(text, rule.lineStart, rule.lineEnd), to.lineStart, to.lineStart, line + '\n')
+    : removeLine(splice(text, to.lineEnd, to.lineEnd, '\n' + line), rule.lineStart, rule.lineEnd)
+}
+
+export function copyRule(text: string, rule: RoutingRule): string {
+  return splice(text, rule.lineEnd, rule.lineEnd, '\n' + text.slice(rule.lineStart, rule.lineEnd))
+}
+
+/** 写了几个 `fallback` 就改最后一个，它才生效。 */
+export function setFallback(text: string, outbound: string): string {
+  const rule = parseRoutingRules(text).findLast((item) => item.isFallback)
+  return rule ? replaceRule(text, rule, `fallback: ${outbound}`) : appendToSection(text, 'routing', [`fallback: ${outbound}`])
 }
 
 /** 在 group 节内新建子分组;group 节不存在时先创建。 */

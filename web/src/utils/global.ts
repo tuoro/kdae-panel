@@ -69,7 +69,7 @@ function isURL(value: string): boolean {
   try { return Boolean(new URL(value)) } catch { return false }
 }
 
-function isIP(value: string): boolean {
+export function isIP(value: string): boolean {
   return /^\d+(?:\.\d+){3}$/.test(value)
     ? value.split('.').every((part) => Number(part) < 256)
     : /^[\da-f:.]*:[\da-f:.]*$/i.test(value) && isURL(`http://[${value}]`)

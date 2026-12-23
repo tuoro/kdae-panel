@@ -1,0 +1,1 @@
+import{Jr as e,Kr as t,di as n,ui as r}from"./index-B6IH8m-j.js";function i(i=860){let a=window.matchMedia(`(max-width: ${i}px)`),o=n(a.matches),s=e=>{o.value=e.matches};return e(()=>a.addEventListener(`change`,s)),t(()=>a.removeEventListener(`change`,s)),r(o)}export{i as t};
