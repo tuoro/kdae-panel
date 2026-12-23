@@ -101,8 +101,8 @@ sudo ./scripts/install.sh
 | `KDAE_PANEL_GEO_SOURCES_FILE` | `/var/lib/kdae-panel/geo-sources.json` | 自定义 Geo 来源，权限 `0600` |
 | `KDAE_PANEL_ENABLE_GEO_UPDATE` | `true` | 已废弃，仅为兼容旧配置保留；Geo 管理始终可用 |
 | `KDAE_PANEL_DISABLE_UPDATE_CHECK` | `false` | 关闭面板新版本检查 |
-| `KDAE_PANEL_ENABLE_SELF_UPDATE` | `true` | 一键自升级的初始值；在设置页改过之后以设置页为准 |
-| `KDAE_PANEL_BACKUP_FILE` | `/var/lib/kdae-panel/kdae-panel.previous` | 自升级时保留的上一版面板 |
+| `KDAE_PANEL_ENABLE_SELF_UPDATE` | `true` | 允许在网页上更新面板。旧版本里在设置页打开过的，设为 `false` 也继续允许 |
+| `KDAE_PANEL_BACKUP_FILE` | `/var/lib/kdae-panel/kdae-panel.previous` | 更新时保留的上一版面板 |
 | `KDAE_PANEL_SESSION_TTL` | `12h` | 会话有效期 |
 | `KDAE_PANEL_SECURE_COOKIE` | `false` | Cookie 仅允许 HTTPS |
 
@@ -122,11 +122,11 @@ sudo ./scripts/install.sh
 
 版本列表依赖 GitHub API。匿名调用每个出口 IP 每小时只有 60 次，共用公网 IP 或管理多台机器时，建议在「面板设置 → GitHub API」填写一个只读 Token。
 
-## 面板自升级
+## 更新面板
 
-默认开启，可在设置页随时开关。有新版本时，页面顶部会出现「立即升级」：面板下载发布包、核对校验和，用新二进制试运行确认可用，再替换自身并重启。升级期间面板会有几秒无法访问，**dae 和代理流量不受影响**。
+有新版本时，「面板设置」和页面上的铃铛里会出现「更新」：面板下载发布包、核对校验和，用新二进制试运行确认可用，再替换自身并重启。更新期间面板会有几秒无法访问，**dae 和代理流量不受影响**。
 
-**权限代价**：面板能改写自己的可执行文件。不接受时在设置页关闭，改为重新执行一键部署来升级。
+**权限代价**：面板能改写自己的可执行文件。不接受时把 `KDAE_PANEL_ENABLE_SELF_UPDATE` 设为 `false`，改为重新执行一键部署来更新。如果旧版本里在设置页打开过这个开关，还要删掉 `/var/lib/kdae-panel/self-update.json`。
 
 **没有自动回滚。** 上一版保存在 `KDAE_PANEL_BACKUP_FILE`，新版本无法启动时手动还原：
 
@@ -139,7 +139,7 @@ trap - EXIT
 sudo systemctl restart kdae-panel
 ```
 
-自升级只替换二进制，不更新服务单元和脚本。更新日志提到这些文件有变化时，请重新执行一键部署。
+在网页上更新只替换二进制，不更新服务单元和脚本。更新日志提到这些文件有变化时，请重新执行一键部署。
 
 ## 连接记录：使用 dae 的 API
 
@@ -155,7 +155,7 @@ sudo systemctl restart kdae-panel
 
 Debian、Ubuntu 默认把 dae 的日志存两份：一份在 journald，面板读的就是它，默认最多占磁盘的 10% 且不超过 4 GB；另一份由 rsyslog 抄进 `/var/log/syslog`，每周轮转一次，没有大小上限。官方 dae 自 v2.1.0、kdae 自 r1148 起只在 `debug` 级别输出连接流水，没有使用 API 时要打开它，第二份就可能写满系统盘。
 
-面板启动后会写入 `/etc/rsyslog.d/10-kdae-panel.conf` 并重启一次 rsyslog，让 dae 的日志**只保留在 journald**。dae 不重启，`debug` 可以一直开着，其他程序的日志不受影响。自升级后的面板同样会自动补上这条规则。
+面板启动后会写入 `/etc/rsyslog.d/10-kdae-panel.conf` 并重启一次 rsyslog，让 dae 的日志**只保留在 journald**。dae 不重启，`debug` 可以一直开着，其他程序的日志不受影响。更新后的面板同样会自动补上这条规则。
 
 - 没装 rsyslog，或 journald 只把日志存在内存里时，面板不做改动。后一种情况下请自行留意 `/var/log/syslog` 的大小。
 - **已经写满的文件不会自动清理**：确认是 `/var/log/syslog` 占用后，执行 `sudo truncate -s 0 /var/log/syslog`（会清空现有系统日志）。
@@ -166,7 +166,7 @@ sudo truncate -s 0 /etc/rsyslog.d/10-kdae-panel.conf
 sudo systemctl restart rsyslog
 ```
 
-卸载面板会删除这条规则，dae 的日志随之重新写入 `/var/log/syslog`。自升级不会更新本机的卸载脚本，旧脚本会留下这个文件，手动删除即可。
+卸载面板会删除这条规则，dae 的日志随之重新写入 `/var/log/syslog`。在网页上更新不会改本机的卸载脚本，旧脚本会留下这个文件，手动删除即可。
 
 ## Geo 数据
 
@@ -178,7 +178,7 @@ sudo systemctl restart rsyslog
 | v2fly | `v2fly/geoip`、`v2fly/domain-list-community` | 与 dae 发布包使用同一套数据 |
 
 - **切换来源会改变路由行为**：同名分类包含的域名不同，dae 不会报错。
-- **dae 运行时，更新会触发 reload**，长连接（下载、SSH、串流）可能在约 10 秒内断开。新数据不被接受时自动还原。
+- **dae 运行时，更新会触发 reload**，已有的 TCP 连接不会断开（在 kdae 2026-12-18 的构建和官方 dae v2.1.3 上测过）。新数据不被接受时自动还原。
 - 面板会找到 dae 实际读取的那份文件原位更新，通常不需要改权限。只有 `DAE_LOCATION_ASSET` 指向自定义目录时，需要把该目录加入 `ReadWritePaths`。
 - 可以添加自定义来源，要求公网 HTTPS 直链并附 SHA-256 校验文件。
 
@@ -233,7 +233,7 @@ server {
 
 ## 升级
 
-**面板**：点页面顶部的「立即升级」，或重新执行一键部署。源码安装则：
+**面板**：在「面板设置」里点「更新」，或重新执行一键部署。源码安装则：
 
 ```bash
 git pull --ff-only

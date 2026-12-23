@@ -77,7 +77,7 @@ dae 版本管理（`KDAE_PANEL_ENABLE_DAE_INSTALL`，默认开启）会引入一
 - **`v2fly` 不是新的信任根，`loyalsoldier` 是**：dae 官方 CI 用不带任何校验的 `curl` 从 v2fly 拉取 geo 再打进发布包，因此 v2fly 早已是隐式信任根，`.dgst` 只能保证"与构建机当天下载到的字节一致"。选 `v2fly` 时面板反而比官方流水线更严（多做了一次 sha256 比对）；选 `loyalsoldier` 才是真正新增一个信任根。
 - **就地更新实际生效的那一份**：dae 查找 geo 的顺序是 `DAE_LOCATION_ASSET` → 配置目录 → `/root/.local/share/dae` → `/usr/local/share/dae` → `/usr/share/dae`。面板更新第一个命中的那份文件所在的目录，都不存在时才写配置目录。若无脑写配置目录，会给用 `dae-installer` 维护 `/usr/local/share/dae` 的人生成一份优先级更高的副本，从此他们跑上游更新脚本毫无效果且没有任何提示；界面会把被遮蔽的副本明确列出来。
 - **可回滚**：`dae validate` 完全不检查 geo，而一份 dae 不接受的 geo 会让它启动失败——此时流量不再被透明代理接管，属于静默的 fail-open。因此更新的顺序是：暂存 → 旧文件改名留作回滚点 → 原子替换 → `dae reload` → 成功则删掉回滚点，失败则把旧文件放回去并再 reload 一次。两个文件同进同退，不会出现一新一旧的组合。
-- **只 reload 不 restart**：reload 会重建控制平面并重新编译路由规则，从而重读 geo，不必重挂 eBPF。新连接不受影响，但 dae 的切换预算约为 10 秒，进行中的长连接可能被中断——界面按此如实描述，不宣称"完全无感"。
+- **只 reload 不 restart**：reload 会重建控制平面并重新编译路由规则，从而重读 geo，不必重挂 eBPF。已有的 TCP 连接不会断开：在 kdae 2026-12-18 的构建和官方 dae v2.1.3 上，经过节点的下载在 reload 之后继续进行。
 
 ## 部署要求
 
