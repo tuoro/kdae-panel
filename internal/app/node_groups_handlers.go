@@ -23,8 +23,8 @@ func mapDaeError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
 	}
-	if errors.Is(err, daeapi.ErrProbeQueueFull) {
-		return &apiError{http.StatusServiceUnavailable, "probe_busy", "测速任务排队已满，请稍后再试"}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return daeTimeoutError()
 	}
 	status, code := daeapi.StatusOf(err)
 	if status == 0 {
@@ -33,11 +33,35 @@ func mapDaeError(err error) error {
 		}
 		return &apiError{http.StatusBadGateway, "dae_api_error", "dae API 返回错误，请稍后重试"}
 	}
-	if code == "groups_unsupported" {
-		return &apiError{http.StatusBadGateway, "dae_api_unsupported", "当前 dae 不支持节点分组，请升级内核"}
-	}
 	if code == "authentication_required" {
 		return &apiError{http.StatusBadGateway, "dae_api_unauthorized", err.Error()}
+	}
+	switch status {
+	case http.StatusNotFound:
+		return &apiError{http.StatusBadGateway, "dae_api_unsupported", "当前 dae 不支持这个功能，请升级"}
+	case http.StatusTooManyRequests:
+		return &apiError{http.StatusTooManyRequests, "rate_limited", "测试太频繁，请稍后再试"}
+	case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return daeTimeoutError()
+	}
+	return &apiError{http.StatusBadGateway, "dae_api_error", "dae API 返回错误，请稍后重试"}
+}
+
+func daeTimeoutError() error {
+	return &apiError{http.StatusGatewayTimeout, "dae_api_timeout", "dae 没有在规定时间内完成，可能是 DNS 上游没有回应"}
+}
+
+// mapGroupDaeError 保留节点分组接口自己的错误码和文案，其余交给通用映射。
+func mapGroupDaeError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, daeapi.ErrProbeQueueFull) {
+		return &apiError{http.StatusServiceUnavailable, "probe_busy", "测速任务排队已满，请稍后再试"}
+	}
+	status, code := daeapi.StatusOf(err)
+	if code == "groups_unsupported" {
+		return &apiError{http.StatusBadGateway, "dae_api_unsupported", "当前 dae 不支持节点分组，请升级内核"}
 	}
 	switch status {
 	case http.StatusNotFound:
@@ -49,7 +73,7 @@ func mapDaeError(err error) error {
 	case http.StatusTooManyRequests:
 		return &apiError{http.StatusTooManyRequests, "probe_busy", "测速太频繁，请稍后再试"}
 	}
-	return &apiError{http.StatusBadGateway, "dae_api_error", "dae API 返回错误，请稍后重试"}
+	return mapDaeError(err)
 }
 
 func writeDaeRouteError(writer http.ResponseWriter, err error) {
@@ -65,6 +89,10 @@ func writeDaeRouteError(writer http.ResponseWriter, err error) {
 
 // daeRouteHandler 供需要 dae API 的接口共用：读出 api 段再执行，错误统一转成面板的错误码。
 func daeRouteHandler(configuration configReader, run func(http.ResponseWriter, *http.Request, daeconfig.APISettings) error) http.HandlerFunc {
+	return daeRouteHandlerWith(configuration, mapDaeError, run)
+}
+
+func daeRouteHandlerWith(configuration configReader, mapError func(error) error, run func(http.ResponseWriter, *http.Request, daeconfig.APISettings) error) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		_, location, err := readDaeAPIConfig(request.Context(), configuration)
 		if err != nil {
@@ -76,13 +104,17 @@ func daeRouteHandler(configuration configReader, run func(http.ResponseWriter, *
 			return
 		}
 		if err := run(writer, request, location.Settings); err != nil {
-			writeDaeRouteError(writer, mapDaeError(err))
+			writeDaeRouteError(writer, mapError(err))
 		}
 	}
 }
 
+func groupRouteHandler(configuration configReader, run func(http.ResponseWriter, *http.Request, daeconfig.APISettings) error) http.HandlerFunc {
+	return daeRouteHandlerWith(configuration, mapGroupDaeError, run)
+}
+
 func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, configuration configReader) {
-	router.HandleFunc("GET /api/v1/dae/groups", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("GET /api/v1/dae/groups", groupRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		result, err := client.Groups(request.Context(), settings)
 		if err != nil {
 			return err
@@ -91,7 +123,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("PUT /api/v1/dae/groups/{id}/selection", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("PUT /api/v1/dae/groups/{id}/selection", groupRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		var payload struct {
 			Member string `json:"member"`
 		}
@@ -109,7 +141,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("DELETE /api/v1/dae/groups/{id}/selection", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("DELETE /api/v1/dae/groups/{id}/selection", groupRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		if err := client.ClearSelection(request.Context(), settings, request.PathValue("id")); err != nil {
 			return err
 		}
@@ -117,7 +149,7 @@ func registerNodeGroupRoutes(router *http.ServeMux, client nodeGroupsClient, con
 		return nil
 	}))
 
-	router.HandleFunc("POST /api/v1/dae/groups/{id}/probe", daeRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
+	router.HandleFunc("POST /api/v1/dae/groups/{id}/probe", groupRouteHandler(configuration, func(writer http.ResponseWriter, request *http.Request, settings daeconfig.APISettings) error {
 		var payload struct {
 			Members []string `json:"members"`
 		}

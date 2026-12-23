@@ -26,6 +26,9 @@ import (
 
 const (
 	requestTimeout = 5 * time.Second
+	// dae 的 live 解析最多等 12 秒；DNS 查询本身 5 秒。HTTP 超时要比它们长。
+	traceTimeout    = 15 * time.Second
+	dnsQueryTimeout = 10 * time.Second
 	// 一页最多 1000 条，每条不到 1 KB；留足余量，同时挡住异常响应。
 	responseLimit = 8 << 20
 	// dae 单页的上限。首次读取要把保留的历史取全，用最大页；之后通常几条就够。
@@ -67,8 +70,8 @@ type Client struct {
 func New() *Client {
 	return &Client{
 		http: &http.Client{
-			Timeout: requestTimeout,
 			// 请求带着密钥，只能直达本机的 dae：不走环境变量里的代理，也不跟随跳转。
+			// 超时按请求在 do 里设置；这里不设总超时，否则 trace 和 DNS 查询也会被截在 5 秒。
 			Transport: &http.Transport{
 				Proxy:               nil,
 				DialContext:         (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
@@ -128,7 +131,20 @@ func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path s
 	return c.do(ctx, settings, http.MethodGet, path, query, nil, target)
 }
 
+func timeoutFor(path string) time.Duration {
+	switch path {
+	case "/api/v1/routing/trace":
+		return traceTimeout
+	case "/api/v1/dns/query":
+		return dnsQueryTimeout
+	default:
+		return requestTimeout
+	}
+}
+
 func (c *Client) do(ctx context.Context, settings daeconfig.APISettings, method, path string, query url.Values, input, target any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeoutFor(path))
+	defer cancel()
 	base, err := baseURL(settings.Listen)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnreachable, err)
