@@ -3,6 +3,7 @@ package panelupdate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -101,7 +102,7 @@ func newTestManager(t *testing.T, fetcher *fakeFetcher, service *fakeService) (*
 	return manager, binaryPath
 }
 
-func TestPreferencePersistsAcrossManagerRestart(t *testing.T) {
+func TestChannelPersistsAcrossManagerRestart(t *testing.T) {
 	manager, binaryPath := newTestManager(t, &fakeFetcher{}, &fakeService{})
 	if err := os.MkdirAll(filepath.Dir(manager.backupPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -109,14 +110,11 @@ func TestPreferencePersistsAcrossManagerRestart(t *testing.T) {
 	if err := os.WriteFile(manager.backupPath, elfBytes("previous"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
 	if err := manager.SetChannel(ChannelPreview); err != nil {
 		t.Fatal(err)
 	}
-	if status := manager.Status(context.Background()); status.Enabled || status.Updatable || status.PreviousPath != manager.backupPath || status.Channel != ChannelPreview {
-		t.Fatalf("关闭后的状态 = %+v", status)
+	if status := manager.Status(context.Background()); !status.Enabled || !status.Updatable || status.PreviousPath != manager.backupPath || status.Channel != ChannelPreview {
+		t.Fatalf("切换通道后的状态 = %+v", status)
 	}
 
 	reloaded, err := New(Options{
@@ -132,14 +130,55 @@ func TestPreferencePersistsAcrossManagerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status := reloaded.Status(context.Background()); status.Enabled || status.Updatable || status.PreviousPath != manager.backupPath || status.Channel != ChannelPreview {
-		t.Fatalf("重启后没有保持关闭状态: %+v", status)
+	if status := reloaded.Status(context.Background()); !status.Enabled || !status.Updatable || status.PreviousPath != manager.backupPath || status.Channel != ChannelPreview {
+		t.Fatalf("重启后没有保持更新通道: %+v", status)
 	}
-	if err := reloaded.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
-	if status := reloaded.Status(context.Background()); !status.Enabled || !status.Updatable || status.Channel != ChannelPreview {
-		t.Fatalf("重新开启后的状态 = %+v", status)
+}
+
+// v0.3 到 v0.5 的部署配置默认关闭更新，当时在界面上打开过的人必须继续能更新；
+// 界面上关过的则不再有作用。换通道不能丢掉这个记录，否则下次启动就更新不了了。
+func TestLegacySwitchOnlyTurnsUpdatesOn(t *testing.T) {
+	for _, testCase := range []struct {
+		saved          string
+		deployed, want bool
+	}{
+		{`{"enabled":true}`, false, true},
+		{`{"enabled":true}`, true, true},
+		{`{"enabled":false}`, true, true},
+		{`{"enabled":false}`, false, false},
+	} {
+		t.Run(fmt.Sprintf("%s deployed=%t", testCase.saved, testCase.deployed), func(t *testing.T) {
+			directory := t.TempDir()
+			options := Options{
+				Version:        "v0.1.0",
+				BinaryPath:     filepath.Join(directory, "kdae-panel"),
+				BackupPath:     filepath.Join(directory, "kdae-panel.previous"),
+				PreferencePath: filepath.Join(directory, "self-update.json"),
+				Enabled:        testCase.deployed,
+				Fetcher:        &fakeFetcher{},
+				Service:        &fakeService{},
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+			if err := os.WriteFile(options.PreferencePath, []byte(testCase.saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, channel := range []string{ChannelStable, ChannelPreview} {
+				manager, err := New(options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				status := manager.Status(context.Background())
+				if status.Enabled != testCase.want || status.Channel != channel {
+					t.Fatalf("状态 = %+v，应为 enabled=%t channel=%s", status, testCase.want, channel)
+				}
+				if !testCase.want && (status.Updatable || status.Problem != DisabledProblem) {
+					t.Fatalf("关闭时应说明原因: %+v", status)
+				}
+				if err := manager.SetChannel(ChannelPreview); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
@@ -174,10 +213,10 @@ func TestBrokenPreferenceFallsBackToDeploymentDefault(t *testing.T) {
 func TestPreferenceWriteFailureDoesNotChangeMemoryState(t *testing.T) {
 	manager, _ := newTestManager(t, &fakeFetcher{}, &fakeService{})
 	manager.preferencePath = t.TempDir() // 目录不能被原子文件替换。
-	if err := manager.SetEnabled(false); err == nil {
+	if err := manager.SetChannel(ChannelPreview); err == nil {
 		t.Fatal("偏好写入失败时应返回错误")
 	}
-	if status := manager.Status(context.Background()); !status.Enabled || !status.Updatable {
+	if status := manager.Status(context.Background()); !status.Enabled || !status.Updatable || status.Channel != ChannelStable {
 		t.Fatalf("持久化失败后不应改变内存状态: %+v", status)
 	}
 }
@@ -218,7 +257,7 @@ func TestApplyReplacesBinaryBacksUpAndRestarts(t *testing.T) {
 	if string(content) != string(elfBytes("v0.2.0")) {
 		t.Fatalf("二进制未被替换：%q", content)
 	}
-	// 自升级没有自动回滚，上一版副本是唯一退路，必须存在且是替换前那一份
+	// 自更新没有自动回滚，上一版副本是唯一退路，必须存在且是替换前那一份
 	backup, err := os.ReadFile(manager.backupPath)
 	if err != nil {
 		t.Fatalf("应保留上一版副本: %v", err)
@@ -287,8 +326,8 @@ func TestDownloadRejectsSameVersionAndNonELF(t *testing.T) {
 	manager, _ := newTestManager(t, fetcher, &fakeService{})
 
 	if _, err := manager.Download(context.Background(), "v0.1.0"); err == nil ||
-		!strings.Contains(err.Error(), "无需升级") {
-		t.Fatalf("升级到当前版本应被拒绝，err = %v", err)
+		!strings.Contains(err.Error(), "无需更新") {
+		t.Fatalf("更新到当前版本应被拒绝，err = %v", err)
 	}
 
 	fetcher.binary = upstream.PanelBinary{Content: []byte("#!/bin/sh\necho hi\n")}
@@ -310,7 +349,7 @@ func TestStatusReportsUnwritableBinaryDir(t *testing.T) {
 
 	status := manager.Status(context.Background())
 	if status.Updatable {
-		t.Fatal("目录不可写时不应报告可升级")
+		t.Fatal("目录不可写时不应报告可更新")
 	}
 	if !strings.Contains(status.Problem, "ReadWritePaths") {
 		t.Fatalf("应指明需要加入 ReadWritePaths: %s", status.Problem)
@@ -341,7 +380,7 @@ func TestApplyReportsRestartFailureAfterReplacement(t *testing.T) {
 	}
 	status := manager.Status(context.Background())
 	if status.Updatable || !strings.Contains(status.Problem, "必须先手动重启") {
-		t.Fatalf("重启失败后不得再次升级并覆盖旧版副本: %+v", status)
+		t.Fatalf("重启失败后不得再次更新并覆盖旧版副本: %+v", status)
 	}
 }
 

@@ -6,11 +6,11 @@ rules=(
   '字面量色值~0~~#[0-9a-fA-F]{3,8}\b'
   '字面量字号~0~~font-size:[[:space:]]*[0-9.]+(px|rem|em)'
   '字面量圆角~0~~border-radius:[[:space:]]*[0-9.]+(px|rem|%)'
-  '字面量字重~7~~font-weight:[[:space:]]*[0-9]+'
+  '字面量字重~1~~font-weight:[[:space:]]*[0-9]+'
   '字面量阴影~0~~box-shadow:[^;}]*(#[0-9a-fA-F]{3,8}|rgba?\()'
-  '字面量高度~13~~(^|[^a-z-])((min|max)-)?height:[[:space:]]*[0-9.]+px'
-  '字面量动画时长~1~~(transition|animation)[a-z-]*:[^;}]*[0-9]*\.?[0-9]+m?s\b'
-  '旧变量名引用~94~~var\(--(bg-page|bg-raised|bg-deep|text-bright|text-muted|text-faint|accent-hover|accent-pressed|accent-contrast|accent-wash|ok|warn|danger|border|border-soft|border-strong|text-display|text-title|text-heading|text-body|text-meta|space-[1-6]|radius|font-sans|font-mono)\)'
+  '字面量高度~6~~(^|[^a-z-])((min|max)-)?height:[[:space:]]*[0-9.]+px'
+  '字面量动画时长~0~~(transition|animation)[a-z-]*:[^;}]*[0-9]*\.?[0-9]+m?s\b'
+  '旧变量名引用~8~~var\(--(bg-page|bg-raised|bg-deep|text-bright|text-muted|text-faint|accent-hover|accent-pressed|accent-contrast|accent-wash|ok|warn|danger|border|border-soft|border-strong|text-display|text-title|text-heading|text-body|text-meta|space-[1-6]|radius|font-sans|font-mono)\)'
   '字面量字体栈~0~var\(|inherit~(^|[^a-z-])font(-family)?:[^;}]*'
 )
 scope_files() {

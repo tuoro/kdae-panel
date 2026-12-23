@@ -37,10 +37,9 @@ type Config struct {
 	GeoSchedulePath string
 	// GeoSourcesPath 保存管理员添加的自定义 geo 数据直链。
 	GeoSourcesPath string
-	// PanelBackupPath 存放自升级时被替换掉的上一版面板二进制。
+	// PanelBackupPath 存放面板更新时被替换掉的上一版面板二进制。
 	PanelBackupPath string
-	// EnableSelfUpdate 是尚未在界面保存偏好时采用的初始值。
-	// 默认开启；管理员可在设置页随时关闭，选择会持久化在面板数据目录。
+	// EnableSelfUpdate 由部署配置 KDAE_PANEL_ENABLE_SELF_UPDATE 决定，默认开启。
 	EnableSelfUpdate bool
 	// DisableUpdateCheck 关闭面板自身的新版本检查。
 	//

@@ -2,7 +2,8 @@ import { readonly, ref } from 'vue'
 
 export interface ConfirmRequest {
   title: string
-  body: string
+  /** 一段或者几段。 */
+  body: string | string[]
   confirmLabel: string
   cancelLabel?: string
   items?: string[]

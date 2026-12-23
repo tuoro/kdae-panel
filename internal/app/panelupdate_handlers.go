@@ -16,10 +16,10 @@ import (
 // PanelReleaseChecker 按更新通道查询面板自身的最新发布 tag。
 type PanelReleaseChecker func(ctx context.Context, preview bool) (string, error)
 
-// PanelUpdateService 是面板自升级能力的消费者侧接口。
+// PanelUpdateService 是面板更新能力的消费者侧接口。
 type PanelUpdateService interface {
 	Status(ctx context.Context) panelupdate.Status
-	SetEnabled(enabled bool) error
+	SetChannel(channel string) error
 	Download(ctx context.Context, version string) (upstream.PanelBinary, error)
 	Apply(ctx context.Context, binary upstream.PanelBinary) error
 }
@@ -29,8 +29,7 @@ type panelUpdateRequest struct {
 }
 
 type panelUpdatePreferenceRequest struct {
-	Enabled *bool   `json:"enabled"`
-	Channel *string `json:"channel"`
+	Channel string `json:"channel"`
 }
 
 type panelUpdate struct {
@@ -47,15 +46,15 @@ const (
 	panelUpdateCacheFail = 15 * time.Minute
 	// 手动检查用于发布后立即确认，短时间内重复点击不应再次请求 GitHub。
 	panelUpdateForceCooldown = time.Minute
-	// 自升级要下载几兆的发布包，给得比接口超时宽裕。
+	// 自更新要下载几兆的发布包，给得比接口超时宽裕。
 	panelUpdateTimeout = 10 * time.Minute
 )
 
-// registerPanelUpdateRoutes 提供面板自身的版本检查与一键自升级。
+// registerPanelUpdateRoutes 提供面板自身的版本检查与在线更新。
 //
 // checker 为 nil 表示检查被关闭（KDAE_PANEL_DISABLE_UPDATE_CHECK），
-// service 只在测试或不完整的嵌入部署中允许为空；正式程序始终创建管理器，
-// 启用状态由它自己持久化，界面因此随时能开关而不需要 SSH。
+// service 只在测试或不完整的嵌入部署中允许为空；正式程序始终创建管理器。
+// 是否允许更新由部署配置决定，界面只能改通道。
 func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker PanelReleaseChecker,
 	service PanelUpdateService, operations *sync.Mutex, logger *slog.Logger) {
 	var mu sync.Mutex
@@ -116,35 +115,18 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 	router.HandleFunc("PUT /api/v1/panel/update/preference", func(writer http.ResponseWriter, request *http.Request) {
 		if service == nil {
 			writeAPIError(writer, http.StatusServiceUnavailable, "panel_self_update_unavailable",
-				"当前部署不支持面板自升级")
+				"当前部署不能在网页上更新面板")
 			return
 		}
 		var payload panelUpdatePreferenceRequest
 		if !decodeSmallJSONBody(writer, request, &payload) {
 			return
 		}
-		if payload.Enabled == nil && payload.Channel == nil {
-			writeAPIError(writer, http.StatusBadRequest, "invalid_self_update_preference", "必须指定 enabled 或 channel")
-			return
-		}
-		if payload.Channel != nil && *payload.Channel != panelupdate.ChannelStable && *payload.Channel != panelupdate.ChannelPreview {
+		if payload.Channel != panelupdate.ChannelStable && payload.Channel != panelupdate.ChannelPreview {
 			writeAPIError(writer, http.StatusBadRequest, "invalid_self_update_channel", "更新通道只能是 stable 或 preview")
 			return
 		}
-		var err error
-		if payload.Enabled != nil {
-			err = service.SetEnabled(*payload.Enabled)
-		}
-		if err == nil && payload.Channel != nil {
-			setter, ok := service.(interface{ SetChannel(string) error })
-			if !ok {
-				writeAPIError(writer, http.StatusServiceUnavailable, "panel_update_channel_unavailable",
-					"当前部署不支持切换面板更新通道")
-				return
-			}
-			err = setter.SetChannel(*payload.Channel)
-		}
-		if err != nil {
+		if err := service.SetChannel(payload.Channel); err != nil {
 			writeAPIError(writer, http.StatusInternalServerError, "self_update_preference_failed", err.Error())
 			return
 		}
@@ -158,7 +140,7 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 	router.HandleFunc("POST /api/v1/panel/update", func(writer http.ResponseWriter, request *http.Request) {
 		if service == nil {
 			writeAPIError(writer, http.StatusServiceUnavailable, "panel_self_update_unavailable",
-				"当前部署不支持面板自升级")
+				"当前部署不能在网页上更新面板")
 			return
 		}
 		payload := panelUpdateRequest{}
@@ -172,8 +154,7 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 		}
 		status := service.Status(request.Context())
 		if !status.Enabled {
-			writeAPIError(writer, http.StatusConflict, "panel_self_update_disabled",
-				"面板一键升级已关闭，可在设置页或更新提示中直接启用")
+			writeAPIError(writer, http.StatusConflict, "panel_self_update_disabled", panelupdate.DisabledProblem)
 			return
 		}
 		if !status.Updatable {
@@ -194,7 +175,7 @@ func registerPanelUpdateRoutes(router *http.ServeMux, current string, checker Pa
 			version = latest.Latest
 		}
 		if !jobs.begin(PhaseDownloading, "panel", version, "面板自身") {
-			writeAPIError(writer, http.StatusConflict, "panel_self_update_in_progress", "已有升级任务正在执行")
+			writeAPIError(writer, http.StatusConflict, "panel_self_update_in_progress", "已有更新任务正在执行")
 			return
 		}
 		go runPanelUpdate(jobs, service, operations, logger, version)
@@ -238,12 +219,12 @@ func runPanelUpdate(jobs *installJobs, service PanelUpdateService, operations *s
 	operations.Lock()
 	defer operations.Unlock()
 	if err := service.Apply(ctx, binary); err != nil {
-		logger.Warn("升级面板失败", "error", err)
+		logger.Warn("更新面板失败", "error", err)
 		jobs.finish(err)
 		return
 	}
 	// 走到这里进程即将被 systemd 停掉。把任务标记为完成只是尽力而为——
-	// 状态本就随进程消失，界面靠"健康接口报出新版本"确认升级成功。
+	// 状态本就随进程消失，界面靠"健康接口报出新版本"确认更新成功。
 	jobs.finish(nil)
 }
 
@@ -281,7 +262,7 @@ func parseSemver(value string) (semver, bool) {
 }
 
 // versionBehind 判断 current 是否落后于 latest。任一方解析失败都按"不落后"
-// 处理：提醒宁缺毋滥，解析不了的版本号不该弹出升级横幅。
+// 处理：提醒宁缺毋滥，解析不了的版本号不该弹出更新横幅。
 func versionBehind(current, latest string) bool {
 	currentVersion, ok := parseSemver(current)
 	if !ok {

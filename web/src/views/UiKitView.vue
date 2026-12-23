@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
    只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
-import { Check, Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
+import { Check, ScrollText, TriangleAlert } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
+import UiPassword from '../components/ui/UiPassword.vue'
 import UiPageHeader from '../components/ui/UiPageHeader.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiSelect from '../components/ui/UiSelect.vue'
@@ -17,6 +18,9 @@ import UiChip from '../components/ui/UiChip.vue'
 import UiSwitch from '../components/ui/UiSwitch.vue'
 import UiSheet from '../components/ui/UiSheet.vue'
 import UiSaveBar from '../components/ui/UiSaveBar.vue'
+import UiBusy from '../components/ui/UiBusy.vue'
+import JobState from '../components/JobState.vue'
+import PageNotice from '../components/PageNotice.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
 import type { DiagnosticItem } from '../types/api'
@@ -43,7 +47,7 @@ const segments: UiTabItem[] = [
 const segment = ref('all')
 const text = ref('')
 const errorText = ref('admin@')
-const visible = ref(false)
+const password = ref('demo-password')
 const demoLevel = ref('info')
 const demoFacts = [{ label: '最近一条', value: '15:53:07' }, { label: '警告', value: '1 条', dot: 'warn' as const }]
 const demoDiagnostics: DiagnosticItem[] = [
@@ -59,6 +63,7 @@ const menuPicked = ref('')
 const switches = ref([false, true])
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
+const busyStarted = new Date(Date.now() - 5000).toISOString()
 function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
 const numberValue = ref('12,847')
 function changeNumber(): void {
@@ -113,13 +118,8 @@ async function openConfirm() {
           <div class="ui-input"><input id="ui-kit-text" v-model="text" placeholder="输入内容" /></div>
         </div>
         <div class="ui-kit__field">
-          <label for="ui-kit-password">带后缀按钮</label>
-          <div class="ui-input">
-            <input id="ui-kit-password" :type="visible ? 'text' : 'password'" value="demo-password" />
-            <button class="ui-input__affix" type="button" :aria-label="visible ? '隐藏密码' : '显示密码'" :aria-pressed="visible" @click="visible = !visible">
-              <EyeOff v-if="visible" :size="16" aria-hidden="true" /><Eye v-else :size="16" aria-hidden="true" />
-            </button>
-          </div>
+          <label for="ui-kit-password">密码和 Token</label>
+          <UiPassword id="ui-kit-password" v-model="password" />
         </div>
         <div class="ui-kit__field">
           <label for="ui-kit-error">错误（提交或离开字段后显示）</label>
@@ -256,6 +256,16 @@ async function openConfirm() {
           <div class="ui-setrow__label"><span>带单位</span><small>单位写在框里末尾。</small></div>
           <div class="ui-setrow__control"><label class="ui-input ui-setrow__short"><input type="text" value="60" aria-label="带单位"><small>秒</small></label></div>
         </div>
+      </div>
+    </section>
+    <section class="ui-kit__section">
+      <h2>进行中和页面提示</h2>
+      <div class="ui-kit__stack">
+        <UiBusy text="正在下载并校验" :started-at="busyStarted" />
+        <JobState :job="{ phase: 'failed', error: '新版本拒绝当前配置，已中止安装：unknown function: dscpx' }" verb="更新" text="" />
+        <PageNotice :notice="{ tone: 'off', lines: ['这台机器还没有安装 dae，选一个版本安装。'] }" />
+        <PageNotice :notice="{ lines: ['缺少 geosite.dat', '缺少 geoip.dat'], action: '重试' }" />
+        <PageNotice :notice="{ tone: 'err', lines: ['读不到 dae 状态：连接超时'], action: '重试' }" />
       </div>
     </section>
     <section class="ui-kit__section">

@@ -64,10 +64,8 @@ func TestProvisionReportsReadyOnFreshMachine(t *testing.T) {
 	if provision.Installed {
 		t.Fatal("没有服务时不应报告已安装")
 	}
-	// 必须明确告知不会自动启动
-	joined := strings.Join(provision.Notes, " ")
-	if !strings.Contains(joined, "不会自动启动") {
-		t.Fatalf("应说明装完不自动启动: %v", provision.Notes)
+	if !strings.Contains(strings.Join(provision.Notes, " "), "不接管任何流量") {
+		t.Fatalf("应说明会写入什么配置: %v", provision.Notes)
 	}
 }
 
@@ -95,7 +93,7 @@ func TestProvisionAllowsRepairWhenUnitExistsButBinaryMissing(t *testing.T) {
 	if !provision.Possible {
 		t.Fatalf("单元在而二进制丢失时应当允许补齐: %+v", provision)
 	}
-	if !strings.Contains(strings.Join(provision.Notes, " "), "补齐") {
+	if !strings.Contains(strings.Join(provision.Notes, " "), "补上") {
 		t.Fatalf("应说明这次安装是在补齐丢失的文件: %v", provision.Notes)
 	}
 }

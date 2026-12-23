@@ -2,6 +2,7 @@ package daeinstall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -144,10 +145,11 @@ func TestVersionsMarksRemoteAndKeepsCachedOnlyEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	versions, err := installer.Versions(context.Background(), upstream.SourceOfficial, 30)
-	if err != nil {
-		t.Fatal(err)
+	result := installer.Versions(context.Background(), upstream.SourceOfficial, 30)
+	if result.Error != "" || result.Limited {
+		t.Fatalf("读得到上游时不应带 error/limited: %+v", result)
 	}
+	versions := result.Versions
 	if len(versions) != 2 {
 		t.Fatalf("版本数 = %d, 期望 2: %+v", len(versions), versions)
 	}
@@ -156,6 +158,9 @@ func TestVersionsMarksRemoteAndKeepsCachedOnlyEntries(t *testing.T) {
 	}
 	if !versions[1].Cached || !versions[1].CachedOnly || versions[1].Ref != "v1.0.0" {
 		t.Fatalf("上游列表外的本地版本应继续显示: %+v", versions[1])
+	}
+	if versions[1].Description != "" {
+		t.Fatalf("本机独有版本不应由后端编造说明: %q", versions[1].Description)
 	}
 }
 
@@ -167,9 +172,29 @@ func TestVersionsRemainUsableWhenUpstreamIsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetcher.listErr = errors.New("offline")
-	versions, err := installer.Versions(context.Background(), upstream.SourceOfficial, 30)
-	if err != nil || len(versions) != 1 || !versions[0].CachedOnly {
-		t.Fatalf("离线版本列表 = %+v, err %v", versions, err)
+	result := installer.Versions(context.Background(), upstream.SourceOfficial, 30)
+	if result.Error == "" || result.Limited || len(result.Versions) != 1 || !result.Versions[0].CachedOnly {
+		t.Fatalf("离线版本列表 = %+v", result)
+	}
+	if result.Versions[0].Description != "" {
+		t.Fatalf("本机独有版本的说明应为空: %q", result.Versions[0].Description)
+	}
+}
+
+func TestVersionsReportRateLimitWithFixedMessage(t *testing.T) {
+	fetcher := &fakeFetcher{binary: elf("v2")}
+	installer, _ := newTestInstaller(t, fetcher, &fakeService{})
+	if _, _, err := installer.Acquire(
+		context.Background(), upstream.SourceOfficial, "v2.0.0", "v2.0.0", false); err != nil {
+		t.Fatal(err)
+	}
+	fetcher.listErr = upstream.ErrRateLimited
+	result := installer.Versions(context.Background(), upstream.SourceOfficial, 30)
+	if !result.Limited || result.Error != "GitHub 限制了请求次数，请稍后再试，或者在面板设置里填写 Token" {
+		t.Fatalf("限流的版本列表 = %+v", result)
+	}
+	if len(result.Versions) != 1 || !result.Versions[0].CachedOnly || result.Versions[0].Description != "" {
+		t.Fatalf("限流时仍应返回本机缓存且不编造说明: %+v", result.Versions)
 	}
 }
 
@@ -254,4 +279,12 @@ func mustFileSize(t *testing.T, path string) int64 {
 		t.Fatal(err)
 	}
 	return info.Size()
+}
+
+func TestVersionsWithNothingToShowIsAnEmptyArray(t *testing.T) {
+	installer, _ := newTestInstaller(t, &fakeFetcher{}, &fakeService{})
+	encoded, err := json.Marshal(installer.Versions(context.Background(), upstream.SourceOfficial, 30))
+	if err != nil || string(encoded) != `{"versions":[]}` {
+		t.Fatalf("空列表 = %s, err %v", encoded, err)
+	}
 }

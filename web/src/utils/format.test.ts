@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatElapsedSince, formatMetric } from './format'
+import { formatBytes, formatElapsedSince, formatInterval, formatMetric, formatRecentTime } from './format'
 
 describe('formatBytes', () => {
   it('允许运行指标保留固定精度', () => {
@@ -36,5 +36,24 @@ describe('formatElapsedSince', () => {
     expect(formatElapsedSince(undefined, now)).toBe('—')
     expect(formatElapsedSince('不是时间', now)).toBe('—')
     expect(formatElapsedSince('2026-08-01T10:00:01Z', now)).toBe('—')
+  })
+})
+
+describe('formatRecentTime', () => {
+  it('昨天、今天、明天说相对日期，其余给日期，跨年带年份', () => {
+    const now = new Date(2026, 11, 30, 10, 0).getTime()
+    const at = (year: number, month: number, day: number) => formatRecentTime(new Date(year, month - 1, day, 6, 3).toISOString(), now)
+    expect([at(2026, 12, 28), at(2026, 12, 29), at(2026, 12, 30), at(2026, 12, 31), at(2027, 1, 1)])
+      .toEqual(['12-28 06:03', '昨天 06:03', '今天 06:03', '明天 06:03', '2027-01-01 06:03'])
+  })
+
+  it('缺失或非法时间给破折号', () => {
+    expect([formatRecentTime(undefined), formatRecentTime('不是时间')]).toEqual(['—', '—'])
+  })
+})
+
+describe('formatInterval', () => {
+  it('用能除尽的最大单位', () => {
+    expect([30, 60, 90, 360, 1440, 4320, 10080, 20160, 43200].map(formatInterval)).toEqual(['每 30 分钟', '每小时', '每 90 分钟', '每 6 小时', '每天', '每 3 天', '每周', '每 2 周', '每 30 天'])
   })
 })

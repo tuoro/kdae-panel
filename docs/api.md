@@ -27,7 +27,7 @@ X-CSRF-Token: <csrfToken>
 
 **串行操作**：配置保存、备份恢复、服务控制等会改动状态的操作共用一把锁，已有操作执行时返回 `409 operation_in_progress`。
 
-**异步任务**：dae 安装、Geo 更新、面板自升级立即返回 `202` 和任务快照，客户端轮询对应的 `GET` 接口获取进度。dae 安装与 Geo 更新的任务阶段为 `downloading` → `applying` → `done` / `failed`。
+**异步任务**：dae 安装、Geo 更新、面板更新立即返回 `202` 和任务快照，客户端轮询对应的 `GET` 接口获取进度。dae 安装与 Geo 更新的任务阶段为 `downloading` → `applying` → `done` / `failed`。
 
 ## 认证
 
@@ -143,20 +143,20 @@ X-CSRF-Token: <csrfToken>
 |---|---|---|
 | `GET` | `/dae/install` | 安装状态与当前任务 |
 | `GET` | `/dae/versions?source=kdae\|official` | 上游与本地版本，`limit` 1–100，默认 30 |
-| `GET` | `/dae/compatibility` | 读取预检任务 |
-| `POST` | `/dae/compatibility` | 下载并预检某个版本，不替换当前二进制 |
 | `POST` | `/dae/install` | 安装指定版本 |
 | `DELETE` | `/dae/cache` | 删除本地缓存的版本 |
 | `POST` | `/dae/rollback` | 回滚到上一版本 |
 | `POST` | `/dae/uninstall` | 卸载 dae |
 
-安装和预检请求体：
+安装请求体：
 
 ```json
 { "source": "kdae", "ref": "30187784287", "label": "d63a0c1" }
 ```
 
 `source` 只接受 `kdae` 和 `official`。`ref` 对 kdae 是构建编号，对官方是发布 tag。版本管理任务同一时刻只能有一个，重复提交返回 `409 install_in_progress`。
+
+**版本列表**总是返回 `200`。读不到 GitHub 时 `versions` 只有已下载到本机的版本（`cachedOnly`），`error` 说明原因；原因是请求次数受限时，`limited` 为 `true`。
 
 **安装状态**中三个平台字段含义不同，不能互相替代：
 
@@ -209,6 +209,8 @@ X-CSRF-Token: <csrfToken>
 
 `source` 可以是 `loyalsoldier`、`v2fly` 或 `custom:<id>`，未知来源返回 `400 invalid_geo_source`。Geo 任务同一时刻只能有一个，重复提交返回 `409 geo_update_in_progress`。
 
+保存自定义来源时，如果能确定是哪个字段不对，`error.details.field` 给出它的名字（例如 `geositeUrl`）。
+
 `GET` 响应中：
 
 - `status.sources`：可选来源；`status.searchPath`：dae 的查找顺序；
@@ -237,18 +239,18 @@ X-CSRF-Token: <csrfToken>
 - Geo 定时更新沿用上次使用的来源，不会自动切换。
 - 拿不到控制锁时跳过这一轮，原因写入 `lastError`。
 
-## 面板自升级
+## 面板更新
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/panel/update` | 新版本检查结果与自升级状态 |
+| `GET` | `/panel/update` | 新版本检查结果与更新状态 |
 | `POST` | `/panel/update/check` | 立即检查新版本 |
-| `PUT` | `/panel/update/preference` | 保存自升级开关或更新通道 |
-| `POST` | `/panel/update` | 执行自升级 |
+| `PUT` | `/panel/update/preference` | 保存更新通道 |
+| `POST` | `/panel/update` | 执行更新 |
 
 - `check` 包含 `current`、`latest`、`updateAvailable`、`checkedAt`，失败时带 `error`。成功结果缓存 6 小时，失败缓存 15 分钟；手动检查有 1 分钟冷却。dev 构建和 `KDAE_PANEL_DISABLE_UPDATE_CHECK=true` 时不检查。
-- `preference` 接受 `{"enabled": true|false}` 或 `{"channel": "stable"|"preview"}`。`preview` 通道包含预发布版本。
-- 执行升级可选 `{"version": "v2.0.1"}`，省略时使用检查到的最新版。自升级关闭时返回 `409 panel_self_update_disabled`。
+- `preference` 接受 `{"channel": "stable"|"preview"}`。`preview` 通道包含预发布版本。
+- 执行更新可选 `{"version": "v2.0.1"}`，省略时使用检查到的最新版。更新被部署配置关闭时返回 `409 panel_self_update_disabled`。
 
 ## 服务、日志与诊断
 

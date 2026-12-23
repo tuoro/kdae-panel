@@ -5,7 +5,7 @@ import { postJSON } from '../api/client'
 import EditSplit from '../components/config/EditSplit.vue'
 import PageAction from '../components/config/PageAction.vue'
 import Unparsed from '../components/config/Unparsed.vue'
-import AutoUpdate from '../components/nodes/AutoUpdate.vue'
+import AutoUpdate from '../components/AutoUpdate.vue'
 import NodeRow from '../components/nodes/NodeRow.vue'
 import SubscriptionEditor from '../components/nodes/SubscriptionEditor.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -100,7 +100,7 @@ async function update(): Promise<void> {
       <Unparsed :lines="unparsed" />
     </UiCard>
     <UiCard v-else><UiEmpty :icon="Rss" title="还没有订阅" desc="服务商给的订阅地址，添加以后节点会自动更新。" /></UiCard>
-    <AutoUpdate />
+    <AutoUpdate endpoint="/api/v1/schedule/reload" :intervals="[30, 60, 360, 720, 1440, 10080]" hint="更新时会重载 dae，已有连接不会断开。" />
     <template #editor>
       <SubscriptionEditor
         v-if="current" :key="`${opened} ${current.name} ${current.entry?.value}`" ref="editor" :title="title" :entry="current.entry" :source="sourceOf(current.entry?.value)"

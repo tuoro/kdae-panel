@@ -19,7 +19,7 @@ import (
 
 const (
 	apiTimeout      = 20 * time.Second
-	downloadTimeout = 5 * time.Minute
+	downloadTimeout = 10 * time.Minute
 	// GitHub 的 JSON 响应远小于此,超过即视为异常。
 	maxAPIBytes = 8 << 20
 	// GitHub 匿名额度只有每个出口 IP 每小时 60 次。版本列表变化不频繁，
@@ -419,6 +419,9 @@ func (c *httpClient) get(ctx context.Context, target string, limit int64, accept
 		return nil, fmt.Errorf("上游响应 %d 字节，超过 %d 上限", response.ContentLength, limit)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if isTimeout(err) {
+		return nil, errors.New("网络太慢，没能在时限内下载完")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("读取上游响应: %w", err)
 	}
@@ -442,15 +445,19 @@ func (c *httpClient) authorizeGitHubAPI(request *http.Request) {
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 }
 
+// ErrRateLimited 表示 GitHub 限制了请求次数。
+var ErrRateLimited = errors.New("GitHub 限制了请求次数，请稍后再试，或者在面板设置里填写 Token")
+
 func describeHTTPError(response *http.Response, target string) error {
 	switch response.StatusCode {
 	case http.StatusNotFound:
 		return fmt.Errorf("上游不存在该资源: %s", redact(target))
 	case http.StatusForbidden, http.StatusTooManyRequests:
-		// 匿名调用 GitHub API 是每 IP 每小时 60 次，触顶时这里给出可读提示。
-		if response.Header.Get("X-RateLimit-Remaining") == "0" {
-			reset := response.Header.Get("X-RateLimit-Reset")
-			return fmt.Errorf("GitHub 接口调用频率已达上限，请稍后重试或配置 KDAE_PANEL_GITHUB_TOKEN（重置时间戳 %s）", reset)
+		// 主限流把 X-RateLimit-Remaining 置零，次级限流带 Retry-After；两种都可能是 403。
+		if response.StatusCode == http.StatusTooManyRequests ||
+			response.Header.Get("X-RateLimit-Remaining") == "0" ||
+			response.Header.Get("Retry-After") != "" {
+			return ErrRateLimited
 		}
 		return fmt.Errorf("上游拒绝访问（HTTP %d）", response.StatusCode)
 	default:
@@ -546,8 +553,17 @@ func redact(target string) string {
 	return target
 }
 
+// isTimeout 把各种超时归成一类：到了时限、拨号超时、等响应头超时。
+func isTimeout(err error) bool {
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
 // redactError 取出底层错误原因，丢掉 *url.Error 携带的完整地址。
 func redactError(err error) string {
+	if isTimeout(err) {
+		return "连接超时"
+	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr.Err != nil {
 		return urlErr.Err.Error()

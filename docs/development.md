@@ -77,7 +77,7 @@ UPDATE_README_SCREENSHOTS=true npm test
 
 提交信息带 `[skip ci]` 的提交在 main 上没有 CI 记录，不能直接打标签。
 
-自升级与回滚的完整验证成本较高，需要手动触发：
+面板更新与回滚的完整验证成本较高，需要手动触发：
 
 ```bash
 gh workflow run release-smoke.yml -f version=vX.Y.Z -f deep=true

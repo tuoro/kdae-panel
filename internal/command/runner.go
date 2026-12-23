@@ -24,7 +24,7 @@ type Result struct {
 
 // Describe 从失败的命令里挑出最有用的那句话给用户看。
 // 先 stderr 后 stdout，都空了才退回 Go 的错误文本——后者往往只是
-// "exit status 1"，对排障毫无帮助。
+// "exit status 1"，对排障毫无帮助。dae 出错时还会跟上整段用法说明，一并去掉。
 func Describe(err error, result Result) string {
 	message := strings.TrimSpace(result.Stderr)
 	if message == "" {
@@ -33,7 +33,8 @@ func Describe(err error, result Result) string {
 	if message == "" {
 		message = err.Error()
 	}
-	return message
+	message, _, _ = strings.Cut(message, "\nUsage:")
+	return strings.TrimSpace(strings.TrimPrefix(message, "Error:"))
 }
 
 type Runner interface {

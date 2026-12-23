@@ -218,7 +218,7 @@ func New(cfg Config, logger *slog.Logger) (*App, error) {
 	})
 	if err != nil {
 		_ = authStore.Close()
-		return nil, fmt.Errorf("初始化面板自升级: %w", err)
+		return nil, fmt.Errorf("初始化面板更新: %w", err)
 	}
 	dependencies.PanelUpdate = updater
 	if !cfg.DisableUpdateCheck {

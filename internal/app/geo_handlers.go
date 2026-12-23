@@ -261,7 +261,7 @@ func registerGeoSourceRoutes(router *http.ServeMux, updater *geoUpdater, sources
 		}
 		created, err := sources.CreateCustomSource(payload)
 		if err != nil {
-			writeAPIError(writer, http.StatusBadRequest, "invalid_geo_source", err.Error())
+			writeGeoSourceError(writer, err)
 			return
 		}
 		writeJSON(writer, http.StatusCreated, created)
@@ -301,6 +301,13 @@ func registerGeoSourceRoutes(router *http.ServeMux, updater *geoUpdater, sources
 }
 
 func writeGeoSourceError(writer http.ResponseWriter, err error) {
+	var field *upstream.CustomGeoSourceFieldError
+	if errors.As(err, &field) {
+		writeJSON(writer, http.StatusBadRequest, map[string]any{"error": map[string]any{
+			"code": "invalid_geo_source", "message": err.Error(), "details": map[string]string{"field": field.Field},
+		}})
+		return
+	}
 	if errors.Is(err, upstream.ErrCustomGeoSourceNotFound) {
 		writeAPIError(writer, http.StatusNotFound, "geo_source_not_found", err.Error())
 		return

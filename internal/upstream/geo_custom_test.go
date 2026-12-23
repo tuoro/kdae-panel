@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -97,6 +98,51 @@ func TestCustomGeoSourceTrimsURLWhitespace(t *testing.T) {
 	}
 	if source.GeoIPURL != "https://assets.example.com/geoip.dat" {
 		t.Fatalf("链接未规范化：%q", source.GeoIPURL)
+	}
+}
+
+func TestCustomGeoSourceFieldErrorsNameTheField(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*CustomGeoSource)
+		field  string
+	}{
+		{"名称是空的", func(source *CustomGeoSource) { source.Label = "  " }, "label"},
+		{"名称有控制字符", func(source *CustomGeoSource) { source.Label = "坏\x00名字" }, "label"},
+		{"geoip 地址不是 HTTPS", func(source *CustomGeoSource) { source.GeoIPURL = "http://assets.example.com/geoip.dat" }, "geoipUrl"},
+		{"geoip 校验地址是空的", func(source *CustomGeoSource) { source.GeoIPSHA256URL = "" }, "geoipSha256Url"},
+		{"geosite 地址指向内网", func(source *CustomGeoSource) { source.GeoSiteURL = "https://127.0.0.1/geosite.dat" }, "geositeUrl"},
+		{"geosite 校验地址太长", func(source *CustomGeoSource) {
+			source.GeoSiteSHA256URL = "https://checks.example.com/" + strings.Repeat("a", maxCustomGeoURLBytes)
+		}, "geositeSha256Url"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			source := validCustomGeoSource()
+			test.change(&source)
+			err := normalizeCustomGeoSource(&source, "0123456789abcdef")
+			var fieldError *CustomGeoSourceFieldError
+			if !errors.As(err, &fieldError) || fieldError.Field != test.field {
+				t.Fatalf("错误 = %v，期望指出字段 %q", err, test.field)
+			}
+			if fieldError.Error() == "" {
+				t.Fatal("错误应带一句可读的原因")
+			}
+		})
+	}
+}
+
+func TestCustomGeoStoreKeepsFieldError(t *testing.T) {
+	store, err := openCustomGeoStore(filepath.Join(t.TempDir(), "geo-sources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := validCustomGeoSource()
+	source.GeoSiteURL = "http://assets.example.com/geosite.dat"
+	_, err = store.create(source)
+	var fieldError *CustomGeoSourceFieldError
+	if !errors.As(err, &fieldError) || fieldError.Field != "geositeUrl" {
+		t.Fatalf("保存来源时应保留字段错误：%v", err)
 	}
 }
 

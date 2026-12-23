@@ -84,20 +84,19 @@ func (m *Manager) Apply(ctx context.Context, data upstream.GeoData) (Status, err
 		restoreErr := transaction.rollback()
 		if restoreErr != nil {
 			return Status{}, fmt.Errorf(
-				"新 geo 数据导致 dae 重载失败（%w），且旧数据未能还原：%v", err, restoreErr)
+				"dae 不接受新的 Geo 数据，原来的数据也没能恢复（%v）：%w", restoreErr, err)
 		}
 		rollbackService := m.inspectService(ctx)
 		rollbackReloaded, reloadErr := m.reload(ctx, rollbackService)
 		if reloadErr != nil {
-			reloadErr = daediag.ExplainGeoError(reloadErr)
 			return Status{}, fmt.Errorf(
-				"新 geo 数据导致 dae 重载失败（%w），旧数据已还原但重载仍未成功：%v", err, reloadErr)
+				"dae 不接受新的 Geo 数据，已恢复原来的，但 dae 仍然没有重载成功（%v）：%w", reloadErr, err)
 		}
 		if !rollbackReloaded {
 			return Status{}, fmt.Errorf(
-				"新 geo 数据导致 dae 重载失败（%w），旧数据已还原；dae 当前未运行，启动后会读取原数据", err)
+				"dae 不接受新的 Geo 数据，已恢复原来的，dae 现在没有运行：%w", err)
 		}
-		return Status{}, fmt.Errorf("新 geo 数据导致 dae 重载失败，已还原为原数据：%w", err)
+		return Status{}, fmt.Errorf("dae 不接受新的 Geo 数据，已恢复原来的：%w", err)
 	}
 	cleanupErr := transaction.done()
 

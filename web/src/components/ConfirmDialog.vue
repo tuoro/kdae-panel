@@ -25,7 +25,6 @@ watch(() => confirm.pending.value, (request) => {
 watch(() => route.fullPath, () => {
   if (confirm.pending.value) confirm.settle(false)
 })
-const bodyText = computed(() => shown.value?.body ?? '')
 </script>
 
 <template>
@@ -35,7 +34,9 @@ const bodyText = computed(() => shown.value?.body ?? '')
   >
     <section v-if="shown" class="confirm__dialog">
       <h2 id="confirm-title">{{ shown.title }}</h2>
-      <p id="confirm-body">{{ bodyText }}</p>
+      <div id="confirm-body" class="confirm__body">
+        <p v-for="paragraph in [shown.body].flat()" :key="paragraph">{{ paragraph }}</p>
+      </div>
       <ul v-if="shown.items?.length" class="confirm__items">
         <li v-for="item in shown.items" :key="item">{{ item }}</li>
       </ul>

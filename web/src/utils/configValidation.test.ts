@@ -27,9 +27,9 @@ describe('parseDaeValidationError', () => {
     expect(explain("failed to parse 'qtype(foo)': unknown DNS request type: foo")).toBe('qtype(foo) 写错了，没有「foo」这种查询类型')
     expect(explain("failed to parse 'qname(a.example)': addQName: unsupported key: ")).toBe('qname(a.example) 写错了，域名前面要写 suffix:、full: 这样的前缀')
   })
-  it('重载失败去掉命令用法', () => {
-    expect(explain('dae 重载失败: Error: reload failed: reload serve failed before becoming ready\nUsage:\n  dae reload [pid]')).toContain('没有准备好')
-    expect(explain('dae 重载失败: Error: other\nUsage:\n  dae reload [pid]')).toBe('dae 重载失败: Error: other')
+  it('重载失败换成中文，认不出的保留原话', () => {
+    expect(explain('dae 重载失败: reload failed: reload serve failed before becoming ready')).toContain('没有准备好')
+    expect(explain('dae 重载失败: other')).toBe('dae 重载失败: other')
   })
   it('订阅下载错误换成中文', () => {
     expect(explain('bootstrap resolver returned no usable address for "feed.example.net"')).toBe('查不到 feed.example.net 的地址')

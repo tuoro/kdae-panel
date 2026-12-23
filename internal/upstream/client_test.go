@@ -94,6 +94,91 @@ func TestCachedJSONReusesResultAndBacksOffAfterRateLimit(t *testing.T) {
 	}
 }
 
+func TestRateLimitedResponsesWrapErrRateLimited(t *testing.T) {
+	header := func(key, value string) http.Header {
+		result := make(http.Header)
+		result.Set(key, value)
+		return result
+	}
+	cases := []struct {
+		name    string
+		status  int
+		headers http.Header
+		limited bool
+	}{
+		{"主限流 403 且额度归零", http.StatusForbidden, header("X-RateLimit-Remaining", "0"), true},
+		{"主限流 429", http.StatusTooManyRequests, nil, true},
+		{"次级限流带 Retry-After", http.StatusForbidden, header("Retry-After", "60"), true},
+		{"普通 403 不是限流", http.StatusForbidden, nil, false},
+		{"404 不是限流", http.StatusNotFound, nil, false},
+	}
+	const message = "GitHub 限制了请求次数，请稍后再试，或者在面板设置里填写 Token"
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			client := testHTTPClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return jsonResponse(testCase.status, "", testCase.headers), nil
+			}), time.Now)
+			_, err := client.get(context.Background(), "https://api.github.com/repos/daeuniverse/dae/releases",
+				1<<20, "", false)
+			if err == nil {
+				t.Fatal("非 200 响应应返回错误")
+			}
+			if got := errors.Is(err, ErrRateLimited); got != testCase.limited {
+				t.Fatalf("errors.Is(err, ErrRateLimited) = %t，期望 %t：%v", got, testCase.limited, err)
+			}
+			if testCase.limited && err.Error() != message {
+				t.Fatalf("限流错误文案 = %q，期望 %q", err.Error(), message)
+			}
+		})
+	}
+}
+
+// slowBody 先给一点内容，之后一直等到请求被取消。
+type slowBody struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		return copy(p, "half"), nil
+	}
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*slowBody) Close() error { return nil }
+
+func TestTimeoutsAreExplainedWithoutGoWording(t *testing.T) {
+	cases := map[string]struct {
+		transport roundTripFunc
+		want      string
+	}{
+		"下载到一半": {func(request *http.Request) (*http.Response, error) {
+			response := jsonResponse(http.StatusOK, "", nil)
+			response.Body = &slowBody{ctx: request.Context()}
+			return response, nil
+		}, "网络太慢，没能在时限内下载完"},
+		"一直没有响应": {func(request *http.Request) (*http.Response, error) {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		}, "连接超时"},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			client := testHTTPClient(test.transport, time.Now)
+			client.validateTarget = func(context.Context, string) error { return nil }
+			_, err := client.download(ctx, "https://github.com/a/b", 1<<20)
+			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "deadline") {
+				t.Fatalf("错误 = %v，期望说明「%s」", err, test.want)
+			}
+		})
+	}
+}
+
 func TestCachedJSONCoalescesConcurrentRequests(t *testing.T) {
 	gate := make(chan struct{})
 	var requests atomic.Int32
