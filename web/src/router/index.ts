@@ -39,7 +39,14 @@ const router = createRouter({
               ],
             },
             { path: 'rules', name: 'routing-rules', component: () => import('../views/RulesView.vue') },
-            { path: 'dns', name: 'dns', component: () => import('../views/DNSView.vue') },
+            {
+              path: 'dns',
+              component: () => import('../views/DNSView.vue'),
+              children: [
+                { path: '', name: 'dns', component: () => import('../views/DNSSettingsView.vue') },
+                { path: 'log', name: 'dns-log', component: () => import('../views/DNSLogView.vue') },
+              ],
+            },
             { path: 'global', name: 'global-settings', component: () => import('../views/GlobalView.vue') },
             {
               path: 'config',

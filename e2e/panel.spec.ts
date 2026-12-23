@@ -2579,3 +2579,218 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
   await expect(page.locator('.shell-section-tabs')).toContainText('日志')
   await expect(page.locator('.shell-section-tabs')).toContainText('诊断')
 })
+
+async function e2eLogin(page: import('@playwright/test').Page): Promise<void> {
+  await page.goto('/login')
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
+  await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+}
+
+test('规则测试从输入到高亮到打开规则（电脑和手机）', async ({ page }) => {
+  await e2eLogin(page)
+  const config = [
+    'global { log_level: info }',
+    'group {',
+    '  media { policy: min_moving_avg }',
+    '}',
+    'routing {',
+    '  domain(example.com) -> media',
+    '  dport(443) -> direct',
+    '  fallback: direct',
+    '}',
+    'dns {',
+    '  upstream {',
+    "    googledns: 'udp://192.0.2.53'",
+    '  }',
+    '}',
+  ].join('\n')
+  const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) })
+  await page.route('**/api/v1/config', (route) => route.fulfill(json({
+    path: '/etc/dae/config.dae', content: config, hash: 'rules-test', size: config.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z',
+  })))
+  await page.route('**/api/v1/dae/trace', (route) => route.fulfill(json({
+    results: [{
+      address: '192.0.2.1', outbound: 'media', missing: [],
+      rules: [
+        { index: 0, text: 'domain(example.com) -> media', matched: true },
+        { index: -1, text: 'fallback: direct', matched: false },
+      ],
+    }],
+    lookups: [{ type: 'A', status: 'NOERROR', upstream: 'udp://192.0.2.53:53', addresses: ['192.0.2.1'] }],
+  })))
+  await page.route('**/api/v1/dae/groups', (route) => route.fulfill(json({
+    groups: [{ id: 'g_media', name: 'media', policy: 'select(0)', kind: 'select', tcp: 'n1', udp: 'n1', pinned: false, members: ['n1'] }],
+    nodes: [{ id: 'n1', name: '日本 01', protocol: 'ss', subscription: '', tcp: { state: 'healthy', latencyMs: 62, at: 1 }, udp: null }],
+    subscriptions: [],
+  })))
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    await page.goto('/rules')
+    await expect(page.getByRole('heading', { name: '分流规则', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '规则测试', exact: true }).click()
+    const input = page.getByPlaceholder('域名、网址或 IP')
+    await input.fill('example.com')
+    await page.getByRole('button', { name: '测试', exact: true }).click()
+    await expect(page.locator('.tr-go')).toContainText('media')
+    await expect(page.locator('.tr-go')).toContainText('日本 01 · 62 ms')
+    await expect(page.locator('.tr-facts')).toContainText('来自上游 googledns')
+    await expect(page.locator('.cf-row.hit')).toHaveCount(1)
+    if (width === 390) {
+      await page.getByRole('dialog', { name: '规则测试' }).getByRole('button', { name: '关闭', exact: true }).click()
+    }
+    await page.locator('.cf-row.hit').click()
+    await expect(page.getByRole('heading', { name: '第 1 条规则', exact: true })).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  }
+})
+
+test('查询日志从列表到详情到解析测试到清空缓存（电脑和手机）', async ({ page }) => {
+  await e2eLogin(page)
+  const config = [
+    'global { log_level: info }',
+    'dns {',
+    '  upstream {',
+    "    alidns: 'udp://192.0.2.53'",
+    "    googledns: 'tcp+udp://192.0.2.54:53'",
+    '  }',
+    '}',
+    'routing { fallback: direct }',
+  ].join('\n')
+  const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) })
+  const records = [
+    {
+      id: '2026-12-23T23:15:56Z:dl_3', at: '2026-12-23T23:15:56Z', name: 'example.com', type: 'A', client: '192.0.2.10',
+      status: 'NOERROR', cached: false, upstream: 'tcp+udp://192.0.2.54:53', elapsedMs: 38,
+      answers: [
+        { type: 'CNAME', ttl: 60, data: 'a.example.com' },
+        { type: 'A', ttl: 60, data: '192.0.2.1' },
+        { type: 'A', ttl: 60, data: '192.0.2.2' },
+        { type: 'A', ttl: 60, data: '192.0.2.3' },
+      ],
+    },
+    {
+      id: '2026-12-23T23:15:55Z:dl_2', at: '2026-12-23T23:15:55Z', name: 'fail.example.com', type: 'AAAA', client: '192.0.2.11',
+      status: 'TIMEOUT', cached: false, upstream: 'udp://192.0.2.53:53', elapsedMs: 5000, answers: [],
+    },
+  ]
+  let logCalls = 0
+  let entries = 342
+  let cacheReads = 0
+  await page.route('**/api/v1/config', (route) => route.fulfill(json({
+    path: '/etc/dae/config.dae', content: config, hash: 'dns-log', size: config.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z',
+  })))
+  await page.route('**/api/v1/dae/dns/log**', (route) => {
+    logCalls += 1
+    return route.fulfill(json(logCalls === 1 ? { reset: true, records } : { reset: false, records: [] }))
+  })
+  await page.route('**/api/v1/dae/dns/cache', (route) => {
+    if (route.request().method() === 'DELETE') {
+      const deleted = entries
+      entries = 0
+      return route.fulfill(json({ deleted }))
+    }
+    cacheReads += 1
+    return route.fulfill(json({ entries }))
+  })
+  await page.route('**/api/v1/dae/dns/query', async (route) => {
+    const body = route.request().postDataJSON() as { upstream?: string }
+    const upstream = body.upstream ?? ''
+    const result = (type: string, url: string, elapsed: number, addresses: string[]) => ({
+      type, status: 'NOERROR', upstream: url, elapsed_ms: elapsed, elapsedMs: elapsed,
+      answers: addresses.map((data) => ({ type, ttl: 60, data })),
+    })
+    if (upstream === 'alidns') {
+      return route.fulfill(json({ results: [
+        result('A', 'udp://192.0.2.53:53', 15, ['192.0.2.53']),
+        result('AAAA', 'udp://192.0.2.53:53', 12, ['2001:db8::53']),
+      ] }))
+    }
+    if (upstream === 'googledns') {
+      return route.fulfill(json({ results: [
+        result('A', 'tcp+udp://192.0.2.54:53', 38, ['192.0.2.1', '192.0.2.2', '192.0.2.3', '192.0.2.4', '192.0.2.5']),
+        result('AAAA', 'tcp+udp://192.0.2.54:53', 41, ['2001:db8::54']),
+      ] }))
+    }
+    return route.fulfill(json({ results: [
+      result('A', 'tcp+udp://192.0.2.54:53', 30, ['192.0.2.1']),
+      result('AAAA', 'tcp+udp://192.0.2.54:53', 30, ['2001:db8::54']),
+    ] }))
+  })
+
+  for (const width of [1440, 390]) {
+    logCalls = 0
+    entries = 342
+    cacheReads = 0
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    await page.goto('/dns/log')
+    await expect(page.getByRole('heading', { name: 'DNS', exact: true })).toBeVisible()
+    await expect(page.locator('.ql .cn-row')).toHaveCount(2)
+    await expect(page.locator('.ui-facts')).toContainText('失败')
+    await expect(page.locator('.ui-facts')).toContainText('缓存')
+    await page.locator('.ql .cn-row').first().click()
+    const detail = width === 390 ? page.getByRole('dialog', { name: '查询详情' }) : page.locator('.cn-detail')
+    await expect(detail).toContainText('192.0.2.1')
+    await expect(detail).toContainText('192.0.2.2、192.0.2.3')
+    await expect(detail).toContainText('经过 a.example.com')
+    await expect(detail).toContainText('googledns')
+    await expect(detail).toContainText('tcp+udp://192.0.2.54:53')
+    await expect(detail).toContainText('缓存 60 秒')
+    await detail.getByRole('button', { name: '解析测试', exact: true }).click()
+    const resolve = page.getByRole('dialog', { name: '解析测试' })
+    await expect(resolve).toContainText('alidns')
+    await expect(resolve).toContainText('googledns')
+    await expect(resolve).toContainText('按规则使用')
+    await expect(resolve).toContainText('192.0.2.53')
+    await expect(resolve).toContainText('2001:db8::53')
+    await resolve.getByRole('button', { name: '关闭', exact: true }).click()
+    if (width === 390) {
+      await detail.getByRole('button', { name: '关闭详情', exact: true }).click()
+    }
+    await page.getByRole('button', { name: '清空缓存', exact: true }).click()
+    await expect(page.getByText('清空 DNS 缓存？', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '清空', exact: true }).click()
+    await expect(page.getByText('已清空 342 条', { exact: true })).toBeVisible()
+    await expect.poll(() => cacheReads).toBeGreaterThanOrEqual(2)
+    await expect(page.locator('.ui-facts')).toContainText('0 条')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  }
+})
+
+test('连接详情在手机上仍是单列', async ({ page }) => {
+  await e2eLogin(page)
+  const row = {
+    id: 'c_mobile', state: 'active', at: '2026-12-23T23:15:56Z', network: 'tcp', client: '192.0.2.10',
+    host: 'example.com', port: 443, address: '192.0.2.1:443', group: 'media', node: '日本 01',
+    upload: 100, download: 200, uploadRate: 0, downloadRate: 0,
+  }
+  await page.route('**/api/v1/connections?*', (route) => {
+    const id = new URL(route.request().url()).searchParams.get('id')
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        serviceRunning: true, source: 'api', nativeApi: { supported: true, enabled: true, reachable: true },
+        logsOk: true, logLevel: 'debug', requiredLogLevel: 'debug', interfaceBound: true,
+        summary: { windowEvents: 1, windowClients: 1, windowTargets: 1, activeConnections: 1 },
+        facets: { clients: [], targets: [] }, groups: ['media'], entries: [row], matched: 1,
+        ...(id ? { selected: row } : {}),
+      }),
+    })
+  })
+  await page.route('**/api/v1/dae/trace', (route) => route.fulfill({
+    contentType: 'application/json', body: JSON.stringify({ results: [], lookups: [] }),
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/connections')
+  await page.locator('.cn-row').first().click()
+  const sheet = page.getByRole('dialog', { name: '连接详情' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.locator('.cn-detail__facts.is-4')).toBeVisible()
+  await expect.poll(async () => sheet.locator('.cn-detail__facts').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)).toBe(1)
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow).toBeLessThanOrEqual(1)
+})
