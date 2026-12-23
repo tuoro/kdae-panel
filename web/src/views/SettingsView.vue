@@ -125,23 +125,6 @@ async function checkPanelUpdate() {
   }
 }
 
-async function setSelfUpdate(enabled: boolean) {
-  const previous = panelUpdate.value?.status?.enabled
-  if (panelUpdate.value?.status) panelUpdate.value.status.enabled = enabled
-  updateSaving.value = true
-  try {
-    const payload = await putJSON<{ status: PanelUpdateStatus }>('/api/v1/panel/update/preference', { enabled })
-    if (panelUpdate.value) panelUpdate.value.status = payload.status
-    window.dispatchEvent(new CustomEvent('kdae-panel:self-update-changed', { detail: payload.status }))
-    message.success(enabled ? '已开启面板一键升级' : '已关闭面板一键升级')
-  } catch (error) {
-    if (panelUpdate.value?.status && previous !== undefined) panelUpdate.value.status.enabled = previous
-    message.error(error instanceof Error ? error.message : '保存面板更新设置失败')
-  } finally {
-    updateSaving.value = false
-  }
-}
-
 function revealUpdateChannel() {
   if (updateChannelVisible.value) return
   updateChannelClicks++
@@ -343,20 +326,6 @@ onMounted(() => {
     <NCard title="面板更新" class="panel-card settings-update">
       <NAlert v-if="updateError" type="error" :bordered="false" class="card-alert">{{ updateError }}</NAlert>
       <template v-else>
-        <div class="settings-toggle-row">
-          <div>
-            <strong>允许一键升级</strong>
-            <NText depth="3">有新版本时可直接在当前页面或顶部提示中完成校验、备份、替换和重启。</NText>
-          </div>
-          <NSwitch
-            :value="panelUpdate?.status?.enabled || false"
-            :loading="updateLoading || updateSaving"
-            :disabled="updateLoading || updateSaving || !panelUpdate?.status"
-            aria-label="允许面板一键升级"
-            @update:value="setSelfUpdate"
-          />
-        </div>
-
         <div
           v-if="updateChannelVisible || panelUpdate?.status?.channel === 'preview'"
           class="settings-toggle-row settings-update-channel"

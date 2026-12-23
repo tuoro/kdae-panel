@@ -1,0 +1,42 @@
+/* 系统页共用：页头下面的一列提示、带分段页签的卡片、按比例分列的系统行（窄容器折成两列）。只用 tokens。 */
+.sys { display: grid; gap: var(--s-4); }
+.sys > .ui-ph { margin-bottom: 0; }
+.sys > .ui-notice { margin: 0; }
+.sys-card { container: rules / inline-size; }
+.sys-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--l-hair); }
+.sys-bar small { color: var(--l-ink-3); font-size: var(--t-2); }
+.sys-more { padding: var(--s-2) var(--s-4); }
+.cf-row.sr { column-gap: var(--s-4); }
+.cf-row.sr:last-child { border-bottom: 0; }
+.cf-row.vr { grid-template-columns: minmax(11rem, 2fr) minmax(0, 5fr) minmax(6.5rem, 1.2fr) 7rem; }
+.cf-row.vo { grid-template-columns: minmax(11rem, 1fr) minmax(0, 1fr) 7rem; }
+.sr .m { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); min-width: 0; font-family: var(--f-mono); font-size: var(--t-2); }
+.sr .m b { font-family: var(--f-mono); font-size: var(--t-3); }
+.sr > * { min-width: 0; overflow-wrap: anywhere; }
+.sr .t { color: var(--l-ink-3); font-size: var(--t-2); font-variant-numeric: tabular-nums; }
+.sr .d { color: var(--l-ink-2); font-size: var(--t-2); }
+.sr .d small { display: block; margin-top: 2px; }
+.sr .run { display: flex; align-items: center; gap: var(--s-2); color: var(--l-ink); }
+.sr .bad { color: var(--err-l); }
+.sr .a { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-1); white-space: nowrap; }
+.sr .a:not(:has(*)) { display: none; }
+.sys-tag { display: inline-flex; align-items: center; height: var(--h-tag); padding: 0 var(--s-2); border-radius: var(--r-1); background: var(--l-sunk); color: var(--l-ink-2); font-family: var(--f-body); font-size: var(--t-2); line-height: var(--lh-tight); white-space: nowrap; }
+.sys-tag--ok { background: var(--ok-tint-l); color: var(--ok-l); }
+.sys-tag--warn { background: var(--warn-tint-l); color: var(--warn-l); }
+.sys-tag--err { background: var(--err-tint-l); color: var(--err-l); }
+.sys-dialog-copy { margin: 0; color: var(--l-ink-2); font-size: var(--t-3); line-height: var(--lh-base); }
+.sys-dialog-note { margin: 0; color: var(--l-ink-3); font-size: var(--t-2); line-height: var(--lh-base); }
+.sys-checks { display: grid; gap: var(--s-2); }
+.ui-sheet__panel:has(.sys-uninstall) { width: min(27rem, 100%); }
+@container rules (max-width: 40rem) {
+  .cf-row.sr { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding-block: var(--s-3); }
+  .cf-row.sr .a { grid-area: 1 / 2 / 3; }
+  .vr .d { grid-area: 2 / 1; }
+  .vr .t { grid-area: 3 / 1; }
+  .vo .t { grid-area: 2 / 1; }
+}
+@media (max-width: 640px) {
+  .sys { gap: var(--s-3); }
+  .sys-bar { padding-inline: var(--s-4); }
+  .sys-action-label { display: none; }
+}

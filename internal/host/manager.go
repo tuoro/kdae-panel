@@ -272,7 +272,7 @@ const PanelUnit = "kdae-panel.service"
 // --no-block 把作业排进队列后立即返回，重启的实际发生与本进程的死亡解耦。
 //
 // 刻意不复用 Action：那条路径操作的是 dae 的单元，而这里的目标固定是面板
-// 自己；把两者混在一个入口里，只要服务名参数传错一次，就会变成"想升级面板
+// 自己；把两者混在一个入口里，只要服务名参数传错一次，就会变成"想更新面板
 // 却重启了 dae"。
 func (m *Manager) RestartSelf(ctx context.Context) error {
 	result, err := m.runFor(ctx, actionTimeout, m.systemctl, "restart", "--no-block", PanelUnit)

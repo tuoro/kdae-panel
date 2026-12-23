@@ -2,7 +2,8 @@ import { readonly, ref } from 'vue'
 
 export interface ConfirmRequest {
   title: string
-  body: string
+  /** 一段文字，或每项各自成一个 `<p>` 的多段说明。 */
+  body: string | readonly string[]
   confirmLabel: string
   cancelLabel?: string
   items?: string[]

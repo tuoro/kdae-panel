@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -242,72 +241,6 @@ func TestInstallUpgrade(t *testing.T) {
 	}
 	if len(service.actions) != 1 || service.actions[0] != host.ActionRestart {
 		t.Fatalf("应当重启服务（eBPF 需重新挂载），实际 %v", service.actions)
-	}
-}
-
-func TestPreflightValidatesWithoutReplacingBinary(t *testing.T) {
-	service := &fakeService{}
-	installer, binaryPath := newTestInstaller(t, &fakeFetcher{}, service)
-	seed(t, binaryPath, "v1")
-
-	result, err := installer.Preflight(context.Background(), elf("v2"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Compatible || !result.ConfigPresent || result.Version != "dae \x7fELFv2" {
-		t.Fatalf("预检结果异常: %+v", result)
-	}
-	if content, _ := os.ReadFile(binaryPath); string(content) != string(elf("v1")) {
-		t.Fatalf("预检不应替换当前二进制: %q", content)
-	}
-	if len(service.actions) != 0 {
-		t.Fatalf("预检不应控制服务: %v", service.actions)
-	}
-}
-
-func TestPreflightReportsConfigurationIncompatibility(t *testing.T) {
-	installer, binaryPath := newTestInstaller(t, &fakeFetcher{}, &fakeService{})
-	seed(t, binaryPath, "v1")
-
-	result, err := installer.Preflight(context.Background(), elf("rejects-config"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Compatible || !strings.Contains(result.ValidationError, "不认识的字段") {
-		t.Fatalf("应明确报告配置不兼容: %+v", result)
-	}
-}
-
-func TestPreflightRejectsUnsupportedDNSRequestMatchers(t *testing.T) {
-	installer, binaryPath := newTestInstaller(t, &fakeFetcher{}, &fakeService{})
-	seed(t, binaryPath, "v1")
-	config := `dns {
-  upstream { resolver: 'udp://1.1.1.1:53' }
-  routing {
-    request {
-      node(name_keyword: hk) -> resolver
-      subnode(subtag: airport) -> resolver
-    }
-  }
-}`
-	if err := os.WriteFile(installer.configPath, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := installer.Preflight(context.Background(), elf("without-dns-selectors"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Compatible ||
-		!reflect.DeepEqual(result.UnsupportedFeatures, []string{
-			"dns.routing.request node()",
-			"dns.routing.request subnode()",
-		}) ||
-		!strings.Contains(result.Problem, "node()、subnode()") {
-		t.Fatalf("应在 validate 前明确拒绝内部 DNS 选择器: %+v", result)
-	}
-	if content, _ := os.ReadFile(binaryPath); string(content) != string(elf("v1")) {
-		t.Fatalf("预检不应替换当前二进制: %q", content)
 	}
 }
 

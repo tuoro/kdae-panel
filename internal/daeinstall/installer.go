@@ -110,16 +110,15 @@ type Status struct {
 	Problem  string   `json:"problem,omitempty"`
 }
 
-// Compatibility 是目标二进制对当前机器与配置的只读预检结果。
-// 预检只执行公开命令，不替换二进制，也不触碰服务状态。
-type Compatibility struct {
-	Compatible          bool     `json:"compatible"`
-	Version             string   `json:"version,omitempty"`
-	OutlineSupported    bool     `json:"outlineSupported"`
-	ConfigPresent       bool     `json:"configPresent"`
-	UnsupportedFeatures []string `json:"unsupportedFeatures,omitempty"`
-	ValidationError     string   `json:"validationError,omitempty"`
-	Problem             string   `json:"problem,omitempty"`
+// VersionList 是一次版本列表查询的结果。
+//
+// 上游读不到不阻断响应：本机缓存的版本仍然返回，Error 说明上游为什么
+// 不可用（读得到上游时省略），Limited 只在 GitHub 限流时为真。
+// Versions 始终是数组：没有任何版本时编码为 [] 而不是 null。
+type VersionList struct {
+	Versions []Version `json:"versions"`
+	Error    string    `json:"error,omitempty"`
+	Limited  bool      `json:"limited,omitempty"`
 }
 
 type Installer struct {
@@ -211,21 +210,22 @@ func resolveBinaryPath(configured string) (string, error) {
 	return filepath.Join("/usr/bin", configured), nil
 }
 
-func (i *Installer) Versions(ctx context.Context, source upstream.Source, limit int) ([]Version, error) {
+func (i *Installer) Versions(ctx context.Context, source upstream.Source, limit int) VersionList {
+	result := VersionList{Versions: []Version{}}
 	platform, err := upstream.DetectPlatform()
 	if err != nil {
-		return nil, err
+		result.Error = err.Error()
+		return result
 	}
 	cached, cacheErr := i.cache.list(source, platform.Name)
 	if cacheErr != nil {
 		i.logger.Warn("读取 dae 本地版本列表时跳过了无效条目", "error", cacheErr)
 	}
 	remote, upstreamErr := i.fetcher.List(ctx, source, limit)
-	if upstreamErr != nil && len(cached) == 0 {
-		return nil, upstreamErr
-	}
 	if upstreamErr != nil {
 		i.logger.Warn("上游版本列表不可用，仅返回本地版本", "source", source, "error", upstreamErr)
+		result.Error = upstreamErr.Error()
+		result.Limited = errors.Is(upstreamErr, upstream.ErrRateLimited)
 	}
 
 	versions := make([]Version, 0, len(remote)+len(cached))
@@ -244,16 +244,13 @@ func (i *Installer) Versions(ctx context.Context, source upstream.Source, limit 
 			versions[index].Installable = true
 			continue
 		}
-		description := "仅保留在本机"
-		if upstreamErr != nil {
-			description = "上游暂不可用，仅显示本机缓存"
-		}
+		// 只在本机的版本不改写上游说明：界面按 CachedOnly 显示本地缓存的
+		// 提示，说明由前端写，后端不再编"上游暂不可用"之类的话。
 		versions = append(versions, Version{
 			Version: upstream.Version{
 				Source:      item.Source,
 				Ref:         item.Ref,
 				Label:       item.Label,
-				Description: description,
 				PublishedAt: item.CachedAt,
 				Installable: true,
 			},
@@ -263,7 +260,8 @@ func (i *Installer) Versions(ctx context.Context, source upstream.Source, limit 
 			CachedBytes: item.Size,
 		})
 	}
-	return versions, nil
+	result.Versions = versions
+	return result
 }
 
 // target 以 systemd 单元实际启动的可执行文件为准。
@@ -468,14 +466,6 @@ func (i *Installer) unsupportedDNSRequestMatchers(report dae.Report) ([]string, 
 	return unsupported, known, nil
 }
 
-func dnsMatcherFeatures(matchers []string) []string {
-	features := make([]string, len(matchers))
-	for index, matcher := range matchers {
-		features[index] = "dns.routing.request " + matcher + "()"
-	}
-	return features
-}
-
 func dnsMatcherCompatibilityProblem(matchers []string, known bool) string {
 	functions := make([]string, len(matchers))
 	for index, matcher := range matchers {
@@ -485,69 +475,6 @@ func dnsMatcherCompatibilityProblem(matchers []string, known bool) string {
 		return "目标版本未在配置结构中声明支持 DNS 内部选择器 " + strings.Join(functions, "、")
 	}
 	return "目标版本不支持当前配置使用的 DNS 内部选择器 " + strings.Join(functions, "、")
-}
-
-// Preflight 用目标版本执行 --version、export outline 与 validate，但不安装它。
-// binary 已由 Acquire 完成来源校验；这里仍检查 ELF，防止缓存或解包契约回归。
-func (i *Installer) Preflight(ctx context.Context, binary []byte) (Compatibility, error) {
-	result := Compatibility{}
-	if err := assertELF(binary); err != nil {
-		result.Problem = err.Error()
-		return result, nil
-	}
-	directory := filepath.Dir(i.binaryPath)
-	if target, _, err := i.target(ctx); err == nil {
-		directory = filepath.Dir(target)
-	}
-	staged, cleanup, err := atomicfile.Stage(directory, binary, binaryMode)
-	if err != nil {
-		return result, fmt.Errorf("暂存待预检的 dae: %w", err)
-	}
-	defer cleanup()
-
-	probeCtx, cancelProbe := context.WithTimeout(ctx, probeTimeout)
-	report := i.newProbe(staged).Inspect(probeCtx)
-	cancelProbe()
-	result.Version = report.Version
-	result.OutlineSupported = report.OutlineSupported
-	if !report.Available {
-		result.Problem = report.Problem
-		if result.Problem == "" {
-			result.Problem = "目标版本无法在当前机器上运行"
-		}
-		return result, nil
-	}
-
-	if i.configPath == "" {
-		result.Compatible = true
-		return result, nil
-	}
-	if _, err := os.Stat(i.configPath); err != nil {
-		if os.IsNotExist(err) {
-			result.Compatible = true
-			return result, nil
-		}
-		return result, fmt.Errorf("读取当前配置状态: %w", err)
-	}
-	result.ConfigPresent = true
-	unsupported, known, err := i.unsupportedDNSRequestMatchers(report)
-	if err != nil {
-		return result, err
-	}
-	if len(unsupported) > 0 {
-		result.UnsupportedFeatures = dnsMatcherFeatures(unsupported)
-		result.Problem = dnsMatcherCompatibilityProblem(unsupported, known)
-		return result, nil
-	}
-	validateCtx, cancelValidate := context.WithTimeout(ctx, probeTimeout)
-	err = i.newProbe(staged).Validate(validateCtx, i.configPath)
-	cancelValidate()
-	if err != nil {
-		result.ValidationError = err.Error()
-		return result, nil
-	}
-	result.Compatible = true
-	return result, nil
 }
 
 // Install 把已下载的内容装上去。调用方应在持有全局控制锁时调用它。

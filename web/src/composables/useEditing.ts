@@ -1,9 +1,28 @@
 import { ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { useConfirm } from './useConfirm'
+import { useConfirm, type ConfirmRequest } from './useConfirm'
+
+/** 离开确认的文案可以换：Geo 这类写来源的编辑不属于「写进配置」。 */
+export interface EditingOptions {
+  leaveTitle?: string
+  leaveBody?: string
+  leaveConfirmLabel?: string
+  leaveCancelLabel?: string
+}
+
+/** 未传 options 时保持原来的确认框文字。 */
+export function editingLeaveRequest(options: EditingOptions = {}): ConfirmRequest {
+  return {
+    title: options.leaveTitle ?? '放弃没填完的修改？',
+    body: options.leaveBody ?? '还没点「完成」，现在离开就不会写进配置。',
+    confirmLabel: options.leaveConfirmLabel ?? '放弃',
+    cancelLabel: options.leaveCancelLabel ?? '继续编辑',
+    destructive: true,
+  }
+}
 
 /** 一页同时只开一个编辑栏；没点「完成」就关掉、换别的或离开，都先问一句。 */
-export function useEditing() {
+export function useEditing(options: EditingOptions = {}) {
   const confirm = useConfirm()
   /** 正在改哪一项，空的就是没开。 */
   const key = ref('')
@@ -14,9 +33,7 @@ export function useEditing() {
 
   async function leave(): Promise<boolean> {
     editor.value?.abort?.()
-    return !editor.value?.dirty || confirm.ask({
-      title: '放弃没填完的修改？', body: '还没点「完成」，现在离开就不会写进配置。', confirmLabel: '放弃', cancelLabel: '继续编辑', destructive: true,
-    })
+    return !editor.value?.dirty || confirm.ask(editingLeaveRequest(options))
   }
   onBeforeRouteLeave(leave)
 

@@ -31,6 +31,8 @@ const props = withDefaults(defineProps<{
   align?: 'start' | 'end'
   // 触发按钮不用图标按钮的样子时给它的类 / Classes for a trigger that is not an icon button
   triggerClass?: string
+  /** 任务进行中整页的菜单都停用。 */
+  disabled?: boolean
 }>(), { size: 'sm', align: 'end' })
 const emit = defineEmits<{ select: [value: string] }>()
 
@@ -99,6 +101,7 @@ function onTriggerPointerDown(): void {
 }
 
 function toggle(event: MouseEvent): void {
+  if (props.disabled) return
   const wasOpen = event.detail === 0 ? open.value : openOnPointerDown
   openOnPointerDown = false
   if (wasOpen) hide(false)
@@ -168,7 +171,7 @@ defineExpose({ close: () => hide(false) })
 
 <template>
   <span class="ui-menu-host">
-    <button ref="trigger" :class="triggerClass || ['ui-icon-btn', { 'ui-icon-btn--sm': size === 'sm' }]" type="button" :aria-label="label" :title="label" aria-haspopup="menu" :aria-expanded="open" :aria-controls="id" @pointerdown="onTriggerPointerDown" @click="toggle">
+    <button ref="trigger" :class="triggerClass || ['ui-icon-btn', { 'ui-icon-btn--sm': size === 'sm' }]" type="button" :aria-label="label" :title="label" :disabled="disabled" aria-haspopup="menu" :aria-expanded="open" :aria-controls="id" @pointerdown="onTriggerPointerDown" @click="toggle">
       <slot><MoreHorizontal :size="size === 'sm' ? 14 : 16" aria-hidden="true" /></slot>
     </button>
     <UiLeave>

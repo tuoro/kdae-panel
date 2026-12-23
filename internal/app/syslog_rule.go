@@ -9,8 +9,8 @@ import (
 
 // syslogRuleTask 在后台补上"dae 日志不进 /var/log/syslog"的规则。
 //
-// 放在面板启动后而不是安装脚本里：自升级只替换二进制，只有新版面板自己动手，
-// 已经装好的机器才能点一下升级就生效。失败不影响面板启动，下次启动再试。
+// 放在面板启动后而不是安装脚本里：自更新只替换二进制，只有新版面板自己动手，
+// 已经装好的机器才能点一下更新就生效。失败不影响面板启动，下次启动再试。
 type syslogRuleTask struct {
 	cancel context.CancelFunc
 	done   chan struct{}

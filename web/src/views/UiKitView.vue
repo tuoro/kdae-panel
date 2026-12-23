@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /* 来源仓库：tuoro/kixdns-panel（web/src/views/UiKitView.vue 的组件清单形式），提交 66fdda7458b4fcde218b30e7eae205a148c84d82；GPL-3.0。
-   只在本仓库 DEV 路由下可用；按已搬来的零件重写，不请求接口，不进入生产构建。 */
+   只在本仓库 DEV 路由下可用；按已搬来的零件重写，不进入生产构建。
+   AutoUpdate 的示例会照常读一次真实的设置接口，其余零件不请求接口。 */
 import { Check, Eye, EyeOff, ScrollText, TriangleAlert } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import UiTabs, { type UiTabItem } from '../components/ui/UiTabs.vue'
@@ -17,8 +18,12 @@ import UiChip from '../components/ui/UiChip.vue'
 import UiSwitch from '../components/ui/UiSwitch.vue'
 import UiSheet from '../components/ui/UiSheet.vue'
 import UiSaveBar from '../components/ui/UiSaveBar.vue'
+import UiBusy from '../components/ui/UiBusy.vue'
+import AutoUpdate from '../components/AutoUpdate.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { DAE_LOG_LEVEL_OPTIONS } from '../utils/loglevel'
+import { SUBSCRIPTION_UPDATE_OPTIONS } from '../utils/autoUpdate'
+import type { ScheduleStatus } from '../types/api'
 import type { DiagnosticItem } from '../types/api'
 import DiagnosticRow from '../components/DiagnosticRow.vue'
 type Theme = 'dark' | 'light'
@@ -59,6 +64,8 @@ const menuPicked = ref('')
 const switches = ref([false, true])
 const chips = ref(['192.0.2.10', 'github.com'])
 const sheetOpen = ref(false)
+const busyStarted = ref<number | undefined>(Date.now() - 5000)
+const autoStatus = ref<ScheduleStatus | null>(null)
 function removeChip(chip: string): void { chips.value = chips.value.filter((item) => item !== chip) }
 const numberValue = ref('12,847')
 function changeNumber(): void {
@@ -256,6 +263,21 @@ async function openConfirm() {
           <div class="ui-setrow__label"><span>带单位</span><small>单位写在框里末尾。</small></div>
           <div class="ui-setrow__control"><label class="ui-input ui-setrow__short"><input type="text" value="60" aria-label="带单位"><small>秒</small></label></div>
         </div>
+      </div>
+    </section>
+    <section class="ui-kit__section">
+      <h2>忙碌提示与自动更新</h2>
+      <div class="ui-kit__grid">
+        <div class="ui-kit__stack">
+          <UiBusy text="正在下载并校验" :started-at="busyStarted" />
+          <UiBusy text="正在检查配置并重启 dae" />
+          <UiBusy text="正在安装" :started-at="busyStarted" />
+          <p class="ui-kit__hint">有 startedAt 时每秒写「已用 N 秒」；读屏只读不含秒的静态文字。</p>
+        </div>
+        <AutoUpdate
+          v-model:status="autoStatus" endpoint="/api/v1/schedule/reload" :options="SUBSCRIPTION_UPDATE_OPTIONS"
+          hint="更新时会重载 dae，已有连接不会断开。"
+        />
       </div>
     </section>
     <section class="ui-kit__section">

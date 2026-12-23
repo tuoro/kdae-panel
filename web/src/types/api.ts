@@ -170,6 +170,13 @@ export interface UpstreamVersion {
   cachedBytes?: number
 }
 
+/** /api/v1/dae/versions：读不到上游也 200，error 写原因，limited 表示只剩已下载的本地版本。 */
+export interface VersionListResponse {
+  versions: UpstreamVersion[]
+  error?: string
+  limited?: boolean
+}
+
 export interface InstalledState {
   source?: UpstreamSource
   ref?: string
@@ -218,20 +225,6 @@ export interface InstallJob {
   startedAt?: string
   endedAt?: string
   error?: string
-}
-
-export interface DaeCompatibility {
-  compatible: boolean
-  version?: string
-  outlineSupported: boolean
-  configPresent: boolean
-  unsupportedFeatures?: string[]
-  validationError?: string
-  problem?: string
-}
-
-export interface CompatibilityJob extends InstallJob {
-  result?: DaeCompatibility
 }
 
 export interface GeoFile {
@@ -311,7 +304,7 @@ export interface PanelUpdateCheck {
   error?: string
 }
 
-/** 自升级开关与可行性；正式部署始终返回，关闭时仍可从界面重新启用。 */
+/** 面板更新状态与可行性；enabled 只反映部署配置（KDAE_PANEL_ENABLE_SELF_UPDATE=false 才关闭），界面不能修改。 */
 export interface PanelUpdateStatus {
   current: string
   binaryPath: string

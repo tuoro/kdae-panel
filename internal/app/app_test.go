@@ -811,7 +811,7 @@ func TestScheduleRunnerWiredWithOperationsLock(t *testing.T) {
 type stubInstallService struct {
 	status   daeinstall.Status
 	plan     daeinstall.Provision
-	versions []daeinstall.Version
+	versions daeinstall.VersionList
 	binary   []byte
 	cached   bool
 	err      error
@@ -837,8 +837,8 @@ func (s *stubInstallService) Status(context.Context) daeinstall.Status {
 	return s.status
 }
 
-func (s *stubInstallService) Versions(_ context.Context, source upstream.Source, _ int) ([]daeinstall.Version, error) {
-	return s.versions, s.err
+func (s *stubInstallService) Versions(_ context.Context, _ upstream.Source, _ int) daeinstall.VersionList {
+	return s.versions
 }
 
 func (s *stubInstallService) Provision(context.Context) daeinstall.Provision {
@@ -859,16 +859,6 @@ func (s *stubInstallService) Acquire(_ context.Context, _ upstream.Source, _, _ 
 func (s *stubInstallService) DeleteCached(source upstream.Source, ref string) error {
 	s.record("delete-cache:" + string(source) + ":" + ref)
 	return s.err
-}
-
-func (s *stubInstallService) Preflight(_ context.Context, _ []byte) (daeinstall.Compatibility, error) {
-	s.record("preflight")
-	if s.err != nil {
-		return daeinstall.Compatibility{}, s.err
-	}
-	return daeinstall.Compatibility{
-		Compatible: true, Version: "dae test", OutlineSupported: true, ConfigPresent: true,
-	}, nil
 }
 
 func (s *stubInstallService) FirstInstall(_ context.Context, _ upstream.Bundle, source upstream.Source, ref, _ string) (daeinstall.Status, error) {
@@ -911,8 +901,6 @@ func TestDaeInstallDisabledByDefault(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/api/v1/dae/install", nil),
 		httptest.NewRequest(http.MethodGet, "/api/v1/dae/versions?source=official", nil),
 		httptest.NewRequest(http.MethodPost, "/api/v1/dae/install", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)),
-		httptest.NewRequest(http.MethodGet, "/api/v1/dae/compatibility", nil),
-		httptest.NewRequest(http.MethodPost, "/api/v1/dae/compatibility", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/dae/cache", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)),
 		httptest.NewRequest(http.MethodPost, "/api/v1/dae/rollback", nil),
 		httptest.NewRequest(http.MethodPost, "/api/v1/dae/uninstall", nil),
@@ -936,6 +924,58 @@ func TestDaeVersionsRejectsUnknownSource(t *testing.T) {
 		if recorder.Code != http.StatusBadRequest {
 			t.Fatalf("source=%q 状态码 = %d，期望 400", query, recorder.Code)
 		}
+	}
+}
+
+func TestDaeVersionsAlwaysReturns200WithErrorAndLimited(t *testing.T) {
+	service := &stubInstallService{versions: daeinstall.VersionList{
+		Versions: []daeinstall.Version{{
+			Version:    upstream.Version{Source: upstream.SourceOfficial, Ref: "v1.0.0", Label: "v1.0.0"},
+			CachedOnly: true,
+		}},
+		Error:   "GitHub 限制了请求次数，请稍后再试，或者在面板设置里填写 Token",
+		Limited: true,
+	}}
+	application := newInstallApp(t, service)
+	recorder := httptest.NewRecorder()
+	application.Handler().ServeHTTP(recorder,
+		httptest.NewRequest(http.MethodGet, "/api/v1/dae/versions?source=official", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("上游限流时状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Versions []daeinstall.Version `json:"versions"`
+		Error    string               `json:"error"`
+		Limited  bool                 `json:"limited"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Error == "" || !payload.Limited || len(payload.Versions) != 1 || !payload.Versions[0].CachedOnly {
+		t.Fatalf("版本列表应同时带 error/limited 与本机版本: %s", recorder.Body.String())
+	}
+}
+
+func TestDaeVersionsOmitsEmptyErrorAndLimited(t *testing.T) {
+	application := newInstallApp(t, &stubInstallService{})
+	recorder := httptest.NewRecorder()
+	application.Handler().ServeHTTP(recorder,
+		httptest.NewRequest(http.MethodGet, "/api/v1/dae/versions?source=official", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d，响应 = %s", recorder.Code, recorder.Body.String())
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if string(payload["versions"]) != "[]" {
+		t.Fatalf("空版本列表应编码为 []，实际 %s", payload["versions"])
+	}
+	if _, exists := payload["error"]; exists {
+		t.Fatalf("读得到上游时不应返回 error 字段: %s", recorder.Body.String())
+	}
+	if _, exists := payload["limited"]; exists {
+		t.Fatalf("未限流时不应返回 limited 字段: %s", recorder.Body.String())
 	}
 }
 
@@ -964,36 +1004,6 @@ func TestDaeInstallRunsAsynchronously(t *testing.T) {
 	}
 	if job := awaitJobSettled(t, application); !job.Cached {
 		t.Fatalf("缓存命中应写进任务状态: %+v", job)
-	}
-}
-
-func TestDaeCompatibilityRunsAsynchronously(t *testing.T) {
-	service := &stubInstallService{
-		binary: []byte("v2"), cached: true, status: daeinstall.Status{Ready: true},
-	}
-	application := newInstallApp(t, service)
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
-		"/api/v1/dae/compatibility", strings.NewReader(`{"source":"official","ref":"v2.0.0","label":"v2.0.0"}`)))
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("状态码 = %d，期望 202，响应 = %s", recorder.Code, recorder.Body.String())
-	}
-	job := awaitCompatibilitySettled(t, application)
-	if job.Phase != PhaseDone || job.Result == nil || !job.Result.Compatible || !job.Cached {
-		t.Fatalf("兼容性预检结果异常: %+v", job)
-	}
-	if records := service.records(); len(records) != 1 || records[0] != "preflight" {
-		t.Fatalf("预检调用 = %v", records)
-	}
-}
-
-func TestDaeCompatibilityRequiresExistingInstall(t *testing.T) {
-	application := newInstallApp(t, &stubInstallService{status: daeinstall.Status{Ready: false}})
-	recorder := httptest.NewRecorder()
-	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
-		"/api/v1/dae/compatibility", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)))
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "dae_not_installed") {
-		t.Fatalf("首次安装预检响应 = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 
@@ -1245,29 +1255,6 @@ func awaitJobSettled(t *testing.T, application *App) Job {
 	}
 }
 
-func awaitCompatibilitySettled(t *testing.T, application *App) CompatibilityJob {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		recorder := httptest.NewRecorder()
-		application.Handler().ServeHTTP(recorder,
-			httptest.NewRequest(http.MethodGet, "/api/v1/dae/compatibility", nil))
-		var payload struct {
-			Job CompatibilityJob `json:"job"`
-		}
-		if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		if payload.Job.Phase != PhaseDownloading && payload.Job.Phase != PhaseApplying {
-			return payload.Job
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("预检任务迟迟没有结束: %+v", payload.Job)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func TestDaeInstallRejectsConcurrentJobs(t *testing.T) {
 	release := make(chan struct{})
 	service := &stubInstallService{binary: []byte("v2"), release: release}
@@ -1290,32 +1277,25 @@ func TestDaeInstallRejectsConcurrentJobs(t *testing.T) {
 	close(release)
 }
 
-func TestDaeCompatibilityAndInstallShareOneTaskGate(t *testing.T) {
+func TestDaeInstallAndCacheDeleteShareOneTaskGate(t *testing.T) {
 	release := make(chan struct{})
 	service := &stubInstallService{
 		binary: []byte("v2"), release: release, status: daeinstall.Status{Ready: true},
 	}
 	application := newInstallApp(t, service)
 
-	preflight := httptest.NewRecorder()
-	application.Handler().ServeHTTP(preflight, httptest.NewRequest(http.MethodPost,
-		"/api/v1/dae/compatibility", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)))
-	if preflight.Code != http.StatusAccepted {
-		t.Fatalf("预检状态码 = %d，响应 = %s", preflight.Code, preflight.Body.String())
-	}
-
 	install := httptest.NewRecorder()
 	application.Handler().ServeHTTP(install, httptest.NewRequest(http.MethodPost,
 		"/api/v1/dae/install", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)))
-	if install.Code != http.StatusConflict || !strings.Contains(install.Body.String(), "version_task_in_progress") {
-		t.Fatalf("预检期间安装响应 = %d %s", install.Code, install.Body.String())
+	if install.Code != http.StatusAccepted {
+		t.Fatalf("安装状态码 = %d，响应 = %s", install.Code, install.Body.String())
 	}
 
 	remove := httptest.NewRecorder()
 	application.Handler().ServeHTTP(remove, httptest.NewRequest(http.MethodDelete,
 		"/api/v1/dae/cache", strings.NewReader(`{"source":"official","ref":"v2.0.0"}`)))
 	if remove.Code != http.StatusConflict || !strings.Contains(remove.Body.String(), "version_task_in_progress") {
-		t.Fatalf("预检期间删除缓存响应 = %d %s", remove.Code, remove.Body.String())
+		t.Fatalf("安装期间删除缓存响应 = %d %s", remove.Code, remove.Body.String())
 	}
 	close(release)
 }
@@ -1333,7 +1313,7 @@ func newUpdateCheckApp(t *testing.T, version string, checker PanelReleaseChecker
 	return application
 }
 
-// fetchPanelUpdate 返回响应里的 check 部分——自升级未启用时那是全部内容。
+// fetchPanelUpdate 返回响应里的 check 部分——面板更新未启用时那是全部内容。
 func fetchPanelUpdate(t *testing.T, application *App) map[string]any {
 	t.Helper()
 	recorder := httptest.NewRecorder()
@@ -1376,18 +1356,10 @@ type stubPanelUpdateService struct {
 
 func (s *stubPanelUpdateService) Status(context.Context) panelupdate.Status { return s.status }
 
-func (s *stubPanelUpdateService) SetEnabled(enabled bool) error {
+func (s *stubPanelUpdateService) SetChannel(channel string) error {
 	if s.err != nil {
 		return s.err
 	}
-	s.mu.Lock()
-	s.status.Enabled = enabled
-	s.status.Updatable = enabled
-	s.mu.Unlock()
-	return nil
-}
-
-func (s *stubPanelUpdateService) SetChannel(channel string) error {
 	s.mu.Lock()
 	s.status.Channel = channel
 	s.mu.Unlock()
@@ -1417,7 +1389,7 @@ func (s *stubPanelUpdateService) applyCount() int {
 	return s.applied
 }
 
-// 没有升级服务的非正式嵌入部署要返回明确错误，不能落到 api_not_found。
+// 没有更新服务的非正式嵌入部署要返回明确错误，不能落到 api_not_found。
 func TestPanelSelfUpdateUnavailable(t *testing.T) {
 	application := newUpdateCheckApp(t, "v0.1.0", nil)
 	recorder := httptest.NewRecorder()
@@ -1430,22 +1402,46 @@ func TestPanelSelfUpdateUnavailable(t *testing.T) {
 	}
 }
 
-func TestPanelSelfUpdatePreferenceCanBeChangedFromAPI(t *testing.T) {
-	service := &stubPanelUpdateService{status: panelupdate.Status{Enabled: false}}
+func TestPanelUpdatePreferenceOnlyAcceptsChannel(t *testing.T) {
+	service := &stubPanelUpdateService{status: panelupdate.Status{
+		Enabled: true, Updatable: true, Channel: panelupdate.ChannelStable,
+	}}
 	application := newSelfUpdateApp(t, service)
 
-	preference := httptest.NewRecorder()
-	application.Handler().ServeHTTP(preference, httptest.NewRequest(http.MethodPut,
-		"/api/v1/panel/update/preference", strings.NewReader(`{"enabled":true}`)))
-	if preference.Code != http.StatusOK || !strings.Contains(preference.Body.String(), `"enabled":true`) {
-		t.Fatalf("开启响应 = %d %s", preference.Code, preference.Body.String())
+	changed := httptest.NewRecorder()
+	application.Handler().ServeHTTP(changed, httptest.NewRequest(http.MethodPut,
+		"/api/v1/panel/update/preference", strings.NewReader(`{"channel":"preview"}`)))
+	if changed.Code != http.StatusOK || !strings.Contains(changed.Body.String(), `"channel":"preview"`) {
+		t.Fatalf("切换通道响应 = %d %s", changed.Code, changed.Body.String())
+	}
+	service.mu.Lock()
+	channel := service.status.Channel
+	service.mu.Unlock()
+	if channel != panelupdate.ChannelPreview {
+		t.Fatalf("切换后的通道 = %q", channel)
 	}
 
-	upgrade := httptest.NewRecorder()
-	application.Handler().ServeHTTP(upgrade, httptest.NewRequest(http.MethodPost,
-		"/api/v1/panel/update", strings.NewReader(`{"version":"v0.2.0"}`)))
-	if upgrade.Code != http.StatusAccepted {
-		t.Fatalf("界面开启后应能升级: %d %s", upgrade.Code, upgrade.Body.String())
+	// enabled 已不是可写字段：老界面若还发它，请求应被拒绝而不是悄悄生效。
+	rejected := httptest.NewRecorder()
+	application.Handler().ServeHTTP(rejected, httptest.NewRequest(http.MethodPut,
+		"/api/v1/panel/update/preference", strings.NewReader(`{"enabled":false}`)))
+	if rejected.Code != http.StatusBadRequest {
+		t.Fatalf("旧 enabled 字段应被拒绝: %d %s", rejected.Code, rejected.Body.String())
+	}
+	service.mu.Lock()
+	channel = service.status.Channel
+	service.mu.Unlock()
+	if channel != panelupdate.ChannelPreview {
+		t.Fatalf("被拒绝的请求不应改变通道: %q", channel)
+	}
+
+	for _, body := range []string{`{}`, `{"channel":"nightly"}`} {
+		recorder := httptest.NewRecorder()
+		application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut,
+			"/api/v1/panel/update/preference", strings.NewReader(body)))
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s 状态码 = %d，响应 = %s", body, recorder.Code, recorder.Body.String())
+		}
 	}
 }
 
@@ -1488,13 +1484,14 @@ func TestPanelUpdateChannelSwitchesCheckerAndInvalidatesCache(t *testing.T) {
 	}
 }
 
-func TestPanelSelfUpdateRejectsWhilePreferenceDisabled(t *testing.T) {
+func TestPanelSelfUpdateRejectsWhenDisabledByDeployment(t *testing.T) {
 	service := &stubPanelUpdateService{status: panelupdate.Status{Enabled: false}}
 	application := newSelfUpdateApp(t, service)
 	recorder := httptest.NewRecorder()
 	application.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
 		"/api/v1/panel/update", strings.NewReader(`{"version":"v0.2.0"}`)))
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "panel_self_update_disabled") {
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "panel_self_update_disabled") ||
+		!strings.Contains(recorder.Body.String(), panelupdate.DisabledProblem) {
 		t.Fatalf("关闭状态响应 = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
@@ -1557,7 +1554,7 @@ func TestPanelSelfUpdateRejectsWhenNotUpdatable(t *testing.T) {
 		t.Fatalf("应带出具体原因: %s", recorder.Body.String())
 	}
 	if service.applyCount() != 0 {
-		t.Fatal("不可升级时不得执行替换")
+		t.Fatal("不可更新时不得执行替换")
 	}
 }
 
@@ -1575,7 +1572,7 @@ func TestPanelSelfUpdateRejectsMalformedVersion(t *testing.T) {
 		}
 	}
 	if service.applyCount() != 0 {
-		t.Fatal("非法版本不得触发升级")
+		t.Fatal("非法版本不得触发更新")
 	}
 }
 
@@ -1629,7 +1626,7 @@ func TestPanelUpdateCheckSkipsDevBuild(t *testing.T) {
 	})
 	payload := fetchPanelUpdate(t, application)
 	if payload["updateAvailable"] != false {
-		t.Fatalf("dev 构建不应提示升级，实际 %v", payload)
+		t.Fatalf("dev 构建不应提示更新，实际 %v", payload)
 	}
 	if calls.Load() != 0 {
 		t.Fatal("dev 构建不应发起联网检查")
@@ -2354,7 +2351,7 @@ func TestDefaultConfigListensOnLAN(t *testing.T) {
 		t.Fatal("dae 版本管理应默认开启")
 	}
 	if !config.EnableSelfUpdate {
-		t.Fatal("面板一键升级应默认开启，并允许在界面关闭")
+		t.Fatal("面板更新应默认开启，只由部署配置控制")
 	}
 }
 

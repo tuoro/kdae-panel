@@ -150,10 +150,11 @@ func NewGeoRegistryWithGitHubToken(source GitHubTokenSource) *GeoRegistry {
 		&GeoProvider{
 			client: client,
 			source: GeoSourceLoyalsoldier,
-			label:  "Loyalsoldier 规则集",
-			note: "中文社区常用的重编排规则集，每天发布。" +
-				"分类比 v2fly 更细（如 geosite:gfw、geosite:greatfire），" +
-				"但同名分类所含域名与 v2fly 不同。",
+			label:  "Loyalsoldier",
+			note:   "分类更细，每天发布",
+			// 中文社区常用的重编排规则集，每天发布。分类比 v2fly 更细
+			// （如 geosite:gfw、geosite:greatfire），但同名分类所含域名与
+			// v2fly 不同。界面只展示上面的短说明，这些差异写在注释里。
 			origins: map[string]geoOrigin{
 				GeoIPName:   {"Loyalsoldier", "v2ray-rules-dat", GeoIPName},
 				GeoSiteName: {"Loyalsoldier", "v2ray-rules-dat", GeoSiteName},
@@ -162,10 +163,11 @@ func NewGeoRegistryWithGitHubToken(source GitHubTokenSource) *GeoRegistry {
 		&GeoProvider{
 			client: client,
 			source: GeoSourceV2fly,
-			label:  "v2fly 官方（与 dae 发布包同源）",
-			note: "dae 的 CI 正是从这两个仓库取 geo 打进发布包的，" +
-				"因此它与首次安装写入的数据属于同一规则体系；若当前仍使用随包数据，" +
-				"更新到它不会换来源。geosite.dat 在上游名为 dlc.dat。",
+			label:  "v2fly",
+			note:   "和 dae 安装包自带的数据相同",
+			// dae 的 CI 正是从这两个仓库取 geo 打进发布包的，因此它与首次
+			// 安装写入的数据属于同一规则体系；若当前仍使用随包数据，更新到
+			// 它不会换来源。geosite.dat 在上游名为 dlc.dat。
 			origins: map[string]geoOrigin{
 				GeoIPName:   {"v2fly", "geoip", GeoIPName},
 				GeoSiteName: {"v2fly", "domain-list-community", "dlc.dat"},

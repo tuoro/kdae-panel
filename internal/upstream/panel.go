@@ -20,7 +20,7 @@ import (
 const maxPanelBytes = 32 << 20
 
 // PanelRepoOwner / PanelRepoName 是面板自身的仓库坐标，
-// 新版本检查、自升级与一键部署脚本都指向这里。
+// 新版本检查、自更新与一键部署脚本都指向这里。
 const (
 	PanelRepoOwner = "tuoro"
 	PanelRepoName  = "kdae-panel"
@@ -71,7 +71,7 @@ func latestPanelPreviewRelease(ctx context.Context, client *httpClient, owner, r
 	return "", errors.New("上游响应中没有可用的非草稿 Release")
 }
 
-// PanelFetcher 是面板自升级用的默认上游实现，固定指向本仓库。
+// PanelFetcher 是面板自更新用的默认上游实现，固定指向本仓库。
 type PanelFetcher struct {
 	owner  string
 	repo   string

@@ -23,6 +23,19 @@ func validCustomGeoSource() CustomGeoSource {
 	}
 }
 
+func TestCustomGeoSourceInfoUsesGenericLabel(t *testing.T) {
+	source := validCustomGeoSource()
+	source.ID = "0123456789abcdef"
+	source.Source = "custom:0123456789abcdef"
+	info := (&customGeoProvider{source: source}).Info()
+	if info.Label != "自定义" || info.Note != "管理员配置的公网 HTTPS 直链" || !info.Custom {
+		t.Fatalf("自定义来源展示信息 = %+v", info)
+	}
+	if len(info.Repositories) != 2 || info.Repositories[0] != "assets.example.com" || info.Repositories[1] != "checks.example.com" {
+		t.Fatalf("自定义来源信任根 = %v", info.Repositories)
+	}
+}
+
 func TestCustomGeoStorePersistsCRUD(t *testing.T) {
 	filePath := filepath.Join(t.TempDir(), "geo-sources.json")
 	store, err := openCustomGeoStore(filePath)

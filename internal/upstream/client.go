@@ -442,15 +442,22 @@ func (c *httpClient) authorizeGitHubAPI(request *http.Request) {
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 }
 
+// ErrRateLimited 表示 GitHub 限制了请求次数（主限流或次级限流）。
+// 调用方必须用 errors.Is 判断，不能匹配错误文本：提示文案会变，错误种类不会。
+var ErrRateLimited = errors.New("GitHub 限制了请求次数，请稍后再试，或者在面板设置里填写 Token")
+
 func describeHTTPError(response *http.Response, target string) error {
 	switch response.StatusCode {
 	case http.StatusNotFound:
 		return fmt.Errorf("上游不存在该资源: %s", redact(target))
 	case http.StatusForbidden, http.StatusTooManyRequests:
-		// 匿名调用 GitHub API 是每 IP 每小时 60 次，触顶时这里给出可读提示。
-		if response.Header.Get("X-RateLimit-Remaining") == "0" {
-			reset := response.Header.Get("X-RateLimit-Reset")
-			return fmt.Errorf("GitHub 接口调用频率已达上限，请稍后重试或配置 KDAE_PANEL_GITHUB_TOKEN（重置时间戳 %s）", reset)
+		// GitHub 的主限流返回 403 或 429，并把 X-RateLimit-Remaining 置零；
+		// 次级限流也用 403/429，但会带 Retry-After。两种都归为 ErrRateLimited，
+		// 让上层能按错误种类、而不是中文文案决定是否提示用户配置 Token。
+		if response.StatusCode == http.StatusTooManyRequests ||
+			response.Header.Get("X-RateLimit-Remaining") == "0" ||
+			response.Header.Get("Retry-After") != "" {
+			return ErrRateLimited
 		}
 		return fmt.Errorf("上游拒绝访问（HTTP %d）", response.StatusCode)
 	default:
