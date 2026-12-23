@@ -37,7 +37,7 @@ const edit = (change: (form: GroupForm) => void, text = CONFIG, old = proxy) => 
 }
 
 describe('读分组', () => {
-  it('条件、修正延迟、怎么选节点', () => {
+  it('条件、修正延迟、选择策略', () => {
     expect(readGroup(proxy)).toEqual({
       name: 'proxy', policy: 'min_moving_avg', filters: [
         { from: 0, latency: '', conditions: [{ name: 'subtag', not: false, values: ['main_sub'] }, { name: 'keyword', not: true, values: ['过期'] }] },
@@ -137,7 +137,7 @@ describe('显示', () => {
     expect(describeGroup(group('    filter: subtag(a)\n      && name(b)'))).toBe('subtag(a) …')
   })
 
-  it('怎么选节点：没有的写法原样留在选项里', () => {
+  it('选择策略：没有的写法原样留在选项里', () => {
     const label = (value: string) => policyOptions(value).find((option) => option.value === value)?.label
     expect(policyOptions('select')).toHaveLength(6)
     expect(['select', 'fixed(0)', 'select(3)', 'fixed(2)', 'fixed(-1)', 'whatever'].map(label)).toEqual(['手动选择', '固定节点', '手动选择，从第 4 个开始', '固定用第 3 个节点', 'fixed(-1)', 'whatever'])

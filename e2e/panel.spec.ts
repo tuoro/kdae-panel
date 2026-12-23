@@ -279,17 +279,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
         { name: 'lo', addresses: ['198.51.100.20/32'] },
       ]),
     }))
-    await page.goto('/proxy')
+    await page.goto('/dns')
     await expect(page.locator('.cf-save-dock')).toContainText('配置里没有 dns，已加入默认设置')
-    const subscriptionBox = await page.getByTestId('subscriptions-card').boundingBox()
-    expect(subscriptionBox).not.toBeNull()
-    {
-      const positions = await Promise.all([
-        page.getByTestId('subscription-add').evaluate((element) => element.getBoundingClientRect().top),
-        page.getByTestId('subscription-list').first().evaluate((element) => element.getBoundingClientRect().top),
-      ])
-      expect(positions[0], 'subscription-add 应固定在内容区上方').toBeLessThan(positions[1])
-    }
 
     const savebar = page.locator('.cf-save-dock .ui-savebar')
     await page.getByRole('link', { name: '全局设置', exact: true }).click()
@@ -317,9 +308,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(savebar).toBeVisible()
     await expect(savebar).toContainText('已修改')
     await expect(logRow.locator('.ui-dot--ink')).toBeVisible()
-    await page.locator('.desktop-nav a').filter({ hasText: '代理配置' }).click()
-    await expect(page).toHaveURL(/\/proxy$/)
-
     await page.locator('.desktop-nav').getByRole('link', { name: 'DNS', exact: true }).click()
     await expect(page).toHaveURL(/\/dns$/)
     await page.locator('.cf-up', { hasText: 'alidns' }).click()
@@ -329,8 +317,6 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await page.getByLabel('条件种类').selectOption('node')
     await page.getByLabel('节点地址', { exact: true }).fill('name_keyword: hk')
     await page.getByRole('button', { name: '完成', exact: true }).click()
-    await page.locator('.desktop-nav').getByRole('link', { name: '代理配置' }).click()
-
     await page.locator('.desktop-nav').getByRole('link', { name: '节点', exact: true }).click()
     await expect(page).toHaveURL(/\/nodes$/)
     await page.getByRole('button', { name: '新建分组', exact: true }).click()
@@ -349,33 +335,45 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await duplicateEditor.getByRole('button', { name: '取消', exact: true }).click()
     await page.locator('dialog[open]', { hasText: '放弃没填完的修改？' }).getByRole('button', { name: '放弃', exact: true }).click()
     await expect(page.locator('.nd-card').filter({ hasText: 'proxy' })).toBeVisible()
-    await page.locator('.desktop-nav').getByRole('link', { name: '代理配置' }).click()
-    await expect(page).toHaveURL(/\/proxy$/)
 
-    await page.getByRole('button', { name: '导入节点' }).click()
-    await page.getByPlaceholder(/vmess/).fill(NODE_LINKS)
-    await expect(page.getByTestId('import-node-groups')).toContainText('proxy')
-    await page.getByRole('button', { name: '加入配置' }).click()
-    await expect(page.getByText('e2e-node.example.com').first()).toBeVisible()
-    // 原文编辑收进溢出菜单：它是高级逃生口，不该和"导入节点"抢卡片头的位置
-    await page.getByTestId('nodes-card').getByRole('button', { name: '更多节点操作' }).click()
-    await page.locator('.n-dropdown-option').filter({ hasText: '编辑原文' }).click()
-    const nodeSourceModal = page.locator('.n-modal', { hasText: '编辑节点原文' })
-    await expect(nodeSourceModal).toBeVisible()
-    await expect(page).toHaveURL(/\/proxy$/)
-    await nodeSourceModal.getByRole('button', { name: '取消' }).click()
+    // 手动节点：导入、列表行、编辑栏都在新页面。
+    await page.getByRole('tab', { name: '手动节点', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes\/manual$/)
+    await page.getByRole('button', { name: '导入节点', exact: true }).click()
+    const importSheet = page.getByRole('dialog', { name: '导入节点' })
+    const importText = importSheet.getByLabel('分享链接，每行一个', { exact: true })
+    await importText.fill('https://feed.example.net/sub?token=secret')
+    await expect(importSheet.getByRole('alert')).toContainText('第 1 行像是网址。订阅地址请到「订阅」里添加。')
+    await expect(importSheet.getByRole('button', { name: '导入 0 个节点', exact: true })).toBeDisabled()
+    await importText.fill(NODE_LINKS)
+    await expect(importSheet).not.toContainText('同时加进这些分组')
+    await importSheet.getByRole('button', { name: '导入 3 个节点', exact: true }).click()
+    await expect(importSheet).toHaveCount(0)
+    const importedRow = page.locator('.nr').filter({ hasText: 'E2E-01' })
+    await expect(importedRow).toBeVisible()
+    await expect(page.getByText('e2e-node.example.com:443').first()).toBeVisible()
+    await importedRow.click()
+    const manualEditor = page.locator('form.ed')
+    await expect(manualEditor.getByLabel('名称', { exact: true })).toHaveValue('E2E-01')
+    await expect(manualEditor.getByLabel('分享链接', { exact: true })).toHaveValue(NODE_LINK)
+    await manualEditor.getByRole('button', { name: '取消', exact: true }).click()
 
-    const subscriptions = page.getByTestId('subscriptions-card')
-    await subscriptions.getByPlaceholder('标签(可选)').fill('e2e_sub')
-    await subscriptions.getByPlaceholder('https://example.com/subscription').fill('https://example.com/e2e')
-    await subscriptions.getByRole('button', { name: '添加', exact: true }).click()
-    const subscriptionRow = subscriptions.locator('tr', { hasText: 'e2e_sub' })
+    // 订阅：添加、列表行、带缓存的编辑。
+    await page.getByRole('tab', { name: '订阅', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes\/subscriptions$/)
+    await page.getByRole('button', { name: '添加订阅', exact: true }).click()
+    const subscriptionEditor = page.locator('form.ed')
+    await subscriptionEditor.getByLabel('名称', { exact: true }).fill('e2e_sub')
+    await subscriptionEditor.getByLabel('地址', { exact: true }).fill('https://example.com/e2e')
+    await subscriptionEditor.getByRole('button', { name: '完成', exact: true }).click()
+    const subscriptionRow = page.locator('.nr').filter({ hasText: 'e2e_sub' })
     await expect(subscriptionRow).toBeVisible()
-    await subscriptionRow.getByRole('button', { name: '编辑' }).click()
-    const subscriptionModal = page.locator('.n-modal', { hasText: '编辑订阅' })
-    await subscriptionModal.getByPlaceholder('https://example.com/subscription').fill('https-file://example.com/e2e-updated')
-    await subscriptionModal.getByRole('button', { name: '确定' }).click()
-    await expect(subscriptionRow).toContainText('e2e-updated')
+    await expect(subscriptionRow).toContainText('保存后读取')
+    await subscriptionRow.click()
+    const subscriptionEdit = page.locator('form.ed')
+    await subscriptionEdit.getByLabel('地址', { exact: true }).fill('https-file://example.com/e2e-updated')
+    await subscriptionEdit.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(subscriptionRow).toContainText('example.com')
 
     await page.locator('.desktop-nav').getByRole('link', { name: '节点', exact: true }).click()
     await expect(page).toHaveURL(/\/nodes$/)
@@ -2187,8 +2185,8 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
 
   await test.step('移动端导航、核心列表与编辑器使用独立布局', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto('/proxy')
-    await expect(page.getByRole('heading', { name: '代理配置', level: 1, exact: true })).toBeVisible()
+    await page.goto('/nodes')
+    await expect(page.getByRole('heading', { name: '节点', level: 1, exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主导航', exact: true })).toBeHidden()
     const mobileNav = page.getByRole('navigation', { name: '移动端导航', exact: true })
     await expect(mobileNav).toBeVisible()
@@ -2196,10 +2194,13 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     const mobileOverview = mobileNav.getByRole('link', { name: '概览', exact: true })
     const mobileConfig = mobileNav.getByRole('link', { name: '配置', exact: true })
     const mobileSystem = mobileNav.getByRole('link', { name: '系统', exact: true })
-    await expect(mobileConfig).toHaveAttribute('aria-current', 'page')
+    await expect(mobileConfig).not.toHaveAttribute('aria-current', 'page')
+    await mobileConfig.click()
+    await expect(page).toHaveURL(/\/rules$/)
     const configTabs = page.getByRole('tablist', { name: '配置子页面', exact: true })
     await expect(configTabs).toBeVisible()
-    await expect(configTabs.getByRole('tab', { name: '代理配置', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(configTabs.getByRole('tab', { name: '分流规则', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(configTabs.getByRole('tab', { name: '代理配置', exact: true })).toHaveCount(0)
     await mobileSystem.click()
     await expect(page).toHaveURL(/\/versions$/)
     const systemTabs = page.getByRole('tablist', { name: '系统子页面', exact: true })
@@ -2214,21 +2215,38 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
     await expect(mobileOverview).toHaveAttribute('aria-current', 'page')
     await expect(mobileConfig).not.toHaveAttribute('aria-current', 'page')
     await mobileConfig.click()
-    await expect(page).toHaveURL(/\/proxy$/)
-
-    let overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    expect(overflow).toBeLessThanOrEqual(1)
-    await expect(page.getByTestId('mobile-node-list')).toBeVisible()
-    await expect(page.getByTestId('mobile-subscription-list')).toBeVisible()
+    await expect(page).toHaveURL(/\/rules$/)
 
     await page.goto('/nodes')
-    await expect(page.getByRole('heading', { name: '节点', exact: true })).toBeVisible()
+    let overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
     await page.getByRole('button', { name: '编辑 proxy', exact: true }).click()
     const mobileGroupSheet = page.getByRole('dialog', { name: '分组 proxy' })
     await expect(mobileGroupSheet).toBeVisible()
     expect(await mobileGroupSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     await mobileGroupSheet.getByRole('button', { name: '取消', exact: true }).click()
     await expect(mobileGroupSheet).toHaveCount(0)
+
+    await page.getByRole('tab', { name: '订阅', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes\/subscriptions$/)
+    const mobileSubRow = page.locator('.nr').filter({ hasText: 'e2e_sub' })
+    await expect(mobileSubRow).toBeVisible()
+    await mobileSubRow.click()
+    const mobileSubSheet = page.getByRole('dialog', { name: '订阅 e2e_sub' })
+    await expect(mobileSubSheet.getByLabel('地址', { exact: true })).toBeVisible()
+    expect(await mobileSubSheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileSubSheet.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobileSubSheet).toHaveCount(0)
+
+    await page.getByRole('tab', { name: '手动节点', exact: true }).click()
+    await expect(page).toHaveURL(/\/nodes\/manual$/)
+    await expect(page.locator('.nr').filter({ hasText: 'E2E-01' })).toBeVisible()
+    await page.getByRole('button', { name: '导入节点', exact: true }).click()
+    const mobileImport = page.getByRole('dialog', { name: '导入节点' })
+    await expect(mobileImport).toBeVisible()
+    expect(await mobileImport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await mobileImport.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(mobileImport).toHaveCount(0)
 
     await page.goto('/dns')
     // 名称独占一行，不会被挤成竖排
@@ -2561,6 +2579,77 @@ test('首次初始化到编排保存的完整链路', async ({ page }) => {
   })
 })
 
+test('面板下载的订阅：放弃修改仍认得出，取消下载不写配置', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
+  await page.getByLabel('密码', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '概览', exact: true })).toBeVisible()
+
+  const oldItem = {
+    tag: 'main_sub', url: 'https://feed.example.net/sub?token=secret', userAgent: 'Clash Verge',
+    localUrl: 'file://managed.d/main_sub-old', updatedAt: '2026-08-01T00:00:00Z',
+  }
+  const content = `group {\n}\nsubscription {\n  main_sub: '${oldItem.localUrl}'\n}\nrouting {\n  fallback: direct\n}\n`
+  let managed = [oldItem]
+  let saved = 0
+  const pending: Array<() => void> = []
+  await page.route('**/api/v1/config', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ path: '/etc/dae/config.dae', content, hash: 'h1', size: content.length, mode: '-rw-------', modifiedAt: '2026-08-01T00:00:00Z' }) })
+    } else {
+      saved += 1
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ hash: 'h2', savedAt: '2026-08-01T00:00:00Z' }) })
+    }
+  })
+  await page.route('**/api/v1/subscriptions/managed', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ subscriptions: managed }) }))
+  await page.route('**/api/v1/subscriptions/managed/prepare', async (route) => {
+    const body = route.request().postDataJSON() as { tag: string; url: string; userAgent: string }
+    await new Promise<void>((resolve) => pending.push(resolve))
+    const localUrl = `file://managed.d/${body.tag}-${pending.length}`
+    const item = { ...body, localUrl, updatedAt: '2026-08-02T00:00:00Z' }
+    managed = [item, ...managed]
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(item) }).catch(() => {})
+  })
+  await page.goto('/nodes/subscriptions')
+  const row = page.locator('.nr').filter({ hasText: 'main_sub' })
+  await expect(row).toBeVisible()
+  await row.click()
+  const editor = page.locator('form.ed')
+  await expect(editor.getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+  await expect(editor.getByLabel('地址', { exact: true })).toHaveValue(oldItem.url)
+
+  // 改了名称并下载完成，配置草稿里先换成新订阅；放弃修改后旧订阅仍认得出是面板下载的。
+  await editor.getByLabel('名称', { exact: true }).fill('main_new')
+  await editor.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(editor.getByRole('button', { name: '下载中…', exact: true })).toBeDisabled()
+  pending[0]()
+  await expect(page.locator('.nr').filter({ hasText: 'main_new' })).toBeVisible()
+  await page.locator('.cf-save-dock').getByRole('button', { name: '放弃修改', exact: true }).click()
+  await page.locator('dialog.confirm[open]', { hasText: '放弃修改？' }).getByRole('button', { name: '放弃修改', exact: true }).click()
+  const oldRow = page.locator('.nr').filter({ hasText: 'main_sub' })
+  await expect(oldRow).toBeVisible()
+  await oldRow.click()
+  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+  await page.locator('form.ed').getByRole('button', { name: '取消', exact: true }).click()
+
+  // 下载还没回来就取消并放弃：迟到的结果不能写进配置。
+  await oldRow.click()
+  const cancelEditor = page.locator('form.ed')
+  await cancelEditor.getByLabel('名称', { exact: true }).fill('main_cancel')
+  await cancelEditor.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(cancelEditor.getByRole('button', { name: '下载中…', exact: true })).toBeDisabled()
+  await cancelEditor.getByRole('button', { name: '取消', exact: true }).click()
+  await page.locator('dialog[open]', { hasText: '放弃没填完的修改？' }).getByRole('button', { name: '放弃', exact: true }).click()
+  pending[1]()
+  await page.waitForTimeout(300)
+  await expect(page.locator('.nr').filter({ hasText: 'main_sub' })).toBeVisible()
+  await expect(page.locator('.nr').filter({ hasText: 'main_cancel' })).toHaveCount(0)
+  await expect.poll(() => saved).toBe(0)
+  await oldRow.click()
+  await expect(page.locator('form.ed').getByLabel('下载方式', { exact: true })).toHaveValue('agent:Clash Verge')
+})
+
 test('节点页切换、固定与取消固定', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('用户名', { exact: true }).fill('admin')
@@ -2610,7 +2699,7 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
     await route.continue()
   })
 
-  const nodeTestConfig = "group {\n  选择 {\n    policy: select(0)\n  }\n  自动 {\n    policy: min_moving_avg\n  }\n}\nrouting {\n  fallback: 选择\n}\n"
+  const nodeTestConfig = "group {\n  选择 {\n    policy: select(0)\n  }\n  自动 {\n    policy: min_moving_avg\n  }\n}\nnode {\n  pending_node: 'ss://198.51.100.10:443#pending_node'\n}\nrouting {\n  fallback: 选择\n}\n"
   await page.route('**/api/v1/config', (route) => route.fulfill({
     contentType: 'application/json',
     body: JSON.stringify({ path: '/etc/dae/config.dae', content: nodeTestConfig, hash: 'node-test', size: nodeTestConfig.length, mode: '-rw-------', modifiedAt: '2026-07-30T00:00:00Z' }),
@@ -2649,6 +2738,13 @@ test('节点页切换、固定与取消固定', async ({ page }) => {
     expect(overflow).toBeLessThanOrEqual(1)
   }
   await expect(page.locator('.ui-facts')).toContainText('2 个分组')
+  // 只保存没重载：有效链接但 dae 里还没有这个节点，不能报「不认这个链接」。
+  await page.getByRole('tab', { name: '手动节点', exact: true }).click()
+  const pendingRow = page.locator('.nr').filter({ hasText: 'pending_node' })
+  await expect(pendingRow).toBeVisible()
+  await expect(pendingRow).toContainText('还没载入')
+  await expect(pendingRow).not.toContainText('dae 不认这个链接')
+  await page.getByRole('tab', { name: '分组', exact: true }).click()
   await expect(page.locator('.ui-facts')).toContainText('2 个节点')
   const mobileNav = page.locator('.mobile-nav')
   await expect(mobileNav).toContainText('概览')

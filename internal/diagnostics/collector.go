@@ -232,7 +232,7 @@ func (c *Collector) configurationItem(ctx context.Context) Item {
 			item.Summary = "无法读取入口配置"
 		}
 		item.Details = []string{err.Error()}
-		item.Suggestion = "在配置管理或代理编排中创建并保存完整配置"
+		item.Suggestion = "在「全局设置」里创建并保存完整配置"
 		return item
 	}
 	item.Details = []string{
@@ -277,7 +277,7 @@ func (c *Collector) connectionBindingItems(ctx context.Context, service *host.St
 	}
 	item.Level = LevelWarning
 	item.Summary = "dae 没有绑定网卡，流量不会经过它"
-	item.Suggestion = "在「代理配置 → 全局设置」里填写局域网接口（lan_interface）或广域网接口（wan_interface），保存并重载 dae"
+	item.Suggestion = "在「全局设置」里填写局域网接口（lan_interface）或广域网接口（wan_interface），保存并重载 dae"
 	return []Item{item}
 }
 

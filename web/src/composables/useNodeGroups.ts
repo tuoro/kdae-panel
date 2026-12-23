@@ -1,6 +1,6 @@
 import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { APIError, deleteJSON, getJSON, POLL_TIMEOUT_MS, postJSON, putJSON, SLOW_POLL_TIMEOUT_MS } from '../api/client'
-import type { DaeGroup, DaeGroupsResponse, DaeNode, DaeProbeResponse } from '../types/api'
+import type { DaeGroup, DaeGroupsResponse, DaeNode, DaeProbeResponse, DaeSubscription } from '../types/api'
 import { applyProbeResults, mergeHealthNodes } from '../utils/nodeGroups'
 import { useVisiblePolling } from './useVisiblePolling'
 
@@ -27,6 +27,7 @@ export function useNodeGroups() {
   const groups = shallowRef<DaeGroup[]>([])
   const nodesById = shallowRef<Map<string, DaeNode>>(new Map())
   const nodes = computed(() => [...nodesById.value.values()])
+  const subscriptions = shallowRef<DaeSubscription[]>([])
   const probeStates = shallowRef<Record<string, ProbeState>>({})
   const groupErrors = shallowRef<Record<string, string>>({})
   const loaded = ref(false)
@@ -41,6 +42,7 @@ export function useNodeGroups() {
       if (signal.aborted) return
       nodesById.value = mergeHealthNodes(nodesById.value, data.nodes ?? [])
       groups.value = data.groups ?? []
+      subscriptions.value = data.subscriptions ?? []
       loaded.value = true
       failure.value = null
       notice.value = ''
@@ -159,6 +161,7 @@ export function useNodeGroups() {
     groups,
     nodes,
     nodesById,
+    subscriptions,
     probeStates,
     groupErrors,
     loaded,

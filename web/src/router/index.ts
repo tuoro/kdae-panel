@@ -29,13 +29,13 @@ const router = createRouter({
           path: '',
           component: () => import('../components/ConfigWorkspace.vue'),
           children: [
-            { path: 'proxy', name: 'orchestration', component: () => import('../views/OrchestrationView.vue') },
+            { path: 'proxy', redirect: '/nodes' },
             {
               path: 'nodes', component: () => import('../views/NodesView.vue'),
               children: [
                 { path: '', name: 'nodes', component: () => import('../views/NodeGroupsView.vue') },
-                { path: 'subscriptions', name: 'node-subscriptions', component: () => import('../views/NodesPendingView.vue') },
-                { path: 'manual', name: 'node-manual', component: () => import('../views/NodesPendingView.vue') },
+                { path: 'subscriptions', name: 'node-subscriptions', component: () => import('../views/NodeSubscriptionsView.vue') },
+                { path: 'manual', name: 'node-manual', component: () => import('../views/NodeManualView.vue') },
               ],
             },
             { path: 'rules', name: 'routing-rules', component: () => import('../views/RulesView.vue') },

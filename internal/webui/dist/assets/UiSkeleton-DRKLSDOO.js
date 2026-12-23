@@ -1,1 +1,0 @@
-import{Tr as e,Vr as t,br as n,fr as r,zr as i}from"./index-CyWEgAK_.js";var a=[`aria-label`],o=e({__name:`UiSkeleton`,props:{lines:{default:3},label:{default:`正在加载`}},setup(e){return(o,s)=>(i(),n(`div`,{class:`ui-skeleton`,role:`status`,"aria-label":e.label},[(i(!0),n(r,null,t(e.lines,e=>(i(),n(`i`,{key:e,class:`sk ui-skeleton__line`}))),128))],8,a))}});export{o as t};

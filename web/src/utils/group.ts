@@ -70,7 +70,7 @@ function checkFilter(text: string): string {
 
 /** 校验会放过、重载才失败的写法，在哪里、哪里不对；读不懂的放行，交给 dae。 */
 export function findGroupProblems({ policy, filters }: Group): { at: number; reason: string }[] {
-  const bad = policy?.editable && !POLICY.test(unquote(policy.value)) ? [{ at: policy.valueStart, reason: `没有「${policy.value}」这种选节点的办法` }] : []
+  const bad = policy?.editable && !POLICY.test(unquote(policy.value)) ? [{ at: policy.valueStart, reason: `不认识策略「${policy.value}」` }] : []
   return [...bad, ...filters.flatMap(({ value, valueStart, editable }) => {
     const reason = editable && checkFilter(value)
     return reason ? { at: valueStart, reason } : []

@@ -39,7 +39,7 @@ function submit(): void {
       <div v-if="template.needs.includes('group')" class="cf-form__field">
         <span>走代理时用哪个分组</span>
         <UiSelect v-if="groups.length" v-model="group" :options="groups.map((name) => ({ value: name, label: name }))" label="走代理时用哪个分组" />
-        <span v-else class="ui-field-error">还没有分组，先在代理配置里建一个</span>
+        <span v-else class="ui-field-error">还没有分组，先在「节点」页建一个</span>
       </div>
     </div>
     <footer class="cf-dialog__foot">

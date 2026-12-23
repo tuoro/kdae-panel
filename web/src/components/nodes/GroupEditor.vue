@@ -129,8 +129,8 @@ function submit(): void {
         </label>
         <p v-if="error" class="ui-field-error" role="alert">没有写进配置：{{ error }}</p>
         <div class="cf-form__field">
-          <span>怎么选节点</span>
-          <UiSelect v-model="policy" :options="policies" label="怎么选节点" />
+          <span>选择策略</span>
+          <UiSelect v-model="policy" :options="policies" label="选择策略" />
         </div>
         <p v-if="policyHint" class="ed-hint">{{ policyHint }}</p>
       </section>

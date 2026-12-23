@@ -19,8 +19,8 @@ export function emptyConnectionNotice(data: ConnectionsResponse | null): Connect
   if (data.interfaceBound === false) {
     return {
       type: 'warning',
-      text: 'dae 没有绑定网卡，流量不会经过它。请在代理配置里设置局域网接口（lan_interface）或广域网接口（wan_interface）。',
-      to: '/proxy',
+      text: 'dae 没有绑定网卡，流量不会经过它。请在全局设置里设置局域网接口（lan_interface）或广域网接口（wan_interface）。',
+      to: '/global',
       action: '去设置网卡',
     }
   }

@@ -11,7 +11,7 @@ import { findSection, readSection } from '../utils/daeconf'
 import { findProblem } from '../utils/configProblem'
 import { explain, parseDaeValidationError } from '../utils/configValidation'
 import { defaultConfiguration, withDefaultDNS } from '../utils/dns'
-import { managedDefinitions } from '../utils/managedSubscriptions'
+import { managedDefinitions } from '../utils/subscription'
 import { lineDiff } from '../utils/lineDiff'
 
 export type DraftStatus =
@@ -19,6 +19,17 @@ export type DraftStatus =
   | { kind: 'rejected'; reason: string; line?: number }
   | { kind: 'failed'; title: string; reason: string }
   | { kind: 'saved'; text: string }
+
+/** 托管订阅只增不减：按 localUrl 认，同一条替换，新的一条追加。 */
+function mergeManaged(current: ManagedSubscription[] | null, incoming: readonly ManagedSubscription[]): ManagedSubscription[] {
+  const next = [...(current ?? [])]
+  for (const item of incoming) {
+    const at = next.findIndex((candidate) => candidate.localUrl === item.localUrl)
+    if (at >= 0) next[at] = item
+    else next.push(item)
+  }
+  return next
+}
 
 export function useConfigDraft() {
   const loading = ref(true)
@@ -53,17 +64,22 @@ export function useConfigDraft() {
     }
   }, { flush: 'sync' })
 
-  async function loadManaged(generation: number): Promise<void> {
+  async function loadManaged(): Promise<void> {
+    const generation = loadGeneration
     try {
       const managed = await getJSON<ManagedSubscriptionsResponse>('/api/v1/subscriptions/managed')
       if (generation !== loadGeneration) return
-      managedSubscriptions.value = managed.subscriptions
+      managedSubscriptions.value = mergeManaged(managedSubscriptions.value, managed.subscriptions)
       managedError.value = ''
     } catch (error) {
       if (generation !== loadGeneration) return
-      managedSubscriptions.value = null
       managedError.value = error instanceof Error ? error.message : '读取托管订阅列表失败'
     }
+  }
+
+  /** 面板刚下载好的订阅（prepare 的返回）：按 localUrl 合并进当前列表。 */
+  function addManaged(item: ManagedSubscription): void {
+    managedSubscriptions.value = mergeManaged(managedSubscriptions.value, [item])
   }
 
   async function load(): Promise<void> {
@@ -71,9 +87,8 @@ export function useConfigDraft() {
     loading.value = true
     loadError.value = ''
     status.value = { kind: 'idle' }
-    managedSubscriptions.value = null
     managedError.value = ''
-    void loadManaged(generation)
+    void loadManaged()
     try {
       const loaded = await getJSON<ConfigDocument>('/api/v1/config')
       if (generation !== loadGeneration) return
@@ -153,6 +168,7 @@ export function useConfigDraft() {
           ? '已保存，dae 启动后生效'
           : '已保存并重载'
       status.value = content.value === payload.content ? { kind: 'saved', text } : { kind: 'idle' }
+      void loadManaged()
       return true
     } catch (error) {
       if (error instanceof APIError && error.status === 409) {
@@ -190,7 +206,7 @@ export function useConfigDraft() {
     loading, loadError, status, document, content, openedContent,
     managedSubscriptions, managedError,
     dnsDraftAdded, dirty, userDirty, unparsedLines, diff, changes,
-    load, validate, save, discard, dismissSaved, waitForSave,
+    load, loadManaged, addManaged, validate, save, discard, dismissSaved, waitForSave,
   }
 }
 

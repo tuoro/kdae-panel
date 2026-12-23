@@ -360,7 +360,7 @@ const attention = computed<AttentionItem[]>(() => {
   if (nodeCount === 0) {
     items.push({
       id: 'no-nodes', dot: 'warn', title: '还没有任何节点',
-      detail: '粘贴分享链接导入，或添加订阅', to: '/proxy', action: '代理配置',
+      detail: '粘贴分享链接导入，或添加订阅', to: '/nodes/subscriptions', action: '添加订阅',
     })
   }
   for (const file of geo.value?.files ?? []) {
@@ -605,9 +605,9 @@ onBeforeUnmount(() => {
               </div>
               <UiEmpty
                 v-else :icon="Waypoints" title="还没有分组"
-                desc="在代理配置里添加出站分组；保存后这里会自动更新。"
+                desc="在「节点」里添加出站分组；保存后这里会自动更新。"
               >
-                <RouterLink class="ui-btn ui-btn--secondary" to="/proxy">代理配置</RouterLink>
+                <RouterLink class="ui-btn ui-btn--secondary" to="/nodes">节点</RouterLink>
               </UiEmpty>
             </section>
 

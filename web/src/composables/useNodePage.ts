@@ -62,12 +62,12 @@ export function provideNodePage() {
     // 只在读不到接口时用来估算成员，读不到就当没有
     cache.value = await getJSON<{ sources: SubscriptionNodeSource[] }>('/api/v1/subscriptions/nodes').then(({ sources }) => sources, () => [])
   }
-  watch([() => live.failure.value !== null, saved], ([failed]) => { if (failed) void readCache() })
+  watch([() => live.failure.value !== null || live.notice.value !== '', saved], ([failed]) => { if (failed) void readCache() })
   // 保存并重载以后，不等下一个 10 秒
   watch(() => draft.status.value.kind, (kind) => { if (kind === 'saved') void live.reload() })
   onMounted(live.start)
 
-  const page = { live, nodes, complete, subscriptions, saved }
+  const page = { live, nodes, complete, subscriptions, saved, cache }
   provide(nodePageKey, page)
   return page
 }

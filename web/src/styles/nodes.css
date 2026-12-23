@@ -66,3 +66,22 @@
   .nd-head .nd-copy { padding-right: 4.5rem; }
   .nd-head--pinned .nd-copy { padding-right: 9.5rem; }
 }
+
+/* 订阅和手动节点的共同行：名称、中间、右边、右下小字。 */
+.cf-row.nr { grid-template-columns: 10rem minmax(0, 1fr) 7rem 8.5rem; }
+.nr:last-child { border-bottom: 0; }
+.nr > .r { text-align: right; font-variant-numeric: tabular-nums; }
+.nr .mid { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-2); overflow-wrap: anywhere; }
+.nr .mid small { flex: 1 0 100%; }
+.nr .bad { color: var(--err-l); }
+.nr .warn { color: var(--warn-l); }
+.sub-source { min-width: 0; overflow-wrap: anywhere; }
+.nd-action--icon { min-width: var(--h-md); padding-inline: var(--s-2); }
+.import-groups { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.import-chip { border: 0; cursor: pointer; background: var(--l-sunk); }
+.import-chip.on { background: var(--accent-tint); color: var(--accent-deep); }
+@media (max-width: 640px) {
+  .cf-row.nr { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); }
+  .nr .mid { grid-area: 2 / 1 / auto / 2; font-size: var(--t-2); }
+  .nr .r2 { grid-area: 2 / 2; font-size: var(--t-2); }
+}

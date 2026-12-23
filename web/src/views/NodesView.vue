@@ -18,7 +18,11 @@ const router = useRouter()
 const { loading, content } = injectConfigDraft()
 const { live, nodes } = provideNodePage()
 
-const tabs: UiTabItem[] = [{ value: '/nodes', label: '分组' }]
+const tabs: UiTabItem[] = [
+  { value: '/nodes', label: '分组' },
+  { value: '/nodes/subscriptions', label: '订阅' },
+  { value: '/nodes/manual', label: '手动节点' },
+]
 const facts = computed<UiFact[]>(() => [
   { label: '分组', value: `${parseGroups(content.value).length} 个`, tail: '分组' },
   ...(live.loaded.value ? [
