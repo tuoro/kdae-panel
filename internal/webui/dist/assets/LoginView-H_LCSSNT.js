@@ -1,1 +1,0 @@
-import{B as e,N as t,Y as n}from"./index-DFGuSY0I.js";import{t as r}from"./AuthForm-1NGBQ32O.js";var i=e({__name:`LoginView`,setup(e){return(e,i)=>(n(),t(r,{mode:`login`}))}});export{i as default};
