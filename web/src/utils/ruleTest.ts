@@ -86,7 +86,7 @@ function parseSummary(trace: TraceResponse, names: ReadonlyMap<string, string>):
     if (lookup.status !== 'NOERROR' || !lookup.addresses.length) detail += `，${lookup.type} 查询：${lookupResult(lookup)}`
   }
   const tested = [...new Set(trace.results.map(({ address }) => address))]
-  if (tested.length < addresses.length) detail += `。地址太多，只测了 ${tested.join('、')}`
+  if (tested.length < addresses.length) detail += `。只测了 ${tested.join('、')}`
   return { text, detail: detail.replace(/^，/, '') }
 }
 
@@ -195,30 +195,29 @@ export function clientInputVisible(view: RuleTestView | null, clientIp: string):
   return clientIp !== '' || (view?.kind === 'outcomes' && view.showClient)
 }
 
+/** 官方 dae 返回的规则去掉了引号、重排了空格，must_x 写成 x(must)；kdae 返回原文。比较前先统一。 */
+function ruleKey(text: string): string {
+  return text.replace(/[\s'"]/g, '').replace(/(->|^fallback:)must_(?!rules$)([^(]+)$/, '$1$2(must)')
+}
+
 export function ruleTestHighlight(
   view: RuleTestView,
   rows: readonly RuleDraftRow[],
   fallback: Outbound,
   dirty: boolean,
 ): { index: number | null; stale: boolean } {
-  const fallbackText = `fallback: ${formatOutbound(fallback)}`
   if (view.kind === 'dns') return { index: null, stale: dirty }
-  let index: number | null = null
-  const hit = view.kind === 'conclusion' ? view.hit : null
-  if (hit) {
-    if (hit.index === -1) {
-      if (hit.text === fallbackText) index = -1
-    } else if (rows.find((row) => row.index === hit.index)?.raw === hit.text) {
-      index = hit.index
-    }
+  const keys = new Map(rows.map(({ index, raw }) => [index, ruleKey(raw)]))
+  keys.set(-1, ruleKey(`fallback: ${formatOutbound(fallback)}`))
+  const same = ({ index, text }: { index: number; text: string }) => keys.get(index) === ruleKey(text)
+  return {
+    index: view.kind === 'conclusion' && same(view.hit) ? view.hit.index : null,
+    stale: dirty || !view.candidates.every(same),
   }
-  const mismatch = view.candidates.some((candidate) => candidate.index === -1
-    ? candidate.text !== fallbackText
-    : rows.find((row) => row.index === candidate.index)?.raw !== candidate.text)
-  return { index, stale: dirty || mismatch }
 }
 
 /** `/rules?rule=` 按原文找规则；草稿里没有返回 null。 */
 export function findRuleIndex(rows: readonly { index: number; raw: string }[], raw: string): number | null {
-  return rows.find(({ raw: text }) => text === raw)?.index ?? null
+  const key = ruleKey(raw)
+  return rows.find((row) => ruleKey(row.raw) === key)?.index ?? null
 }

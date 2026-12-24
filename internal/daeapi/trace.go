@@ -119,7 +119,8 @@ func (c *Client) Trace(ctx context.Context, settings daeconfig.APISettings, inpu
 	payload := tracePayload(input)
 	response, err := c.trace(ctx, settings, payload)
 	if err != nil && payload.Resolve == "live" {
-		if status, _ := StatusOf(err); status == http.StatusRequestEntityTooLarge {
+		// 官方 dae 不支持边解析边测，返回 unsupported_value；kdae 解析出的地址太多时返回 413。
+		if status, code := StatusOf(err); status == http.StatusRequestEntityTooLarge || code == "unsupported_value" {
 			return c.traceResolved(ctx, settings, input)
 		}
 	}
@@ -134,7 +135,7 @@ func (c *Client) trace(ctx context.Context, settings daeconfig.APISettings, payl
 	return traceResponse(raw), nil
 }
 
-// traceResolved 在 live 解析出的地址太多、dae 拒绝整个测试时，只取第一个 A 和第一个 AAAA 各测一次。
+// traceResolved 先查 DNS，再用第一个 A 和第一个 AAAA 各测一次；dae 拒绝 live 解析时使用。
 func (c *Client) traceResolved(ctx context.Context, settings daeconfig.APISettings, input TraceRequest) (TraceResponse, error) {
 	query, err := c.DNSQuery(ctx, settings, input.Domain, "")
 	if err != nil {
