@@ -150,7 +150,7 @@ describe('ruleTestView', () => {
       lookup('A', 'NOERROR', 'udp://192.0.2.53:53', ['192.0.2.1', '192.0.2.2']),
       lookup('AAAA', 'TIMEOUT', 'udp://192.0.2.53:53'),
     ]), groups(), set, target, upstreams))
-    expect(view.parse?.detail).toBe('来自上游 googledns，AAAA 查询：上游没有回应。地址太多，只测了 192.0.2.1')
+    expect(view.parse?.detail).toBe('来自上游 googledns，AAAA 查询：上游没有回应。只测了 192.0.2.1')
   })
 
   it('直接输入 IP 时没有解析行', () => {
@@ -186,5 +186,24 @@ describe('findRuleIndex', () => {
     const rows = [{ index: 0, raw: 'domain(example.com) -> direct' }, { index: 2, raw: 'fallback: direct' }]
     expect(findRuleIndex(rows, 'fallback: direct')).toBe(2)
     expect(findRuleIndex(rows, 'domain(missing.example.com) -> direct')).toBeNull()
+  })
+
+  // 左边是配置原文，右边是官方 dae v2.1.3 返回的文字。
+  it.each([
+    ["domain(a.com, suffix: b.com, keyword:'ads',full: c.com) -> block", 'domain(a.com, suffix: b.com, keyword: ads, full: c.com) -> block'],
+    ["dip(224.0.0.0/3, 'ff00::/8')->direct", 'dip(224.0.0.0/3, ff00::/8) -> direct'],
+    ['!dip(geoip:private) && dport(80,8000-9000) -> direct', '!dip(geoip: private) && dport(80, 8000-9000) -> direct'],
+    ["sip(192.0.2.0/24)   &&   mac('02:42:ac:11:00:02') -> must_direct", 'sip(192.0.2.0/24) && mac(02:42:ac:11:00:02) -> direct(must)'],
+    ['pname("systemd-resolved") -> direct(must, mark: 0x800)', 'pname(systemd-resolved) -> direct(must, mark: 0x800)'],
+  ])('官方 dae 改写过的 %s 也认得出', (raw, text) => {
+    expect(findRuleIndex([{ index: 3, raw }], text)).toBe(3)
+    const view = ruleTestView(conclusion('direct', [rule(3, text, true)]), groups(), set, target, upstreams)
+    expect(ruleTestHighlight(view, [{ index: 3, raw }], { name: 'direct', must: false, mark: '' }, false)).toEqual({ index: 3, stale: false })
+  })
+
+  it('must_rules 和 rules(must) 不是一回事', () => {
+    const rows = [{ index: 0, raw: 'ipversion(6) -> must_rules' }]
+    expect(findRuleIndex(rows, 'ipversion(6) -> must_rules')).toBe(0)
+    expect(findRuleIndex(rows, 'ipversion(6) -> rules(must)')).toBeNull()
   })
 })
