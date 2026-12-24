@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { TriangleAlert, X } from '@lucide/vue'
 import type { ConnectionEntry } from '../../types/api'
+import { useConnectionRule } from '../../composables/useConnectionRule'
 import { formatMetric } from '../../utils/format'
 import { formatLogTime } from '../../utils/logs'
 import { connectionDurationText, connectionRate, type ConnectionConditions } from '../../utils/connections'
@@ -17,6 +19,7 @@ const emit = defineEmits<{ close: []; filter: [patch: Partial<ConnectionConditio
 
 const busy = ref(false)
 const error = ref('')
+const { visible: ruleVisible, value: ruleValue, detail: ruleDetail, link: ruleLink } = useConnectionRule(() => props.entry, () => props.api)
 const title = computed(() => props.entry.host || '多个目标')
 const ended = computed(() => props.entry.state === 'closed')
 const meta = computed(() => [
@@ -53,11 +56,16 @@ async function onDisconnect(): Promise<void> {
       </button>
     </header>
 
-    <div class="cn-detail__facts">
+    <div class="cn-detail__facts" :class="{ 'is-4': ruleVisible }">
       <div class="cn-detail__fact">
         <span class="ui-lbl">去向</span>
         <b>{{ entry.node || entry.group || '—' }}</b>
         <small v-if="entry.node && entry.group">分组「{{ entry.group }}」</small>
+      </div>
+      <div v-if="ruleVisible" class="cn-detail__fact">
+        <span class="ui-lbl">命中规则</span>
+        <b>{{ ruleValue }}</b>
+        <small v-if="ruleDetail">{{ ruleDetail }}</small>
       </div>
       <div v-if="api" class="cn-detail__fact">
         <span class="ui-lbl">流量</span>
@@ -78,6 +86,7 @@ async function onDisconnect(): Promise<void> {
     <footer class="cn-acts">
       <button class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter', { client: entry.client })">只看这个客户端</button>
       <button v-if="entry.host" class="ui-btn ui-btn--text ui-btn--sm" type="button" @click="emit('filter', { target: entry.host })">只看这个目标</button>
+      <RouterLink v-if="ruleLink" class="ui-btn ui-btn--text ui-btn--sm" :to="ruleLink">查看规则</RouterLink>
       <button
         v-if="api" class="ui-btn ui-btn--danger ui-btn--sm" type="button" :disabled="ended || busy" @click="onDisconnect"
       >{{ busy ? '断开中…' : '断开连接' }}</button>

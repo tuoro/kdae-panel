@@ -8,22 +8,45 @@ const RESPONSE = 'dns.routing.response'
 export const FIXED_TTL = 'dns.fixed_domain_ttl'
 
 /** `协议://主机:端口/路径`，主机以外都可以不写。端口写错返回 null。 */
-function parseEndpoint(value: string): { scheme: string; host: string; port: string } | null {
+function parseEndpoint(value: string): { scheme: string; host: string; port: string; path: string } | null {
   const [, scheme = '', rest] = /^(?:([\w+.-]+):\/\/)?(.*)$/s.exec(value)!
-  const [, host, port = ''] = /^(\[[^\s[\]]+\]|[^\s:/?#[\]'"]*)(?::(\d*))?(?:[/?#]\S*)?$/.exec(rest) ?? []
+  const [, host, port = '', suffix = ''] = /^(\[[^\s[\]]+\]|[^\s:/?#[\]'"]*)(?::(\d*))?([/?#]\S*)?$/.exec(rest) ?? []
   if (host === undefined || (port && !(Number(port) > 0 && Number(port) <= 65535))) return null
   const ip = host.startsWith('[') ? host.slice(1, -1) : /^[\d.]+$/.test(host) ? host : ''
-  return ip && !isIP(ip) ? null : { scheme: scheme.toLowerCase(), host, port }
+  if (ip && !isIP(ip)) return null
+  const path = suffix.startsWith('/') ? suffix.split(/[?#]/, 1)[0] : ''
+  return { scheme: scheme.toLowerCase(), host, port, path }
 }
 
-const SCHEMES = ['udp', 'tcp', 'tcp+udp', 'tls', 'quic', 'https', 'h3']
+const PORTS: Record<string, number> = { udp: 53, tcp: 53, 'tcp+udp': 53, tls: 853, quic: 853, https: 443, h3: 443 }
+const ALIASES: Record<string, string> = { 'udp+tcp': 'tcp+udp', http3: 'h3' }
+const SCHEMES = Object.keys(PORTS)
 
 // dae 的校验不看上游和监听地址，写错了要到重载才失败
 export function checkUpstreamURL(value: string): string {
   const scheme = /^([^\s:/]+):\/\//.exec(value)?.[1]
   if (!scheme) return '前面要写协议，例如 udp://'
-  if (![...SCHEMES, 'udp+tcp', 'http3'].includes(scheme.toLowerCase())) return `没有 ${scheme}:// 这种协议，可以用 ${SCHEMES.join('、')}`
+  const lower = scheme.toLowerCase()
+  if (!(lower in PORTS) && !(lower in ALIASES)) return `没有 ${scheme}:// 这种协议，可以用 ${SCHEMES.join('、')}`
   return parseEndpoint(value)?.host ? '' : '协议后面应为 dns.example 或 198.51.100.1:53，IPv6 要带方括号，端口最大 65535'
+}
+
+/** 配置里写的上游地址补全成 dae 日志里的样子。 */
+export function upstreamURL(value: string): string {
+  const endpoint = parseEndpoint(value)
+  if (!endpoint?.scheme || !endpoint.host) return value
+  const protocol = ALIASES[endpoint.scheme] ?? endpoint.scheme
+  const defaultPort = PORTS[protocol]
+  if (defaultPort === undefined) return value
+  const port = endpoint.port ? Number(endpoint.port) : defaultPort
+  const authority = `${protocol}://${endpoint.host}:${port}`
+  if (protocol === 'https' || protocol === 'h3') return authority + (endpoint.path || '/dns-query')
+  return authority
+}
+
+/** 配置原文里的上游地址（补全成 dae 日志形态）→ 名称。 */
+export function upstreamNames(text: string): Map<string, string> {
+  return new Map(readSection(text, 'dns.upstream').entries.flatMap(({ tag, value }) => tag ? [[upstreamURL(value), tag] as const] : []))
 }
 
 function checkBind(value: string): string {

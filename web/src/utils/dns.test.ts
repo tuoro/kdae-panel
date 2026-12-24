@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addRoutingRule, parseRoutingRules, readSection, setFallback } from './daeconf'
-import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, setTTL, withDefaultDNS } from './dns'
+import { checkTTL, checkTTLDomain, checkUpstreamName, checkUpstreamURL, defaultConfiguration, DNS_FIELDS, FIXED_TTL, removeTTL, requestRules, responseRules, setTTL, upstreamNames, upstreamURL, withDefaultDNS } from './dns'
 import { findReferences, saveEntry } from './references'
 import { formatRule, readFallback, readForm, singleRule, type RuleSet } from './rules'
 import { readSettings, setSetting } from './settings'
@@ -182,4 +182,48 @@ it('默认 DNS 只在没有 dns 时补上', () => {
   expect(added.startsWith('global {}\ndns {\n  upstream {\n')).toBe(true)
   expect(defaultConfiguration()).toBe(`${added.replace('global {}\n', 'global {}\n\n')}\nrouting {}\n`)
   expect(readSection(added, 'dns.upstream').entries.map(({ tag }) => tag)).toEqual(['alidns', 'googledns'])
+})
+
+describe('上游协议提示', () => {
+  it('不认识的协议列出全部可用协议', () => {
+    expect(checkUpstreamURL('foo://dns.example.com')).toBe('没有 foo:// 这种协议，可以用 udp、tcp、tcp+udp、tls、quic、https、h3')
+  })
+})
+
+describe('upstreamURL', () => {
+  it.each([
+    ['udp://192.0.2.53', 'udp://192.0.2.53:53'],
+    ['udp://192.0.2.53:5353', 'udp://192.0.2.53:5353'],
+    ['tcp://dns.example.com', 'tcp://dns.example.com:53'],
+    ['tcp+udp://dns.example.com', 'tcp+udp://dns.example.com:53'],
+    ['udp+tcp://dns.example.com', 'tcp+udp://dns.example.com:53'],
+    ['tls://dns.example.com', 'tls://dns.example.com:853'],
+    ['quic://dns.example.com', 'quic://dns.example.com:853'],
+    ['https://dns.example.com', 'https://dns.example.com:443/dns-query'],
+    ['https://dns.example.com/', 'https://dns.example.com:443/'],
+    ['https://dns.example.com/dns-query', 'https://dns.example.com:443/dns-query'],
+    ['https://dns.example.com/custom?a=b', 'https://dns.example.com:443/custom'],
+    ['https://dns.example.com?x=1', 'https://dns.example.com:443/dns-query'],
+    ['http3://dns.example.com', 'h3://dns.example.com:443/dns-query'],
+    ['h3://dns.example.com:8443/custom?x=1', 'h3://dns.example.com:8443/custom'],
+    ['udp://[2001:db8::1]', 'udp://[2001:db8::1]:53'],
+    ['tls://[2001:db8::1]:8853', 'tls://[2001:db8::1]:8853'],
+    ['udp://dns.example.com/path?x=1', 'udp://dns.example.com:53'],
+    ['HTTPS://DNS.EXAMPLE.COM', 'https://DNS.EXAMPLE.COM:443/dns-query'],
+  ])('%s', (value, expected) => {
+    expect(upstreamURL(value)).toBe(expected)
+  })
+
+  it('看不懂的值原样返回', () => {
+    expect(upstreamURL('dns.example.com')).toBe('dns.example.com')
+  })
+})
+
+describe('upstreamNames', () => {
+  it('从配置原文得到补全后的上游地址和名称', () => {
+    expect([...upstreamNames("dns {\n  upstream {\n    googledns: 'udp://192.0.2.53'\n    other: 'https://dns.example.com'\n  }\n}\n")]).toEqual([
+      ['udp://192.0.2.53:53', 'googledns'],
+      ['https://dns.example.com:443/dns-query', 'other'],
+    ])
+  })
 })

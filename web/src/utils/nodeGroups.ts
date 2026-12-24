@@ -1,5 +1,5 @@
-import type { NativeAPIPrompt } from '../composables/useNativeAPI'
-import type { ConnectionsResponse, DaeGroup, DaeNode, DaeNodeHealth, DaeProbeResult } from '../types/api'
+import type { DaeGroup, DaeNode, DaeNodeHealth, DaeProbeResult } from '../types/api'
+import type { APINoticeOptions } from './apiNotice'
 
 export type NodeSortMode = 'name' | 'latency'
 
@@ -131,23 +131,12 @@ export function groupStatusParts(group: DaeGroup, nodes: readonly DaeNode[]): st
   return [counts]
 }
 
-/** 读不到 dae 的节点接口时，标签页下面的那句话；要不要给「开启 API」或「重试」。connections 没读到以前是 undefined，读取失败是 null。 */
-export function nodesNotice(
-  problem: { code: string; message: string } | null,
-  connections: ConnectionsResponse | null | undefined,
-  prompt: NativeAPIPrompt,
-): { text: string; action?: 'enable' | 'retry' } | null {
-  if (!problem) return null
-  const without = '无法查看延迟、切换和测速，但仍可编辑。'
-  const unsupported = { text: `当前 dae 不支持节点接口，${without}` }
-  if (problem.code === 'dae_api_unsupported') return unsupported
-  if (problem.code === 'dae_api_disabled' || problem.code === 'dae_api_unreachable') {
-    if (connections === undefined) return { text: '正在检查 dae 的节点接口…' }
-    if (connections && !connections.serviceRunning) return { text: `dae 没有运行，${without}` }
-    if (prompt === 'offer') return { text: `dae 的 API 没有开启，${without}`, action: 'enable' }
-    if (prompt === 'restart') return { text: `配置里已经开启 API，重启 dae 后生效。现在${without}`, action: 'enable' }
-    // supported 只在没开启时才探测，开了以后固定是 false，不能当成不支持
-    if (connections?.nativeApi && !connections.nativeApi.enabled) return unsupported
-  }
-  return { text: `读取节点失败：${problem.message}`, action: 'retry' }
+const nodesWithout = '无法查看延迟、切换和测速，但仍可编辑。'
+
+/** 节点页读不到接口时的说法；规则测试、查询日志沿用同一套模板，只换自己的话。 */
+export const nodesNoticeOptions: APINoticeOptions = {
+  without: nodesWithout,
+  unsupported: `当前 dae 不支持节点接口，${nodesWithout}`,
+  failed: '读取节点失败',
+  checking: '正在检查 dae 的节点接口…',
 }
