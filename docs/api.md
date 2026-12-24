@@ -459,10 +459,139 @@ X-CSRF-Token: <csrfToken>
 | 错误码 | HTTP | 含义 |
 |---|---|---|
 | `dae_api_disabled` | 409 | dae 配置没有开启 `api` 段 |
-| `dae_api_unreachable` | 503 | 连不上 dae API |
+| `dae_api_unreachable` | 503 | 连不上 dae API 或普通请求 5 秒超时 |
 | `dae_api_unauthorized` | 502 | dae API 拒绝当前密钥 |
 | `dae_api_unsupported` | 502 | 当前 dae 不支持节点分组接口 |
 | `group_changed` | 404/409/422 | 分组、节点或选择状态已变化，刷新后重试 |
 | `probe_busy` | 429/503 | 测速太频繁或任务队列已满 |
 | `dae_api_error` | 500/502/503 | 其他 dae API 错误 |
+| `invalid_request` | 400 | 面板请求参数不合法 |
+
+## 规则测试与 DNS 诊断
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/dae/trace` | 按 dae 正在运行的规则测试一个目标 |
+| `GET` | `/dae/dns/log` | 读取查询日志，`after` 是上次最新一条的 `id` |
+| `POST` | `/dae/dns/query` | 直接向指定上游或按规则解析一个域名 |
+| `GET` | `/dae/dns/cache` | 读取 DNS 缓存条数 |
+| `DELETE` | `/dae/dns/cache` | 清空 DNS 缓存 |
+
+需要有效的面板会话；`POST`、`DELETE` 还要带 CSRF 头。`api` 段没有开启时返回 `409 dae_api_disabled`。面板沿用同一条 dae HTTP 连接池。普通请求 5 秒超时，仍按连不上 dae API 返回 `503 dae_api_unreachable`；`trace` 等 15 秒、`dns/query` 等 10 秒，等满或 dae 返回 `503` 时返回 `504 dae_api_timeout`。
+
+### 规则测试
+
+`POST /dae/trace` 请求：
+
+```json
+{
+  "network": "tcp",
+  "domain": "example.com",
+  "address": "",
+  "port": 443,
+  "client": "192.0.2.10",
+  "clientPort": 0,
+  "process": ""
+}
+```
+
+- `network` 只能是 `tcp` 或 `udp`；`domain`、`address` 至少有一个，`address` 是 IP，`port` 是 1 到 65535。
+- `client` 可省略，填了必须是 IP；`clientPort` 为 0 时面板传 `50000`；`process` 空字符串也会传给 dae 的 `pname`，局域网设备没有进程名时不能省。
+- 有 `address` 时面板传 `resolve: "none"` 和 `dst_ip`，否则传 `resolve: "live"`。只有 IP 没有域名时，把 IP 文字当 `domain` 传给 dae；`dscp` 固定传 0。
+- 面板只转发 `matched`、`indeterminate` 的规则和最后一条 `fallback`（`index` 为 -1），不把 16 个地址乘以几百条规则的原始响应转给浏览器。`text` 是配置原文，`matched` 表示这条规则是否命中；`must_rules` 命中后还会继续匹配，最后一条 `matched` 才算数。
+- `outbound` 没有结论时是空字符串；`missing` 是 dae 报告的缺失输入。`lookups` 是 dae 为 `live` 解析做的 DNS 查询，`upstream` 为空表示没有上游。
+- `live` 解析出的地址去重后超过 16 个，或地址数乘以规则数超过 4096 时，dae 会对整个测试返回 `413`。此时面板不指定上游调用一次 `dns/query` 取全部地址，只取第一个 A 和第一个 AAAA 各做一次 `resolve: "none"` 的测试；`results` 只含测过的地址，`lookups` 保留全部地址，前端据此说明只测了其中几个。
+
+响应示例：
+
+```json
+{
+  "results": [
+    {
+      "address": "192.0.2.1",
+      "outbound": "media",
+      "missing": [],
+      "rules": [
+        { "index": 4, "text": "domain(geosite:netflix) -> media", "matched": true },
+        { "index": -1, "text": "fallback: direct", "matched": false }
+      ]
+    }
+  ],
+  "lookups": [
+    {
+      "type": "A",
+      "status": "NOERROR",
+      "upstream": "udp://192.0.2.53:53",
+      "addresses": ["192.0.2.1"]
+    }
+  ]
+}
+```
+
+dae 的 `live` 解析最多等 12 秒，超时返回 `503`；面板把它和等满 15 秒都映射为 `dae_api_timeout`。dae 对 `trace` 限每分钟 30 次，超过返回 `429`，面板映射为 `rate_limited`。域名被 DNS 请求规则拒绝或解析失败时 `results` 为空，`lookups` 保留 dae 报告的状态。
+
+### DNS 查询日志
+
+`GET /dae/dns/log` 响应：
+
+```json
+{
+  "reset": false,
+  "records": [
+    {
+      "id": "2026-12-23T23:15:56Z:dl_120",
+      "at": "2026-12-23T23:15:56Z",
+      "name": "example.com",
+      "type": "A",
+      "client": "192.0.2.10",
+      "status": "NOERROR",
+      "cached": false,
+      "upstream": "udp://192.0.2.53:53",
+      "elapsedMs": 12.5,
+      "answers": [{ "type": "A", "ttl": 60, "data": "192.0.2.1" }]
+    }
+  ]
+}
+```
+
+- `records` 从新到旧，最多 1000 条；dae 只在内存里保留最近 1024 条。面板不翻页。
+- 不带 `after` 时读 1000 条并返回 `reset: true`。带 `after` 时先读 200 条：找到它只返回比它新的记录；没找到且 dae 还有更多，再读 1000 条；仍然找不到就返回读到的全部记录并设 `reset: true`。
+- `id` 由 `observed_at` 和 dae 的编号拼成，dae 重启后编号从 `dl_1` 重新开始也不会与重启前混淆。`after` 只认完整 `id`。
+- `name` 去掉末尾的点；`client` 只保留 IP，IPv4 映射的 IPv6 还原成 IPv4；`upstream` 为空表示缓存命中、请求规则拒绝、失败或没有上游。`answers` 只保留类型、TTL 和数据。
+
+### 解析测试
+
+`POST /dae/dns/query` 请求 `{"domain":"example.com","upstream":"googledns"}`；`upstream` 可省略或为空，此时由 dae 按请求规则选择，结果里的 `upstream` 说明实际选择。面板固定请求 `A`、`AAAA`，`cache_mode` 为 `bypass`。响应：
+
+```json
+{
+  "results": [
+    {
+      "type": "A",
+      "status": "NOERROR",
+      "upstream": "udp://192.0.2.53:53",
+      "elapsedMs": 12.5,
+      "answers": [{ "type": "A", "ttl": 60, "data": "192.0.2.1" }]
+    }
+  ]
+}
+```
+
+被请求规则拒绝是 `REJECT`，转发给原 DNS 服务器是 `ASIS_UNAVAILABLE`。整个请求 dae 限时 5 秒、每分钟 60 次；面板等 10 秒。指定了配置里还不存在的上游时，dae 返回 `422`，面板返回 `422 upstream_not_loaded`。解析测试不写进查询日志。
+
+### 清空缓存
+
+- `GET /dae/dns/cache` 只向 dae 请求 `limit=1`，把 `usage.entries` 的字符串转成数字返回 `{"entries":342}`。dae 每次都要拷贝并排序整个缓存，页面不要高频轮询这个接口。
+- `DELETE /dae/dns/cache` 请求体为空，面板调用 dae 的 `POST /api/v1/dns/cache/flush`（请求体 `{}`），返回 `{"deleted":342}`。清空缓存会同时删掉 dae 内核里的域名和地址对应关系，设备之前查到的地址在重新查询前可能不会再按域名规则走。
+
+通用错误码：
+
+| 错误码 | HTTP | 含义 |
+|---|---|---|
+| `dae_api_unsupported` | 502 | 当前 dae 没有这个接口，请升级 |
+| `rate_limited` | 429 | 测试太频繁，请稍后再试 |
+| `upstream_not_loaded` | 422 | dae 还没有用上这个上游，重载后再试 |
+| `dae_api_timeout` | 504 | `trace` 或 `dns/query` 等满，或 dae 返回 503；可能是 DNS 上游没有回应 |
+| `dae_api_unreachable` | 503 | 连不上 dae API，或普通接口 5 秒超时 |
+| `dae_api_error` | 502 | 其他 dae API 错误 |
 | `invalid_request` | 400 | 面板请求参数不合法 |

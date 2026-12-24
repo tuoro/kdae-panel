@@ -2,7 +2,7 @@
 // 对着一个有数据的面板运行；画面会公开，里面只能是演示数据。
 import { chromium } from '@playwright/test'
 
-const pages = { dashboard: '/', nodes: '/nodes', connections: '/connections', rules: '/rules', dns: '/dns', versions: '/versions' }
+const pages = { dashboard: '/', nodes: '/nodes', connections: '/connections', rules: '/rules?test=www.netflix.com', dns: '/dns/log', versions: '/versions' }
 const browser = await chromium.launch()
 const page = await browser.newPage({ baseURL: process.argv[2], viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' })
 await page.goto('/login')

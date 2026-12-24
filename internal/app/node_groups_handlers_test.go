@@ -384,7 +384,7 @@ func TestNodeGroupsSelectionAndPinnedLifecycle(t *testing.T) {
 	if !response.Groups[1].Pinned || !response.Groups[2].Pinned {
 		t.Fatalf("固定后应显示 pinned: %+v %+v", response.Groups[1], response.Groups[2])
 	}
-	if recorder := requestNodeGroups(handler, http.MethodDelete, "/api/v1/dae/groups/g_selector/selection", ""); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "group_changed" {
+	if recorder := requestNodeGroups(handler, http.MethodDelete, "/api/v1/dae/groups/g_selector/selection", ""); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "group_changed" || errorMessage(t, recorder) != "当前分组状态不允许这个操作，请重新选择" {
 		t.Fatalf("selector 取消固定应 409: %d %s", recorder.Code, recorder.Body.String())
 	}
 	if recorder := requestNodeGroups(handler, http.MethodDelete, "/api/v1/dae/groups/g_urltest/selection", ""); recorder.Code != http.StatusNoContent {
@@ -559,7 +559,7 @@ func TestNodeGroupsErrorsAndSecret(t *testing.T) {
 		groupsFixture(fake)
 		handler, _ := newNodeGroupsRouter(t, fake, true)
 		recorder := requestNodeGroups(handler, http.MethodPut, "/api/v1/dae/groups/g_missing/selection", `{"member":"n1"}`)
-		if recorder.Code != http.StatusNotFound || errorCode(t, recorder) != "group_changed" {
+		if recorder.Code != http.StatusNotFound || errorCode(t, recorder) != "group_changed" || errorMessage(t, recorder) != "分组或节点已变化，请重新选择" {
 			t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 		}
 	})

@@ -46,6 +46,9 @@
 .cn-detail__meta { margin: var(--s-1) 0 0; color: var(--l-ink-3); font-size: var(--t-2); }
 .cn-detail__head > .ui-tag, .cn-detail__head > .ui-icon-btn { flex: 0 0 auto; }
 .cn-detail__facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+@media (min-width: 641px) {
+  .cn-detail__facts.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .cn-detail__fact { display: grid; align-content: start; gap: var(--s-1); padding: var(--s-3) var(--s-4); border-radius: var(--r-2); background: var(--l-canvas); }
 .cn-detail__fact b { color: var(--l-ink); font-size: var(--t-4); font-weight: var(--w-medium); line-height: var(--lh-tight); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .cn-detail__fact b.cn-detail__multi { color: var(--l-ink-2); font-size: var(--t-3); font-weight: var(--w-normal); }
@@ -95,3 +98,45 @@
   .cn-acts .ui-btn--text { border-color: var(--l-line-strong); color: var(--l-ink); background: var(--l-surface); box-shadow: var(--shadow-xs); }
   .cn-acts .ui-btn--danger { flex-basis: 100%; }
 }
+
+/* DNS 查询日志：沿用连接页的表格和详情 */
+.ql .cn-head, .ql .cn-row { grid-template-columns: 4.5rem minmax(12rem, 1.8fr) 3.5rem 7.5rem minmax(10rem, 1.6fr) minmax(6rem, .8fr) 4.5rem; }
+.ql .cn-row .ql-time { color: var(--l-ink-3); }
+.ql .cn-row .bad { color: var(--err-l); }
+.ql .cn-row .dim { color: var(--l-ink-3); }
+.ql .cn-row > .ql-name { color: var(--l-ink); }
+.ql .cn-row > .ql-type { color: var(--l-ink-3); font-size: var(--t-2); }
+.ql .cn-row > .ql-end, .ql .cn-head > .ql-end { text-align: right; }
+.ql-name i { display: none; margin-left: var(--s-2); color: var(--l-ink-3); font-size: var(--t-1); font-style: normal; }
+.ql-test .ui-sheet__panel { width: min(36rem, 100%); }
+.ql-rows { display: grid; border-radius: var(--r-2); background: var(--l-canvas); }
+.ql-rows > div { display: grid; grid-template-columns: minmax(8.5rem, 1fr) minmax(0, 1.6fr) 4rem; align-items: start; gap: calc(var(--s-1) / 2) var(--s-3); padding: var(--s-3) var(--s-4); font-size: var(--t-3); color: var(--l-ink-2); }
+.ql-rows > div + div { border-top: 1px solid var(--l-hair); }
+.ql-rows b { display: flex; align-items: center; gap: var(--s-2); color: var(--l-ink); font-weight: var(--w-medium); }
+.ql-rows span { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ql-rows span small { display: block; color: var(--l-ink-3); font-size: var(--t-2); }
+.ql-rows > div > i { font-style: normal; text-align: right; color: var(--l-ink-3); font-variant-numeric: tabular-nums; }
+.ql-rows .bad { color: var(--err-l); }
+.ql-rule { padding: 0 var(--s-2); border-radius: var(--r-full); background: var(--l-sunk); color: var(--l-ink-3); font-size: var(--t-1); font-style: normal; font-weight: var(--w-medium); white-space: nowrap; }
+@media (max-width: 640px) {
+  .ql .cn-bar .cn-search { flex: 1 1 100%; }
+  .ql .cn-bar .cn-seg { flex: 1 1 60%; }
+  .ql .cn-card .cn-list .cn-row { grid-template-columns: minmax(0, 1fr) auto; gap: calc(var(--s-1) / 2) var(--s-3); }
+  .ql .cn-row > span { display: none; }
+  .ql .cn-row > .ql-name { display: block; grid-area: 1 / 1; font-size: var(--t-3); color: var(--l-ink); }
+  .ql .cn-row > .ql-ans { display: block; grid-area: 2 / 1; }
+  .ql .cn-row > .ql-time { display: block; grid-area: 1 / 2; text-align: right; }
+  .ql .cn-row > .ql-src { display: block; grid-area: 2 / 2; text-align: right; color: var(--l-ink-3); }
+  .ql .ql-name i { display: inline; }
+  .ql-rows > div { grid-template-columns: minmax(0, 1fr) auto; }
+  .ql-rows span { grid-area: 2 / 1 / 3 / 3; }
+}
+@media (max-width: 1100px) and (min-width: 641px) {
+  .ql .cn-head, .ql .cn-row { min-width: 0; grid-template-columns: 4.5rem minmax(0, 1.3fr) minmax(0, 1.2fr) 6rem; }
+  .ql .cn-head > :is(:nth-child(3), :nth-child(4), :nth-child(7)), .ql .cn-row > :is(:nth-child(3), :nth-child(4), :nth-child(7)) { display: none; }
+  .ql .ql-name i { display: inline; }
+}
+
+#dns-facts:empty, #dns-actions:empty { display: none; }
+.ui-ph__meta:has(> #dns-facts:empty), .ui-ph__actions:has(> #dns-actions:empty) { display: none; }
+.ui-ph--actions:has(> .ui-ph__actions:has(> #dns-actions:empty)) { grid-template-columns: minmax(0, 1fr); }

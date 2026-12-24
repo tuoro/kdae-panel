@@ -26,6 +26,9 @@ import (
 
 const (
 	requestTimeout = 5 * time.Second
+	// dae 的 live 解析最多等 12 秒；DNS 查询本身 5 秒。HTTP 超时要比它们长。
+	traceTimeout    = 15 * time.Second
+	dnsQueryTimeout = 10 * time.Second
 	// 一页最多 1000 条，每条不到 1 KB；留足余量，同时挡住异常响应。
 	responseLimit = 8 << 20
 	// dae 单页的上限。首次读取要把保留的历史取全，用最大页；之后通常几条就够。
@@ -67,8 +70,8 @@ type Client struct {
 func New() *Client {
 	return &Client{
 		http: &http.Client{
-			Timeout: requestTimeout,
 			// 请求带着密钥，只能直达本机的 dae：不走环境变量里的代理，也不跟随跳转。
+			// 超时按请求在 do 里设置；这里不设总超时，否则 trace 和 DNS 查询也会被截在 5 秒。
 			Transport: &http.Transport{
 				Proxy:               nil,
 				DialContext:         (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
@@ -85,6 +88,9 @@ func New() *Client {
 
 // ErrUnreachable 表示连不上 dae API 或连接中断。
 var ErrUnreachable = errors.New("dae API 不可达")
+
+// ErrResolveTimeout 表示等 dae 查 DNS 的请求超时，或 dae 报 503。
+var ErrResolveTimeout = errors.New("dae DNS 查询超时")
 
 // statusError 保留状态码，供翻页逻辑识别游标失效。
 type statusError struct {
@@ -129,6 +135,30 @@ func (c *Client) get(ctx context.Context, settings daeconfig.APISettings, path s
 }
 
 func (c *Client) do(ctx context.Context, settings daeconfig.APISettings, method, path string, query url.Values, input, target any) error {
+	return c.request(ctx, settings, requestTimeout, method, path, query, input, target)
+}
+
+// resolve 发一个要 dae 去查 DNS 的请求：等得比 dae 自己的时限久，超时单独报。
+func (c *Client) resolve(ctx context.Context, settings daeconfig.APISettings, timeout time.Duration, path string, input, target any) error {
+	err := c.request(ctx, settings, timeout, http.MethodPost, path, nil, input, target)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ErrResolveTimeout
+	}
+	if status, _ := StatusOf(err); status == http.StatusServiceUnavailable {
+		return ErrResolveTimeout
+	}
+	return err
+}
+
+func (c *Client) request(ctx context.Context, settings daeconfig.APISettings, timeout time.Duration, method, path string, query url.Values, input, target any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	base, err := baseURL(settings.Listen)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnreachable, err)
